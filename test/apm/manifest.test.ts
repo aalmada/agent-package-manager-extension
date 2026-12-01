@@ -4,7 +4,7 @@ import { createHash } from 'node:crypto';
 import { mkdtemp, mkdir, writeFile, rm, symlink } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { cacheShard, hasProjectManifest, marketplaceManifest, mergeProjectMarketplaces, projectManifestPath, readContained, readProjectManifest, readProjectMarketplaces } from '../../src/apm/manifest';
+import { cacheShard, hasProjectManifest, marketplaceManifest, mergeProjectMarketplaces, parseProjectMarketplaces, projectManifestPath, readContained, readProjectManifest, readProjectMarketplaces } from '../../src/apm/manifest';
 
 test('versioned cache identities match upstream URL normalization without auth material', () => {
   const hash = (value: string) => createHash('sha256').update(value).digest('hex').slice(0, 16);
@@ -61,6 +61,16 @@ test('project marketplace declarations are read without registering them', async
     await writeFile(join(root, 'apm.yml'), 'name: project\nmarketplaces:\n  - name: team\n    source: ~other/catalog\n');
     await assert.rejects(readProjectMarketplaces(root, root), /invalid local source/);
   } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+test('Windows marketplace paths do not produce an empty host', () => {
+  const manifest = JSON.stringify({ marketplaces: [
+    { name: 'local', source: 'C:\\Users\\Public\\catalog' },
+    { name: 'remote', source: 'https://Git.Example/team/catalog' }
+  ] });
+  const [local, remote] = parseProjectMarketplaces(manifest, '/home/example');
+  assert.equal(local.host, 'github.com');
+  assert.equal(remote.host, 'git.example');
 });
 
 test('project catalogs shadow same-named registrations and read the matching APM cache', async () => {

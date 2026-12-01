@@ -53,7 +53,7 @@ export function readProjectManifest(root: string): Promise<string | undefined> {
 export async function hasProjectManifest(root: string): Promise<boolean> { return await readProjectManifest(root) !== undefined; }
 
 function marketplaceHost(source: string): string | undefined {
-  try { return new URL(source).hostname.toLowerCase(); }
+  try { return new URL(source).hostname.toLowerCase() || undefined; }
   catch {
     const segments = source.split('/');
     return segments.length >= 3 && segments[0].includes('.') ? segments[0].toLowerCase() : undefined;
