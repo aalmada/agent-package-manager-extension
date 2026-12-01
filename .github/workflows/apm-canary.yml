@@ -1,0 +1,49 @@
+name: Check latest APM compatibility
+on:
+  schedule:
+    - cron: '17 6 * * 1'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  latest:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+          cache: npm
+      - name: Download latest APM release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          release=$(gh api repos/microsoft/apm/releases/latest)
+          tag=$(jq -r '.tag_name' <<< "$release")
+          if [[ ! "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::Unexpected latest APM release tag."
+            exit 1
+          fi
+          archive=apm-linux-x86_64.tar.gz
+          digest=$(jq -r --arg name "$archive" '[.assets[] | select(.name == $name) | .digest] | if length == 1 then .[0] else empty end' <<< "$release")
+          if [[ ! "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+            echo "::error::Missing or invalid release asset digest."
+            exit 1
+          fi
+          destination="$RUNNER_TEMP/apm-latest"
+          mkdir -p "$destination"
+          gh release download "$tag" --repo microsoft/apm --pattern "$archive" --dir "$destination"
+          echo "${digest#sha256:}  $destination/$archive" | sha256sum --check
+          tar -xzf "$destination/$archive" -C "$destination"
+          executable="$destination/apm-linux-x86_64/apm"
+          "$executable" --version
+          printf 'APM_TEST_EXECUTABLE=%s\nAPM_TEST_VERSION=%s\n' "$executable" "${tag#v}" >> "$GITHUB_ENV"
+      - run: npm ci
+      - name: Test live CLI compatibility
+        run: npx tsx --test test/apm/live.test.ts
+      - run: npm run build
+      - name: Test VS Code extension host
+        run: xvfb-run -a npm run test:extension

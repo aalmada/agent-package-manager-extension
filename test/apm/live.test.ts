@@ -125,7 +125,7 @@ test('real baseline CLI covers every descriptor and option', { skip: !executable
     const project = join(home, 'project'); await mkdir(project);
     const client = new ApmClient({ executable: executable!, cwd: project, home });
     const probe = await client.probe();
-    assert.equal(probe.version, '0.39.2');
+    assert.equal(probe.version, process.env.APM_TEST_VERSION ?? '0.39.2');
     const helpCache = new Map<string, string>();
     for (const descriptor of descriptors) {
       const help = await client.execute([...descriptor.command, '--help']);
