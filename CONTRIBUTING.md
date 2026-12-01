@@ -99,7 +99,7 @@ Open the pull request against `main` and fill in the template with the motivatio
 
 CI runs on Linux, Windows, and macOS. Merging requires those checks to pass, the branch to be up to date, one approving review, and review conversations to be resolved. New commits dismiss stale approvals. Administrators retain a bypass for exceptional maintenance; contributors cannot bypass these requirements. A maintainer is automatically requested for review through [CODEOWNERS](.github/CODEOWNERS).
 
-The separate [latest APM compatibility canary](.github/workflows/apm-canary.yml) runs weekly and on manual request. It checks the newest stable release on Linux against the live CLI and extension-host tests. Its result does not replace the pinned cross-platform release baseline.
+The separate [latest APM compatibility canary](.github/workflows/apm-canary.yml) runs weekly and on manual request. It checks the newest stable release on Linux against the live CLI and extension-host tests. A default-branch failure opens one follow-up issue if none is already open; review the linked run to distinguish compatibility failures from infrastructure problems. Its result does not replace the pinned cross-platform release baseline.
 
 Contributions are accepted under the repository's [MIT license](LICENSE). No contributor license agreement or Developer Certificate of Origin sign-off is currently required.
 

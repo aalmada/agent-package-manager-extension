@@ -5,6 +5,9 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
+concurrency:
+  group: apm-compatibility-canary
+  cancel-in-progress: false
 jobs:
   latest:
     runs-on: ubuntu-latest
@@ -47,3 +50,27 @@ jobs:
       - run: npm run build
       - name: Test VS Code extension host
         run: xvfb-run -a npm run test:extension
+  notify:
+    needs: latest
+    if: ${{ always() && needs.latest.result == 'failure' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
+    runs-on: ubuntu-latest
+    permissions:
+      issues: write
+    steps:
+      - name: Open a compatibility follow-up
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          title='Latest APM compatibility canary failed'
+          existing=$(gh api --paginate "repos/$GITHUB_REPOSITORY/issues?state=open&per_page=100" \
+            --jq '.[] | select(.pull_request == null and .title == "Latest APM compatibility canary failed") | .number')
+          if [[ -n "$existing" ]]; then
+            echo "An open canary follow-up already exists: $existing"
+            exit 0
+          fi
+          gh issue create --repo "$GITHUB_REPOSITORY" --title "$title" --body \
+            "The latest APM compatibility canary failed: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID
+
+          Review the run to distinguish an APM compatibility change from an infrastructure or test failure. Update the pinned baseline only after review."
