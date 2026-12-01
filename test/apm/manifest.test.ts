@@ -4,7 +4,7 @@ import { createHash } from 'node:crypto';
 import { mkdtemp, mkdir, writeFile, rm, symlink } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { cacheShard, hasProjectManifest, marketplaceManifest, projectManifestPath, readContained, readProjectManifest } from '../../src/apm/manifest';
+import { cacheShard, hasProjectManifest, marketplaceManifest, mergeProjectMarketplaces, projectManifestPath, readContained, readProjectManifest, readProjectMarketplaces } from '../../src/apm/manifest';
 
 test('versioned cache identities match upstream URL normalization without auth material', () => {
   const hash = (value: string) => createHash('sha256').update(value).digest('hex').slice(0, 16);
@@ -43,5 +43,39 @@ test('project manifest helpers read apm.yml freshly from the scope root', async 
     await writeFile(join(root, 'apm.yml'), 'name: project\n');
     assert.equal(await hasProjectManifest(root), true);
     assert.equal(await readProjectManifest(root), 'name: project\n');
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+test('project marketplace declarations are read without registering them', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'apm-project-marketplaces-'));
+  try {
+    const catalog = join(root, 'catalog'); await mkdir(catalog);
+    await writeFile(join(root, 'apm.yml'), `name: project\nmarketplaces:\n  - name: team\n    source: ${catalog}\n    ref: release\n`);
+    assert.deepEqual(await readProjectMarketplaces(root, root), [{
+      name: 'team', source: catalog, ref: 'release', host: 'github.com', projectDeclared: true
+    }]);
+    await writeFile(join(root, 'apm.yml'), `name: project\nmarketplaces:\n  - name: team\n    source: ${catalog}\n  - name: TEAM\n    source: ${catalog}\n`);
+    await assert.rejects(readProjectMarketplaces(root, root), /Duplicate project marketplace name/);
+    await writeFile(join(root, 'apm.yml'), 'name: project\nmarketplaces:\n  - name: team\n    source: ./catalog\n');
+    await assert.rejects(readProjectMarketplaces(root, root), /must use an absolute path/);
+    await writeFile(join(root, 'apm.yml'), 'name: project\nmarketplaces:\n  - name: team\n    source: ~other/catalog\n');
+    await assert.rejects(readProjectMarketplaces(root, root), /invalid local source/);
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+test('project catalogs shadow same-named registrations and read the matching APM cache', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'apm-project-catalog-cache-'));
+  try {
+    await writeFile(join(root, 'apm.yml'), 'name: project\nmarketplaces:\n  - name: shared\n    source: contoso/catalog\n');
+    const [project] = await readProjectMarketplaces(root, root);
+    const registered = { name: 'shared', source: 'other/catalog' };
+    const merged = mergeProjectMarketplaces([registered], [project]);
+    assert.deepEqual(merged, [project]);
+    const cache = join(root, '.apm', 'cache', 'marketplace');
+    await mkdir(cache, { recursive: true });
+    const key = createHash('sha256').update('github\0https://github.com/contoso/catalog\0main\0marketplace.json').digest('hex').slice(0, 16);
+    await writeFile(join(cache, `project__${key}.json`), JSON.stringify({ plugins: [{ name: 'sample' }] }));
+    const snapshot = await marketplaceManifest(project, root);
+    assert.equal((snapshot.manifest?.plugins as Record<string, unknown>[])[0].name, 'sample');
   } finally { await rm(root, { recursive: true, force: true }); }
 });

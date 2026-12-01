@@ -70,7 +70,7 @@ Account bindings are kept per extension host. SecretStorage is managed by VS Cod
 
 Separate marketplace registrations and refreshes can use different credentials, even for two repositories in the same organization. Remote contents, descriptions, and READMEs use the actual plugin repository's credentials.
 
-APM 0.35.0 has no enforceable per-repository credential hook across its whole resolver. The extension therefore blocks operations that need conflicting credentials before starting the CLI, rather than retrying an install or update with another account after files may have changed.
+APM does not provide enforceable per-repository credential routing across its whole resolver. The extension therefore blocks operations that need conflicting credentials before starting the CLI, rather than retrying an install or update with another account after files may have changed.
 
 - One GitHub account can cover multiple declared repositories.
 - Resolver operations with saved bindings outside their known repository context, mixed origins, or unsupported credential types are blocked conservatively.

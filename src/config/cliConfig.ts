@@ -44,10 +44,24 @@ export function normalize(definition: CliSetting, value: unknown): CliValue {
 
 export function same(a: unknown, b: unknown) { return JSON.stringify(a) === JSON.stringify(b); }
 
+export function sameCliValue(definition: CliSetting, a: unknown, b: unknown): boolean {
+  const left = normalize(definition, a), right = normalize(definition, b);
+  if (definition.key === 'target') {
+    const canonicalize = (value: CliValue) => Array.isArray(value)
+      ? value.map(item => item === 'vscode' ? 'copilot' : item)
+      : value;
+    return same(canonicalize(left), canonicalize(right));
+  }
+  return same(left, right);
+}
+
 /** An explicit setting wins initially; otherwise import the existing CLI value. */
-export function direction(setting: CliValue, file: CliValue, last: unknown, configured = false): 'none' | 'push' | 'pull' {
-  if (same(setting, file)) return 'none';
-  return last === undefined ? configured ? 'push' : 'pull' : !same(setting, last) ? 'push' : 'pull';
+export function direction(
+  setting: CliValue, file: CliValue, last: unknown, configured = false,
+  equals: (a: unknown, b: unknown) => boolean = same
+): 'none' | 'push' | 'pull' {
+  if (equals(setting, file)) return 'none';
+  return last === undefined ? configured ? 'push' : 'pull' : !equals(setting, last) ? 'push' : 'pull';
 }
 
 export function pushArguments(definition: CliSetting, value: CliValue): string[] {

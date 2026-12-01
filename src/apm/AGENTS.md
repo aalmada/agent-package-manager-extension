@@ -4,7 +4,7 @@ Follow the [root guidance](../../AGENTS.md) for shared commands and safety rules
 
 ## CLI and contract
 
-- [The contract](contract.json) is generated from the pinned APM 0.35.0 source by [`scripts/sync-contract.py`](../../scripts/sync-contract.py). Regenerate it rather than editing it by hand; validate contract changes against the matching real CLI using the opt-in tests in [`test/apm/live.test.ts`](../../test/apm/live.test.ts).
+- [The contract](contract.json) is generated from the pinned APM 0.39.2 source by [`scripts/sync-contract.py`](../../scripts/sync-contract.py). Regenerate it rather than editing it by hand; validate contract changes against the matching real CLI using the opt-in tests in [`test/apm/live.test.ts`](../../test/apm/live.test.ts).
 - Keep command and flag availability probed for every non-baseline CLI, including newer versions. Preserve the compatibility warning and rejection of unsupported workflows.
 - Build validated argument arrays with [`buildCommandArguments`](commands.ts); use shell-free execution for CLI processes and VS Code process tasks.
 - Route commands with `requiresTerminal`: `compile --watch` uses a managed task outside the bounded mutation queue; initialization uses the terminal wizard unless `--yes`, discovery, or apply mode is explicit. Never inject `--yes` into an interactive initialization.

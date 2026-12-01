@@ -285,7 +285,7 @@ async function steps() {
   await apm().update('config.target', ['vscode', 'claude'], vscode.ConfigurationTarget.Global);
   await until('settings are written to APM config', async () => {
     const config = await json('config.json');
-    return config.prefer_ssh === true && JSON.stringify(config.install_target) === JSON.stringify(['vscode', 'claude']);
+    return config.prefer_ssh === true && JSON.stringify(config.install_target) === JSON.stringify(['copilot', 'claude']);
   });
   await apm().update('config.tempDir', join(home, 'missing'), vscode.ConfigurationTarget.Global);
   await until('a value APM rejects is reverted', () => apm().get('config.tempDir') === '');

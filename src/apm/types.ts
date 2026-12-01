@@ -27,6 +27,7 @@ export interface Marketplace {
   source: string;
   ref?: string;
   host?: string;
+  projectDeclared?: boolean;
   [key: string]: unknown;
 }
 export interface CommandOption {

@@ -53,7 +53,7 @@ Tokens are stored in VS Code SecretStorage, not project files or settings. Backg
 ## Requirements
 
 - **VS Code 1.96 or later**, running on desktop or through Remote Development (SSH, WSL, or dev containers).
-- **APM CLI**, installed on the host where the extension runs. The extension targets APM 0.35.0 and checks command compatibility.
+- **APM CLI**, installed on the host where the extension runs. The extension targets APM 0.39.2 and checks command compatibility.
 - **Workspace Trust** before running APM or reading package sources.
 
 Browser-only VS Code and virtual workspaces are not supported. Package changes require confirmation; APM handles package resolution and installation.

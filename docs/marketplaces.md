@@ -33,6 +33,12 @@ The setting is machine-scoped, so it lives in your user settings or, for Remote 
 
 For Remote Development, Git credentials and local marketplace paths must be available on the remote host.
 
+### Project-declared marketplaces
+
+A project can commit its marketplace sources in the root `apm.yml`. APM uses those declarations for project installs, ahead of any registered marketplace with the same name. The extension's marketplace setting remains machine-scoped; project declarations do not register or alter user marketplaces. Keep APM at the supported baseline or later so the extension and CLI agree on project marketplace resolution.
+
+Project-declared local sources must use an absolute path or a `~/` path. For remote project catalogs, the extension reads APM's identity-scoped cache and never substitutes a same-named registered catalog. If the project catalog has not been cached yet, its packages appear after APM loads it during an install or update.
+
 ## Browse one marketplace
 
 To show packages from a single marketplace, open the filter (funnel) menu and choose **Marketplace** > **Choose Marketplace...**, or type `@marketplace:<name>` in the search box. Choose **All Marketplaces** to clear the filter. To group the catalog by marketplace, choose **Sort By** > **Marketplace**.

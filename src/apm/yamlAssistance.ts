@@ -26,7 +26,7 @@ const childField = (field: Field, key: string) =>
   field.fields && Object.hasOwn(field.fields, key) ? field.fields[key] : field.additional;
 
 // Local working-draft hints, not an OpenAPM contract. Unknown fields stay open.
-// Sources: microsoft/apm v0.35.0 manifest-schema.md and deps/lockfile.py.
+// Sources: microsoft/apm v0.39.2 manifest-schema.md and deps/lockfile.py.
 function manifestDefinition(targets: readonly string[]): Field {
   const target: Field = { ...string('Deployment harness. Omit the field for automatic target resolution.', targets), strictValues: false };
   const targetsField: Field = { ...stringOrList(target.description), values: targets, items: target };

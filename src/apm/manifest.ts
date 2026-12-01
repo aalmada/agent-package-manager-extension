@@ -6,6 +6,7 @@ import { platform } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
+import { parse as parseYaml } from 'yaml';
 import { gitPortSuffix, record } from './adapters';
 import type { Marketplace } from './types';
 
@@ -51,6 +52,70 @@ export function projectManifestPath(root: string): string { return join(root, pr
 export function readProjectManifest(root: string): Promise<string | undefined> { return readOptional(projectManifestPath(root)); }
 export async function hasProjectManifest(root: string): Promise<boolean> { return await readProjectManifest(root) !== undefined; }
 
+function marketplaceHost(source: string): string | undefined {
+  try { return new URL(source).hostname.toLowerCase(); }
+  catch {
+    const segments = source.split('/');
+    return segments.length >= 3 && segments[0].includes('.') ? segments[0].toLowerCase() : undefined;
+  }
+}
+
+/** Reads the root project's catalog declarations without registering or mutating them. */
+export async function readProjectMarketplaces(root: string, home: string): Promise<Marketplace[]> {
+  const text = await readProjectManifest(root);
+  if (text === undefined) return [];
+  const manifest: unknown = parseYaml(text);
+  if (!record(manifest) || manifest.marketplaces === undefined) return [];
+  if (!Array.isArray(manifest.marketplaces)) throw new Error('The project marketplaces field must be a list.');
+  const names = new Set<string>();
+  return manifest.marketplaces.map((entry: unknown, index: number) => {
+    if (!record(entry) || typeof entry.name !== 'string' || !/^[A-Za-z0-9._-]+$/.test(entry.name) ||
+      typeof entry.source !== 'string' || !entry.source.trim() ||
+      (entry.ref !== undefined && typeof entry.ref !== 'string')) {
+      throw new Error(`Invalid project marketplace entry ${index + 1} in apm.yml.`);
+    }
+    const name = entry.name.trim();
+    if (names.has(name.toLowerCase())) throw new Error(`Duplicate project marketplace name "${name}" in apm.yml.`);
+    names.add(name.toLowerCase());
+    let source = entry.source.trim();
+    let ref = typeof entry.ref === 'string' && entry.ref ? entry.ref : undefined;
+    const local = isAbsolute(source) || source.startsWith('file://') || source === '~' || source.startsWith('~/') || source.startsWith('~\\');
+    const hashIndex = source.indexOf('#');
+    if (hashIndex >= 0 && !local) {
+      if (ref) throw new Error(`Project marketplace "${name}" cannot combine a source #ref with ref in apm.yml.`);
+      ref = source.slice(hashIndex + 1);
+      if (!ref || /\.json(?:\?|$)/i.test(source.slice(0, hashIndex))) throw new Error(`Project marketplace "${name}" has an invalid source #ref.`);
+      source = source.slice(0, hashIndex);
+    }
+    if (source.startsWith('~') && !local) {
+      throw new Error(`Project marketplace "${name}" has an invalid local source.`);
+    }
+    if (source === '~' || source.startsWith('~/') || source.startsWith('~\\')) {
+      source = resolve(home, source === '~' ? '' : source.slice(2));
+    }
+    if (source.startsWith('file://')) source = fileURLToPath(source);
+    if (/^\.\.?[\\/]/.test(source)) {
+      throw new Error(`Project marketplace "${name}" must use an absolute path or a ~/ path in apm.yml.`);
+    }
+    if (local && !isAbsolute(source)) throw new Error(`Project marketplace "${name}" has an invalid local source.`);
+    if (!local && !/^[a-z][a-z0-9+.-]*:\/\//i.test(source) && !/^[^@/:\s]+@[^:/]+:/.test(source)) {
+      const segments = source.split('/');
+      if (segments.length === 2) source = `https://${process.env.GITHUB_HOST || 'github.com'}/${source}`;
+      else if (segments.length >= 3 && segments[0].includes('.')) source = `https://${source}`;
+    }
+    return {
+      ...entry, name, source, ref: ref ?? 'main', host: marketplaceHost(source) ?? 'github.com', projectDeclared: true
+    };
+  });
+}
+
+export function mergeProjectMarketplaces(registered: readonly Marketplace[], project: readonly Marketplace[]): Marketplace[] {
+  return [
+    ...registered.filter(marketplace => !project.some(entry => entry.name.toLowerCase() === marketplace.name.toLowerCase())),
+    ...project
+  ];
+}
+
 function escapesRoot(root: string, path: string): boolean {
   const rel = relative(root, path);
   return rel === '..' || rel.startsWith(`..${sep}`) || isAbsolute(rel);
@@ -76,7 +141,7 @@ export async function listContained(root: string, path: string): Promise<Dirent[
   return actual === undefined ? undefined : readdir(actual, { withFileTypes: true });
 }
 
-// Mirrors APM 0.35.0's URL-derived cache identity; never used for resolution/auth.
+// Mirrors APM's URL-derived cache identity; never used for resolution/auth.
 export function cacheShard(source: string): string {
   const scp = source.match(/^([a-zA-Z0-9_][a-zA-Z0-9_.+-]*)@([^:/[\]]+):([^?]+)$/);
   const url = new URL(scp ? `ssh://${scp[1]}@${scp[2]}/${scp[3].replace(/^\//, '')}` : source);
@@ -126,6 +191,18 @@ export async function marketplaceManifest(marketplace: Marketplace, home: string
     return { notice: 'No manifest was found in the local marketplace snapshot.' };
   }
   const host = marketplace.host ?? 'github.com';
+  if (marketplace.projectDeclared) {
+    const direct = /\/marketplace\.json(?:\?|$)/i.test(source);
+    const kind = direct ? 'url' : host === 'github.com' || host.endsWith('.ghe.com') ? 'github'
+      : host === 'gitlab.com' ? 'gitlab'
+        : /(?:dev\.azure\.com|visualstudio\.com)$/.test(host) ? 'ado' : 'git';
+    const ref = direct ? '' : marketplace.ref ?? 'main';
+    const identity = [kind, source, ref, direct ? '' : 'marketplace.json'].join('\0');
+    const key = `project__${hash(identity).slice(0, 16)}`;
+    const text = await readOptional(join(home, '.apm', 'cache', 'marketplace', `${key}.json`));
+    if (text !== undefined) return { manifest: parseManifest(text) };
+    return { notice: 'The project-declared marketplace has no cached manifest yet. APM will load it when an install or update resolves a package from this catalog.' };
+  }
   const candidates = [
     marketplace.name, `${safeName(host)}__${marketplace.name}`,
     `git__${safeName(host)}__${safeName(marketplace.name)}`,

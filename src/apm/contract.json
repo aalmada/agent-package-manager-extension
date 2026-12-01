@@ -1,5 +1,5 @@
 {
-  "version": "0.35.0",
+  "version": "0.39.2",
   "commands": [
     {
       "id": "approve",
@@ -8,7 +8,7 @@
       "command": [
         "approve"
       ],
-      "description": "Approve executable primitives (hooks, MCP, LSP, bin, canvas) for packages.\n\nBy default writes to the project ``apm.yml`` ``executables.allow`` block\n(committed). Use ``--user`` to record a personal grant in\n``~/.apm/config.json`` instead.\n\nExamples:\n\n    apm approve owner/repo\n\n    apm approve --recommended\n\n    apm approve --list\n\n    apm approve --user owner/repo",
+      "description": "Approve executable primitives (hooks, MCP, LSP, bin, canvas) for packages.\n\nBy default writes to the project ``apm.yml`` ``executables.allow`` block\n(committed). Use ``--user`` to record a personal grant in your APM user\nconfig instead.\n\nExamples:\n\n    apm approve owner/repo\n\n    apm approve --recommended\n\n    apm approve --list\n\n    apm approve --user owner/repo\n\n    apm approve -g owner/repo",
       "options": [
         {
           "name": "--pending",
@@ -80,7 +80,23 @@
           "required": false,
           "repeatable": false,
           "nargs": 1,
-          "description": "Persist to your personal ~/.apm/config.json (lowest authority) instead of the shared project apm.yml.",
+          "description": "Persist to your personal APM user config (lowest authority) instead of the shared project apm.yml.",
+          "optionalValue": false,
+          "hidden": false,
+          "at": 1
+        },
+        {
+          "name": "--global",
+          "label": "global",
+          "type": "boolean",
+          "aliases": [
+            "-g",
+            "--global"
+          ],
+          "required": false,
+          "repeatable": false,
+          "nargs": 1,
+          "description": "Approve packages installed at user scope (apm install -g); records the grant in the user-scope apm.yml.",
           "optionalValue": false,
           "hidden": false,
           "at": 1
@@ -102,7 +118,7 @@
           "at": 1
         }
       ],
-      "global": false,
+      "global": true,
       "mutates": true,
       "interactive": false,
       "experimental": false,
@@ -636,7 +652,7 @@
           "required": false,
           "repeatable": false,
           "nargs": 1,
-          "description": "Preview compilation without writing files (shows placement decisions)",
+          "description": "Preview compilation without writing files or running pre-compile scripts (shows placement decisions)",
           "optionalValue": false,
           "hidden": false,
           "at": 1
@@ -821,7 +837,7 @@
           "required": false,
           "repeatable": false,
           "nargs": 1,
-          "description": "Include the instructions section in CLAUDE.md even when .claude/rules/ is already populated, and in AGENTS.md even when .github/instructions/ is already populated, in .github/copilot-instructions.md even when the matching .github/instructions/ file is deployed, or in .agents/rules/ for Antigravity. Overrides the default deduplication that normally omits these sections to avoid duplicate context. Affects the Claude, Copilot, and Antigravity deduplication paths. Alias: --no-dedup.",
+          "description": "Include instructions in AGENTS.md even when .claude/rules/ or .github/instructions/ already deliver them, in .github/copilot-instructions.md even when the matching .github/instructions/ file is deployed, or in .agents/rules/ for Antigravity. Overrides the default deduplication that normally omits these sections to avoid duplicate context. Affects the Claude, Copilot, and Antigravity deduplication paths. Alias: --no-dedup.",
           "optionalValue": false,
           "hidden": false,
           "negative": "--no-force-instructions",
@@ -854,7 +870,7 @@
           "required": false,
           "repeatable": false,
           "nargs": 1,
-          "description": "Write AGENTS.md / CLAUDE.md outputs under DIR instead of $PWD; sources (apm.yml, .apm/, project tree for placement scoring) continue resolving from $PWD. Pairs with 'apm install --root' for scratch-dir verification. Cannot be combined with --watch.",
+          "description": "Write AGENTS.md / CLAUDE.md outputs under DIR instead of $PWD; sources (apm.yml, .apm/, project tree for placement scoring) continue resolving from $PWD. Pairs with 'apm install --root' for scratch-dir verification. Cannot be combined with --watch. Pre-compile lifecycle scripts do not run.",
           "optionalValue": false,
           "hidden": false,
           "at": 1
@@ -870,7 +886,7 @@
           "required": false,
           "repeatable": false,
           "nargs": 1,
-          "description": "Compile user-scope root context files (~/.claude/CLAUDE.md, etc.) from ~/.apm/apm_modules, using target(s) from ~/.apm/apm.yml or every supported target when undeclared. Cannot be combined with project-scoped output flags such as --target, --all, --watch, --root, or --output; use with --dry-run to preview changes.",
+          "description": "Compile user-scope root context files (~/.claude/CLAUDE.md, etc.) from the APM user home, using its manifest targets or every supported target when undeclared. Cannot be combined with project-scoped output flags such as --target, --all, --watch, --root, or --output; use with --dry-run to preview changes.",
           "optionalValue": false,
           "hidden": false,
           "default": false,
@@ -1052,7 +1068,7 @@
       "command": [
         "deny"
       ],
-      "description": "Deny executable primitives for packages (a narrowing override).\n\nWrites a deny entry to the project ``executables.deny`` (default) or your\npersonal ``~/.apm/config.json`` (``--user``). Deny always wins.\n\nExample:\n\n    apm deny owner/repo",
+      "description": "Deny executable primitives for packages (a narrowing override).\n\nWrites a deny entry to the project ``executables.deny`` (default) or your\npersonal APM user config (``--user``). Deny always wins.\n\nExample:\n\n    apm deny owner/repo",
       "options": [
         {
           "name": "--user",
@@ -1064,7 +1080,23 @@
           "required": false,
           "repeatable": false,
           "nargs": 1,
-          "description": "Record the deny in your personal ~/.apm/config.json instead of apm.yml.",
+          "description": "Record the deny in your personal APM user config instead of apm.yml.",
+          "optionalValue": false,
+          "hidden": false,
+          "at": 1
+        },
+        {
+          "name": "--global",
+          "label": "global",
+          "type": "boolean",
+          "aliases": [
+            "-g",
+            "--global"
+          ],
+          "required": false,
+          "repeatable": false,
+          "nargs": 1,
+          "description": "Deny packages installed at user scope (apm install -g).",
           "optionalValue": false,
           "hidden": false,
           "at": 1
@@ -1086,7 +1118,7 @@
           "at": 1
         }
       ],
-      "global": false,
+      "global": true,
       "mutates": true,
       "interactive": false,
       "experimental": false,
@@ -1207,7 +1239,7 @@
           "required": false,
           "repeatable": false,
           "nargs": 1,
-          "description": "List user-scope dependencies (~/.apm/) instead of project",
+          "description": "List dependencies in the APM user home instead of the project",
           "optionalValue": false,
           "hidden": false,
           "default": false,
@@ -1282,7 +1314,7 @@
           "required": false,
           "repeatable": false,
           "nargs": 1,
-          "description": "Show user-scope dependency tree (~/.apm/)",
+          "description": "Show the dependency tree in the APM user home",
           "optionalValue": false,
           "hidden": false,
           "default": false,
@@ -1388,7 +1420,7 @@
           "required": false,
           "repeatable": false,
           "nargs": 1,
-          "description": "Update user-scope dependencies (~/.apm/)",
+          "description": "Update dependencies in the APM user home",
           "optionalValue": false,
           "hidden": false,
           "default": false,
@@ -1448,7 +1480,7 @@
           "required": false,
           "repeatable": false,
           "nargs": 1,
-          "description": "Resolve against the user-scope lockfile (~/.apm/apm.lock.yaml).",
+          "description": "Resolve against the lockfile in the APM user home.",
           "optionalValue": false,
           "hidden": false,
           "default": false,
@@ -1797,6 +1829,72 @@
       "source": "apm_cli/commands/experimental.py"
     },
     {
+      "id": "export-patch",
+      "label": "apm export-patch",
+      "category": "Setup and maintenance",
+      "command": [
+        "export-patch"
+      ],
+      "description": "Export local edits to APM-managed files as patches against their source packages",
+      "options": [
+        {
+          "name": "--out",
+          "label": "out",
+          "type": "string",
+          "aliases": [
+            "--out",
+            "-o"
+          ],
+          "required": false,
+          "repeatable": false,
+          "nargs": 1,
+          "description": "Directory to write per-package <pkg>@<ref>.patch files into",
+          "optionalValue": false,
+          "hidden": false,
+          "default": "patches",
+          "at": 1
+        },
+        {
+          "name": "--dry-run",
+          "label": "dry run",
+          "type": "boolean",
+          "aliases": [
+            "--dry-run"
+          ],
+          "required": false,
+          "repeatable": false,
+          "nargs": 1,
+          "description": "List what would be exported without writing patch files",
+          "optionalValue": false,
+          "hidden": false,
+          "at": 1
+        },
+        {
+          "name": "--verbose",
+          "label": "verbose",
+          "type": "boolean",
+          "aliases": [
+            "--verbose",
+            "-v"
+          ],
+          "required": false,
+          "repeatable": false,
+          "nargs": 1,
+          "description": "Show detailed replay progress",
+          "optionalValue": false,
+          "hidden": false,
+          "at": 1
+        }
+      ],
+      "positionals": [],
+      "global": false,
+      "mutates": true,
+      "interactive": false,
+      "experimental": false,
+      "deprecated": false,
+      "source": "apm_cli/commands/export_patch.py"
+    },
+    {
       "id": "find",
       "label": "apm find",
       "category": "Packages",
@@ -1909,9 +2007,9 @@
           "required": false,
           "repeatable": false,
           "nargs": 1,
-          "description": "(deprecated) Use 'apm plugin init' instead. Scaffolds plugin.json + apm.yml.",
+          "description": "",
           "optionalValue": false,
-          "hidden": false,
+          "hidden": true,
           "at": 1
         },
         {
@@ -1924,9 +2022,9 @@
           "required": false,
           "repeatable": false,
           "nargs": 1,
-          "description": "(deprecated) Use 'apm marketplace init' instead. Seeds a marketplace block.",
+          "description": "",
           "optionalValue": false,
-          "hidden": false,
+          "hidden": true,
           "at": 1
         },
         {
@@ -1940,6 +2038,66 @@
           "repeatable": false,
           "nargs": 1,
           "description": "Comma-separated target list (skip prompt, write directly)",
+          "optionalValue": false,
+          "hidden": false,
+          "at": 1
+        },
+        {
+          "name": "--name",
+          "label": "name",
+          "type": "string",
+          "aliases": [
+            "--name"
+          ],
+          "required": false,
+          "repeatable": false,
+          "nargs": 1,
+          "description": "Project name written to apm.yml. Ignored when a positional project name is given.",
+          "optionalValue": false,
+          "hidden": false,
+          "at": 1
+        },
+        {
+          "name": "--description",
+          "label": "description",
+          "type": "string",
+          "aliases": [
+            "--description"
+          ],
+          "required": false,
+          "repeatable": false,
+          "nargs": 1,
+          "description": "Project description (default: auto-detected)",
+          "optionalValue": false,
+          "hidden": false,
+          "at": 1
+        },
+        {
+          "name": "--version",
+          "label": "version",
+          "type": "string",
+          "aliases": [
+            "--version"
+          ],
+          "required": false,
+          "repeatable": false,
+          "nargs": 1,
+          "description": "Project version (default: 1.0.0)",
+          "optionalValue": false,
+          "hidden": false,
+          "at": 1
+        },
+        {
+          "name": "--author",
+          "label": "author",
+          "type": "string",
+          "aliases": [
+            "--author"
+          ],
+          "required": false,
+          "repeatable": false,
+          "nargs": 1,
+          "description": "Project author (default: git config user.name)",
           "optionalValue": false,
           "hidden": false,
           "at": 1
@@ -1971,7 +2129,7 @@
           "required": false,
           "repeatable": false,
           "nargs": 1,
-          "description": "Add existing local package references to consumer apm.yml; never install.",
+          "description": "Add existing local package references to consumer apm.yml (implies --discover); never install.",
           "optionalValue": false,
           "hidden": false,
           "at": 1
@@ -2008,7 +2166,7 @@
           "required": false,
           "repeatable": false,
           "nargs": 1,
-          "description": "Discover under home and declare packages in ~/.apm/apm.yml",
+          "description": "Discover under home and declare packages in the APM user manifest",
           "optionalValue": false,
           "hidden": false,
           "at": 1
@@ -2039,21 +2197,6 @@
       ],
       "description": "Install APM, MCP, and LSP dependencies (supports APM packages, Claude skills (SKILL.md), and plugin collections (plugin.json); auto-creates apm.yml; use --allow-insecure for http:// packages)",
       "options": [
-        {
-          "name": "--runtime",
-          "label": "runtime",
-          "type": "string",
-          "aliases": [
-            "--runtime"
-          ],
-          "required": false,
-          "repeatable": false,
-          "nargs": 1,
-          "description": "",
-          "optionalValue": false,
-          "hidden": false,
-          "at": 1
-        },
         {
           "name": "--exclude",
           "label": "exclude",
@@ -2138,14 +2281,15 @@
           "label": "frozen",
           "type": "boolean",
           "aliases": [
-            "--frozen"
+            "--frozen/--no-frozen"
           ],
           "required": false,
           "repeatable": false,
           "nargs": 1,
-          "description": "Refuse to install when apm.lock.yaml is missing or out of sync with apm.yml, including Git source, ref, host provider, transport, and MCP config state (CI-safe; mutually exclusive with --update, --mcp, and positional packages). Use 'apm audit' for on-disk integrity.",
+          "description": "Refuse to install when apm.lock.yaml is missing or out of sync with apm.yml, including Git source, ref, host provider, transport, and MCP config state, or when deployed files do not match the hashes it records (CI-safe; mutually exclusive with --update, --mcp, and positional packages). Default when CI is truthy and apm.lock.yaml exists; --no-frozen opts out.",
           "optionalValue": false,
           "hidden": false,
+          "negative": "--no-frozen",
           "at": 1
         },
         {
@@ -2160,21 +2304,6 @@
           "repeatable": false,
           "nargs": 1,
           "description": "Show detailed installation information",
-          "optionalValue": false,
-          "hidden": false,
-          "at": 1
-        },
-        {
-          "name": "--trust-transitive-mcp",
-          "label": "trust transitive mcp",
-          "type": "boolean",
-          "aliases": [
-            "--trust-transitive-mcp"
-          ],
-          "required": false,
-          "repeatable": false,
-          "nargs": 1,
-          "description": "Trust self-defined MCP servers from transitive packages (skip re-declaration requirement)",
           "optionalValue": false,
           "hidden": false,
           "at": 1
@@ -2269,7 +2398,7 @@
           "required": false,
           "repeatable": false,
           "nargs": 1,
-          "description": "Install to user scope (~/.apm/) instead of the current project. Direct MCP installs create or update ~/.apm/apm.yml. Mixed selections warn and skip workspace-only runtimes; selections with no global-capable runtime exit 2 before changing the user manifest, lockfile, or runtime configuration. Supported runtimes include Copilot CLI, Claude Code, Cursor, OpenCode, Codex CLI, Gemini CLI, Antigravity CLI, Hermes, Kiro, Windsurf, and JetBrains Copilot.",
+          "description": "Install to the APM user home ($APM_HOME, default ~/.apm) instead of the current project. Direct MCP installs create or update the user manifest. APM_HOME controls metadata but not target deployment. Mixed selections warn and skip workspace-only runtimes; selections with no global-capable runtime exit 2 before changing the user manifest, lockfile, or runtime configuration. Runtimes without user-scope support are skipped with a warning that lists the supported ones.",
           "optionalValue": false,
           "hidden": false,
           "default": false,
@@ -2318,6 +2447,22 @@
           "repeatable": false,
           "nargs": 1,
           "description": "Restore the legacy permissive cross-protocol fallback chain (escape hatch for migrating users; also: APM_ALLOW_PROTOCOL_FALLBACK=1). Caveat: fallback reuses the same port across schemes; on servers that use different SSH and HTTPS ports, omit this flag and pin the dependency with an explicit ssh:// or https:// URL.",
+          "optionalValue": false,
+          "hidden": false,
+          "default": false,
+          "at": 1
+        },
+        {
+          "name": "--auth-first",
+          "label": "auth first",
+          "type": "boolean",
+          "aliases": [
+            "--auth-first"
+          ],
+          "required": false,
+          "repeatable": false,
+          "nargs": 1,
+          "description": "Skip the anonymous-first HTTPS attempt for github.com and use your resolved credentials immediately (also: APM_GITHUB_AUTH_FIRST=1, apm config set github-auth-first true). Escape hatch for TLS-inspecting proxies the isolated anonymous attempt cannot pass. Trade-off: forwards credentials on the first attempt.",
           "optionalValue": false,
           "hidden": false,
           "default": false,
@@ -2512,7 +2657,7 @@
           "required": false,
           "repeatable": false,
           "nargs": 1,
-          "description": "Re-fetch all dependencies from upstream and re-resolve all ref pins. Use 'apm update' for interactive upgrade planning.",
+          "description": "Re-fetch all dependencies from upstream and re-resolve all ref pins. Marketplaces are revalidated; the install fails rather than use stale marketplace data. Use 'apm update' for interactive upgrade planning.",
           "optionalValue": false,
           "hidden": false,
           "default": false,
@@ -2566,6 +2711,21 @@
           "at": 1
         },
         {
+          "name": "--accept-ref-change",
+          "label": "accept ref change",
+          "type": "boolean",
+          "aliases": [
+            "--accept-ref-change"
+          ],
+          "required": false,
+          "repeatable": false,
+          "nargs": 1,
+          "description": "Accept marketplace plugins whose ref changed since it was pinned (a possible ref swap).",
+          "optionalValue": false,
+          "hidden": false,
+          "at": 1
+        },
+        {
           "name": "--root",
           "label": "root",
           "type": "string",
@@ -2576,6 +2736,51 @@
           "repeatable": false,
           "nargs": 1,
           "description": "Install into DIR instead of $PWD: apm_modules/, apm.lock.yaml, .claude/, .codex/, .agents/, .opencode/ are written under DIR while sources (apm.yml, .apm/, local-path packages) continue resolving from $PWD. Mirrors 'pip install --target' / 'npm install --prefix'. Project scope only; not valid with --global.",
+          "optionalValue": false,
+          "hidden": false,
+          "at": 1
+        },
+        {
+          "name": "--runtime",
+          "label": "runtime",
+          "type": "string",
+          "aliases": [
+            "--runtime"
+          ],
+          "required": false,
+          "repeatable": false,
+          "nargs": 1,
+          "description": "",
+          "optionalValue": false,
+          "hidden": false,
+          "at": 1
+        },
+        {
+          "name": "--trust-transitive-mcp",
+          "label": "trust transitive mcp",
+          "type": "boolean",
+          "aliases": [
+            "--trust-transitive-mcp"
+          ],
+          "required": false,
+          "repeatable": false,
+          "nargs": 1,
+          "description": "Trust MCP servers from transitive packages that are self-defined or set their own registry or configuration (skip re-declaration requirement)",
+          "optionalValue": false,
+          "hidden": false,
+          "at": 1
+        },
+        {
+          "name": "--policy",
+          "label": "policy",
+          "type": "string",
+          "aliases": [
+            "--policy"
+          ],
+          "required": false,
+          "repeatable": false,
+          "nargs": 1,
+          "description": "",
           "optionalValue": false,
           "hidden": false,
           "at": 1
@@ -2729,7 +2934,7 @@
         "lifecycle",
         "trust"
       ],
-      "description": "Trust the project apm.yml lifecycle: block so its scripts run on install.",
+      "description": "Trust the project apm.yml lifecycle: block so its scripts run.",
       "options": [
         {
           "name": "--verbose",
@@ -2861,7 +3066,7 @@
           "required": false,
           "repeatable": false,
           "nargs": 1,
-          "description": "Operate on ~/.apm/apm.yml instead of the current project",
+          "description": "Operate on the APM user home ($APM_HOME) instead of the current project",
           "optionalValue": false,
           "hidden": false,
           "default": false,
@@ -3183,6 +3388,21 @@
           "at": 2
         },
         {
+          "name": "--path",
+          "label": "path",
+          "type": "string",
+          "aliases": [
+            "--path"
+          ],
+          "required": false,
+          "repeatable": false,
+          "nargs": 1,
+          "description": "Repository-relative path to the marketplace JSON file, for files outside the default locations. Skips auto-discovery.",
+          "optionalValue": false,
+          "hidden": false,
+          "at": 2
+        },
+        {
           "name": "--verbose",
           "label": "verbose",
           "type": "boolean",
@@ -3194,6 +3414,37 @@
           "repeatable": false,
           "nargs": 1,
           "description": "Show detailed output",
+          "optionalValue": false,
+          "hidden": false,
+          "at": 2
+        },
+        {
+          "name": "--yes",
+          "label": "yes",
+          "type": "boolean",
+          "aliases": [
+            "--yes",
+            "-y"
+          ],
+          "required": false,
+          "repeatable": false,
+          "nargs": 1,
+          "description": "Replace an alias already registered to another catalog without prompting",
+          "optionalValue": false,
+          "hidden": false,
+          "at": 2
+        },
+        {
+          "name": "--offline",
+          "label": "offline",
+          "type": "boolean",
+          "aliases": [
+            "--offline"
+          ],
+          "required": false,
+          "repeatable": false,
+          "nargs": 1,
+          "description": "Read local apm.yml without network (remote entries need commit SHAs)",
           "optionalValue": false,
           "hidden": false,
           "at": 2
@@ -3295,6 +3546,21 @@
           "repeatable": false,
           "nargs": 1,
           "description": "Show detailed output",
+          "optionalValue": false,
+          "hidden": false,
+          "at": 2
+        },
+        {
+          "name": "--offline",
+          "label": "offline",
+          "type": "boolean",
+          "aliases": [
+            "--offline"
+          ],
+          "required": false,
+          "repeatable": false,
+          "nargs": 1,
+          "description": "Read local apm.yml without network (remote entries need commit SHAs)",
           "optionalValue": false,
           "hidden": false,
           "at": 2
@@ -3716,6 +3982,21 @@
           "at": 3
         },
         {
+          "name": "--category",
+          "label": "category",
+          "type": "string",
+          "aliases": [
+            "--category"
+          ],
+          "required": false,
+          "repeatable": false,
+          "nargs": 1,
+          "description": "Package category (e.g. 'developer-tools'); required for Codex output",
+          "optionalValue": false,
+          "hidden": false,
+          "at": 3
+        },
+        {
           "name": "--tags",
           "label": "tags",
           "type": "string",
@@ -3925,6 +4206,21 @@
           "at": 3
         },
         {
+          "name": "--category",
+          "label": "category",
+          "type": "string",
+          "aliases": [
+            "--category"
+          ],
+          "required": false,
+          "repeatable": false,
+          "nargs": 1,
+          "description": "Package category (e.g. 'developer-tools'); required for Codex output",
+          "optionalValue": false,
+          "hidden": false,
+          "at": 3
+        },
+        {
           "name": "--tags",
           "label": "tags",
           "type": "string",
@@ -4054,7 +4350,7 @@
         "marketplace",
         "update"
       ],
-      "description": "Refresh marketplace cache",
+      "description": "Revalidate cached marketplace data for NAME, or for every registered marketplace if NAME is omitted. Exits 1 if any marketplace fails to revalidate; its last valid cached copy is kept.",
       "options": [
         {
           "name": "--verbose",
@@ -4155,14 +4451,229 @@
         "mcp",
         "install"
       ],
-      "description": "Add an MCP server to apm.yml. Alias for 'apm install --mcp'.\n\nExamples:\n\n  apm mcp install fetch -- npx -y @modelcontextprotocol/server-fetch\n\n  apm mcp install api --transport http --url https://example.com/mcp\n\n\b\nForwarded install options (see 'apm install --help' for the full list):\n  --transport [stdio|http|sse|streamable-http]\n  --url URL              Server URL for remote transports\n  --env KEY=VALUE        Environment variable (repeatable)\n  --header KEY=VALUE     HTTP header (repeatable)\n  -t, --target TARGET    Agent target(s) to deploy to\n  --registry URL         Custom registry URL\n  --mcp-version VER      Pin registry entry to a specific version\n  -g, --global           Install to user scope (~/.apm/)\n  --trust-transitive-mcp Trust MCP servers from transitive dependencies\n  --dev / --dry-run / --force / --verbose / --no-policy",
+      "description": "Add an MCP server to apm.yml. Alias for 'apm install --mcp'.\n\nExamples:\n\n  apm mcp install fetch -- npx -y @modelcontextprotocol/server-fetch\n\n  apm mcp install api --transport http --url https://example.com/mcp\n\nThe forwarded install options below are defined by 'apm install'; '--mcp NAME' is implied, so their '(requires --mcp)' notes are already met. Other 'apm install' options are passed through unchanged; see 'apm install --help' for the full list.",
       "options": [
+        {
+          "name": "--transport",
+          "label": "transport",
+          "type": "choice",
+          "aliases": [
+            "--transport"
+          ],
+          "required": false,
+          "repeatable": false,
+          "nargs": 1,
+          "description": "MCP transport (stdio, http, sse, streamable-http). Inferred from --url or post-- command when omitted (requires --mcp).",
+          "optionalValue": false,
+          "hidden": false,
+          "choices": [
+            "stdio",
+            "http",
+            "sse",
+            "streamable-http"
+          ],
+          "at": 2
+        },
+        {
+          "name": "--url",
+          "label": "url",
+          "type": "string",
+          "aliases": [
+            "--url"
+          ],
+          "required": false,
+          "repeatable": false,
+          "nargs": 1,
+          "description": "MCP server URL for http/sse/streamable-http transports (requires --mcp).",
+          "optionalValue": false,
+          "hidden": false,
+          "at": 2
+        },
+        {
+          "name": "--env",
+          "label": "env",
+          "type": "string",
+          "aliases": [
+            "--env"
+          ],
+          "required": false,
+          "repeatable": true,
+          "nargs": 1,
+          "description": "Environment variable for stdio MCP, repeatable (requires --mcp).",
+          "optionalValue": false,
+          "hidden": false,
+          "at": 2
+        },
+        {
+          "name": "--header",
+          "label": "header",
+          "type": "string",
+          "aliases": [
+            "--header"
+          ],
+          "required": false,
+          "repeatable": true,
+          "nargs": 1,
+          "description": "HTTP header for remote MCP, repeatable (requires --mcp and --url).",
+          "optionalValue": false,
+          "hidden": false,
+          "at": 2
+        },
+        {
+          "name": "--target",
+          "label": "target",
+          "type": "string",
+          "aliases": [
+            "--target",
+            "-t"
+          ],
+          "required": false,
+          "repeatable": false,
+          "nargs": 1,
+          "description": "",
+          "optionalValue": false,
+          "hidden": false,
+          "at": 2
+        },
+        {
+          "name": "--registry",
+          "label": "registry",
+          "type": "string",
+          "aliases": [
+            "--registry"
+          ],
+          "required": false,
+          "repeatable": false,
+          "nargs": 1,
+          "description": "MCP registry URL (http:// or https://) for resolving --mcp NAME. Precedence: this flag, MCP_REGISTRY_URL, apm config, then the public default. Captured in apm.yml on the entry's 'registry:' field for auditability. Not valid with --url or a stdio command (self-defined entries).",
+          "optionalValue": false,
+          "hidden": false,
+          "at": 2
+        },
+        {
+          "name": "--mcp-version",
+          "label": "mcp version",
+          "type": "string",
+          "aliases": [
+            "--mcp-version"
+          ],
+          "required": false,
+          "repeatable": false,
+          "nargs": 1,
+          "description": "Pin MCP registry entry to a specific version (requires --mcp).",
+          "optionalValue": false,
+          "hidden": false,
+          "at": 2
+        },
+        {
+          "name": "--global",
+          "label": "global",
+          "type": "boolean",
+          "aliases": [
+            "--global",
+            "-g"
+          ],
+          "required": false,
+          "repeatable": false,
+          "nargs": 1,
+          "description": "Install to the APM user home ($APM_HOME, default ~/.apm) instead of the current project. Direct MCP installs create or update the user manifest. APM_HOME controls metadata but not target deployment. Mixed selections warn and skip workspace-only runtimes; selections with no global-capable runtime exit 2 before changing the user manifest, lockfile, or runtime configuration. Runtimes without user-scope support are skipped with a warning that lists the supported ones.",
+          "optionalValue": false,
+          "hidden": false,
+          "default": false,
+          "at": 2
+        },
+        {
+          "name": "--trust-transitive-mcp",
+          "label": "trust transitive mcp",
+          "type": "boolean",
+          "aliases": [
+            "--trust-transitive-mcp"
+          ],
+          "required": false,
+          "repeatable": false,
+          "nargs": 1,
+          "description": "Trust MCP servers from transitive packages that are self-defined or set their own registry or configuration (skip re-declaration requirement)",
+          "optionalValue": false,
+          "hidden": false,
+          "at": 2
+        },
+        {
+          "name": "--dev",
+          "label": "dev",
+          "type": "boolean",
+          "aliases": [
+            "--dev"
+          ],
+          "required": false,
+          "repeatable": false,
+          "nargs": 1,
+          "description": "Install as development dependency (devDependencies)",
+          "optionalValue": false,
+          "hidden": false,
+          "default": false,
+          "at": 2
+        },
+        {
+          "name": "--dry-run",
+          "label": "dry run",
+          "type": "boolean",
+          "aliases": [
+            "--dry-run"
+          ],
+          "required": false,
+          "repeatable": false,
+          "nargs": 1,
+          "description": "Show what would change without writing files",
+          "optionalValue": false,
+          "hidden": false,
+          "at": 2
+        },
+        {
+          "name": "--force",
+          "label": "force",
+          "type": "boolean",
+          "aliases": [
+            "--force"
+          ],
+          "required": false,
+          "repeatable": false,
+          "nargs": 1,
+          "description": "Overwrite locally-authored files on collision and deploy despite critical security findings (does NOT refresh refs; use 'apm update' for that)",
+          "optionalValue": false,
+          "hidden": false,
+          "at": 2
+        },
         {
           "name": "--verbose",
           "label": "verbose",
           "type": "boolean",
-          "at": 0,
-          "description": "Enable APM debug logging (root option)."
+          "aliases": [
+            "--verbose",
+            "-v"
+          ],
+          "required": false,
+          "repeatable": false,
+          "nargs": 1,
+          "description": "Show detailed installation information",
+          "optionalValue": false,
+          "hidden": false,
+          "at": 2
+        },
+        {
+          "name": "--no-policy",
+          "label": "no policy",
+          "type": "boolean",
+          "aliases": [
+            "--no-policy"
+          ],
+          "required": false,
+          "repeatable": false,
+          "nargs": 1,
+          "description": "Skip org policy enforcement for this invocation. Does NOT bypass apm audit --ci.",
+          "optionalValue": false,
+          "hidden": false,
+          "default": false,
+          "at": 2
         }
       ],
       "positionals": [
@@ -4354,7 +4865,7 @@
           "required": false,
           "repeatable": false,
           "nargs": 1,
-          "description": "Check user-scope dependencies (~/.apm/)",
+          "description": "Check dependencies in the APM user home",
           "optionalValue": false,
           "hidden": false,
           "default": false,
@@ -4799,6 +5310,51 @@
           "at": 2
         },
         {
+          "name": "--description",
+          "label": "description",
+          "type": "string",
+          "aliases": [
+            "--description"
+          ],
+          "required": false,
+          "repeatable": false,
+          "nargs": 1,
+          "description": "Plugin description (default: auto-detected)",
+          "optionalValue": false,
+          "hidden": false,
+          "at": 2
+        },
+        {
+          "name": "--version",
+          "label": "version",
+          "type": "string",
+          "aliases": [
+            "--version"
+          ],
+          "required": false,
+          "repeatable": false,
+          "nargs": 1,
+          "description": "Plugin version (default: 1.0.0, or 0.1.0 with --yes)",
+          "optionalValue": false,
+          "hidden": false,
+          "at": 2
+        },
+        {
+          "name": "--author",
+          "label": "author",
+          "type": "string",
+          "aliases": [
+            "--author"
+          ],
+          "required": false,
+          "repeatable": false,
+          "nargs": 1,
+          "description": "Plugin author (default: git config user.name)",
+          "optionalValue": false,
+          "hidden": false,
+          "at": 2
+        },
+        {
           "name": "--verbose",
           "label": "verbose",
           "type": "boolean",
@@ -4842,6 +5398,22 @@
       "description": "Explain the effective executable-trust decision for an installed package",
       "options": [
         {
+          "name": "--global",
+          "label": "global",
+          "type": "boolean",
+          "aliases": [
+            "-g",
+            "--global"
+          ],
+          "required": false,
+          "repeatable": false,
+          "nargs": 1,
+          "description": "Explain a package installed at user scope (apm install -g).",
+          "optionalValue": false,
+          "hidden": false,
+          "at": 2
+        },
+        {
           "name": "--verbose",
           "label": "verbose",
           "type": "boolean",
@@ -4858,7 +5430,7 @@
           "at": 2
         }
       ],
-      "global": false,
+      "global": true,
       "mutates": true,
       "interactive": false,
       "experimental": false,
@@ -4958,6 +5530,22 @@
           "at": 2
         },
         {
+          "name": "--global",
+          "label": "global",
+          "type": "boolean",
+          "aliases": [
+            "--global",
+            "-g"
+          ],
+          "required": false,
+          "repeatable": false,
+          "nargs": 1,
+          "description": "Show the user-scope (apm install -g) policy posture instead of the project's.",
+          "optionalValue": false,
+          "hidden": false,
+          "at": 2
+        },
+        {
           "name": "--verbose",
           "label": "verbose",
           "type": "boolean",
@@ -4966,7 +5554,7 @@
         }
       ],
       "positionals": [],
-      "global": false,
+      "global": true,
       "mutates": true,
       "interactive": false,
       "experimental": false,
@@ -5105,7 +5693,7 @@
           "required": true,
           "repeatable": false,
           "nargs": 1,
-          "description": "Package identity to publish as (owner/repo, e.g. acme/my-skill).",
+          "description": "Package identity to publish as, exactly as consumers write it in a registry dependency's 'id:' (e.g. acme/my-skill or gitlab.com/acme/my-skill). A host is part of the identity.",
           "optionalValue": false,
           "hidden": false,
           "at": 1
@@ -5587,6 +6175,21 @@
           "at": 1
         },
         {
+          "name": "--trust-lockfile",
+          "label": "trust lockfile",
+          "type": "boolean",
+          "aliases": [
+            "--trust-lockfile"
+          ],
+          "required": false,
+          "repeatable": false,
+          "nargs": 1,
+          "description": "When a file lacks deployment evidence (no receipt, source unreachable), delete it only if its bytes match apm.lock.yaml; keep every other file",
+          "optionalValue": false,
+          "hidden": false,
+          "at": 1
+        },
+        {
           "name": "--global",
           "label": "global",
           "type": "boolean",
@@ -5597,7 +6200,7 @@
           "required": false,
           "repeatable": false,
           "nargs": 1,
-          "description": "Remove from user scope (~/.apm/) instead of the current project",
+          "description": "Remove from the APM user home instead of the current project",
           "optionalValue": false,
           "hidden": false,
           "default": false,
@@ -5627,7 +6230,7 @@
       "command": [
         "unpack"
       ],
-      "description": "[Deprecated] Extract an APM bundle into the current project. Use 'apm install <bundle-path>' instead -- this command will be removed in a future release.",
+      "description": "[Deprecated] Extract an APM bundle into the current project. Reads only '--format apm' bundles; install plugin bundles (the default) with 'apm install <bundle-path>'. This command will be removed in a future release.",
       "options": [
         {
           "name": "--output",
@@ -5797,7 +6400,7 @@
           "required": false,
           "repeatable": false,
           "nargs": 1,
-          "description": "Refresh user-scope dependencies (~/.apm/) instead of the current project",
+          "description": "Refresh dependencies in the APM user home instead of the current project",
           "optionalValue": false,
           "hidden": false,
           "default": false,
@@ -5845,7 +6448,7 @@
           "required": false,
           "repeatable": false,
           "nargs": 1,
-          "description": "(Deprecated) Forwarded to 'apm self-update --check' when run outside an apm.yml project; rejected inside a project.",
+          "description": "(Deprecated) Forwarded to 'apm self-update --check' (ignored with --global). Use 'apm update --dry-run' to preview dependency changes.",
           "optionalValue": false,
           "hidden": true,
           "default": false,
@@ -5858,6 +6461,52 @@
           "aliases": [
             "--target",
             "-t"
+          ],
+          "required": false,
+          "repeatable": false,
+          "nargs": 1,
+          "description": "",
+          "optionalValue": false,
+          "hidden": false,
+          "at": 1
+        },
+        {
+          "name": "--legacy-skill-paths",
+          "label": "legacy skill paths",
+          "type": "boolean",
+          "aliases": [
+            "--legacy-skill-paths"
+          ],
+          "required": false,
+          "repeatable": false,
+          "nargs": 1,
+          "description": "Deploy skill files to per-client paths (e.g. .cursor/skills/) instead of the shared .agents/skills/ directory. Env: APM_LEGACY_SKILL_PATHS=1.",
+          "optionalValue": false,
+          "hidden": false,
+          "default": false,
+          "at": 1
+        },
+        {
+          "name": "--trust-transitive-mcp",
+          "label": "trust transitive mcp",
+          "type": "boolean",
+          "aliases": [
+            "--trust-transitive-mcp"
+          ],
+          "required": false,
+          "repeatable": false,
+          "nargs": 1,
+          "description": "Trust MCP servers from transitive packages that are self-defined or set their own registry or configuration (skip re-declaration requirement)",
+          "optionalValue": false,
+          "hidden": false,
+          "at": 1
+        },
+        {
+          "name": "--policy",
+          "label": "policy",
+          "type": "string",
+          "aliases": [
+            "--policy"
           ],
           "required": false,
           "repeatable": false,
@@ -5894,6 +6543,21 @@
       "description": "View package metadata or list remote versions.",
       "options": [
         {
+          "name": "--file",
+          "label": "file",
+          "type": "string",
+          "aliases": [
+            "--file"
+          ],
+          "required": false,
+          "repeatable": false,
+          "nargs": 1,
+          "description": "Show which package deployed this exact file (read-only reverse lookup).",
+          "optionalValue": false,
+          "hidden": false,
+          "at": 1
+        },
+        {
           "name": "--global",
           "label": "global",
           "type": "boolean",
@@ -5904,7 +6568,7 @@
           "required": false,
           "repeatable": false,
           "nargs": 1,
-          "description": "Inspect package from user scope (~/.apm/)",
+          "description": "Inspect a package from the APM user home",
           "optionalValue": false,
           "hidden": false,
           "default": false,
@@ -5937,7 +6601,7 @@
         {
           "name": "package",
           "label": "package",
-          "required": true,
+          "required": false,
           "variadic": false,
           "at": 1
         },

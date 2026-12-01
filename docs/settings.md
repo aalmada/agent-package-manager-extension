@@ -19,7 +19,7 @@ The extension's settings control how it finds the APM CLI, which marketplaces it
 | `apm.allowRemoteImages` | `false` | Allow package documentation to load HTTPS images from remote hosts. See [Remote images](security-and-trust.md#remote-images). |
 | `apm.tasks.includeScripts` | `false` | Include named manifest scripts in APM tasks and enable **APM: Run Script**. See [Manifest scripts](projects.md#manifest-scripts). |
 | `apm.config.autoIntegrate` | `true` | Discover `.prompt.md` files under `.github/prompts/` and `.apm/prompts/` and merge them into compiled `AGENTS.md` output. Mirrors APM's `auto-integrate`. |
-| `apm.config.target` | `[]` | Default targets for `apm install` and `apm update` when neither `--target` nor `apm.yml` sets them. Empty uses auto-detection. Mirrors APM's `target`. |
+| `apm.config.target` | `[]` | Default targets for `apm install` and `apm update` when neither `--target` nor `apm.yml` sets them. Empty uses auto-detection. Mirrors APM's `target`; APM may canonicalize aliases such as `vscode` to `copilot`. |
 | `apm.config.preferSsh` | `false` | Prefer SSH transport for `owner/repo` shorthand dependencies. Mirrors APM's `prefer-ssh`. |
 | `apm.config.allowProtocolFallback` | `false` | Retry a failed clone with the opposite protocol (SSH or HTTPS). Mirrors APM's `allow-protocol-fallback`. |
 | `apm.config.mcpRegistryUrl` | `""` | Private MCP registry endpoint for `apm mcp` and `apm install --mcp`. Empty uses the public registry; `MCP_REGISTRY_URL` overrides it. Mirrors APM's `mcp-registry-url`. See [MCP servers](mcp-servers.md#use-a-private-registry). |

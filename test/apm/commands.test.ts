@@ -38,11 +38,12 @@ test('utility commands stay contextual instead of cluttering the Command Palette
 });
 
 test('baseline contains every command family and nested marketplace workflow', () => {
-  const expected = ['approve', 'audit', 'auth', 'cache', 'compile', 'config', 'deny', 'deps', 'doctor', 'experimental', 'find', 'init', 'install', 'lifecycle', 'list', 'lock', 'marketplace', 'mcp', 'outdated', 'pack', 'plugin', 'policy', 'preview', 'prune', 'publish', 'run', 'runtime', 'search', 'self-update', 'targets', 'uninstall', 'unpack', 'update', 'view'];
+  const expected = ['approve', 'audit', 'auth', 'cache', 'compile', 'config', 'deny', 'deps', 'doctor', 'experimental', 'export-patch', 'find', 'init', 'install', 'lifecycle', 'list', 'lock', 'marketplace', 'mcp', 'outdated', 'pack', 'plugin', 'policy', 'preview', 'prune', 'publish', 'run', 'runtime', 'search', 'self-update', 'targets', 'uninstall', 'unpack', 'update', 'view'];
   assert.deepEqual([...new Set(descriptors.map(d => d.command[0]))].sort(), expected.sort());
   for (const id of ['marketplace add', 'marketplace list', 'marketplace browse', 'marketplace update', 'marketplace remove', 'marketplace validate', 'marketplace init', 'marketplace migrate', 'marketplace check', 'marketplace audit', 'marketplace outdated', 'marketplace package add', 'marketplace package set', 'marketplace package remove']) assert.ok(descriptors.some(d => d.id === id), id);
   assert.equal(new Set(descriptors.map(d => d.id)).size, descriptors.length);
-  assert.equal(descriptors.length, 75);
+  assert.equal(descriptors.length, 76);
+  assert.ok(descriptors.find(d => d.id === 'install')?.options.some(option => option.name === '--accept-ref-change'));
 });
 test('terminal routing follows the contract and keeps confirmed runtime removal in the visual result', () => {
   const command = (id: string) => {
@@ -77,6 +78,9 @@ test('MCP installation uses the canonical install contract for registry names an
     ['install', '--mcp', 'io.github.example/server']);
   assert.deepEqual(buildCommandArguments(descriptor, {}, { '--mcp': 'io.github.example/server', '--global': true }),
     ['install', '--global', '--mcp', 'io.github.example/server']);
+  const alias = descriptors.find(d => d.id === 'mcp install')!;
+  assert.deepEqual(buildCommandArguments(alias, { name: 'fetch' }, { '--transport': 'http', '--url': 'https://example.test/mcp' }),
+    ['mcp', 'install', '--transport', 'http', '--url', 'https://example.test/mcp', 'fetch']);
 });
 test('watch mode and initialization select terminal tasks only when needed', () => {
   const command = (id: string) => descriptors.find(d => d.id === id)!;

@@ -5,7 +5,7 @@ This page takes you from installing the extension to installing your first APM p
 ## Requirements
 
 - **VS Code 1.96 or later**, on the desktop or through Remote Development (SSH, WSL, or dev containers). Browser-only VS Code and virtual workspaces are not supported because they cannot run the APM CLI.
-- **The APM CLI** on the host where the extension runs. The extension does not bundle the CLI. It targets APM 0.35.0; see [APM version compatibility](troubleshooting.md#apm-version-compatibility).
+- **The APM CLI** on the host where the extension runs. The extension does not bundle the CLI. It targets APM 0.39.2; see [APM version compatibility](troubleshooting.md#apm-version-compatibility).
 - **A trusted workspace.** The extension does not run APM or read package sources until the workspace is trusted. See [Workspace Trust](security-and-trust.md#workspace-trust).
 
 ## Install the extension

@@ -21,7 +21,7 @@ import { AuditDiagnostics, contentNavigation, openNavigation, registerResultProv
 import { registerManifestAssistance } from './manifestAssistance';
 import { registerApmTaskProvider, trackTaskCompletion } from './taskProvider';
 import type { ContentGroup } from './apm/contents';
-import { hasProjectManifest, projectManifestPath, readProjectManifest, resolveContained } from './apm/manifest';
+import { hasProjectManifest, mergeProjectMarketplaces, projectManifestPath, readProjectManifest, readProjectMarketplaces, resolveContained } from './apm/manifest';
 import { RepositoryAccessError, RepositoryAuthentication, signInToGithub, type AccessPass } from './authentication';
 import { cliEnvironment } from './auth/cli';
 import { repositoryFromPackageSource, type Repository } from './auth/repositories';
@@ -402,8 +402,10 @@ class ApmExtension implements vscode.Disposable {
     const pending: { marketplace: Marketplace; key: string }[] = [];
     const epoch = this.epoch;
     for (const marketplace of marketplaces) {
+      const key = JSON.stringify([marketplace.name, marketplace.source, marketplace.ref, marketplace.path]);
       results.set(marketplace.name, {
-        items: this.state.catalog.filter(item => item.marketplace === marketplace.name)
+        items: this.state.catalog.filter(item => item.marketplace === marketplace.name &&
+          (item.metadata?.catalogSource === key || (!marketplace.projectDeclared && item.metadata?.catalogSource === undefined)))
           .map(item => ({ ...item, metadata: { ...item.metadata, stale: true } })),
         errors: []
       });
@@ -413,10 +415,16 @@ class ApmExtension implements vscode.Disposable {
       errors: marketplaces.flatMap(marketplace => results.get(marketplace.name)?.errors ?? [])
     });
     const publish = (marketplace: Marketplace, result: CatalogResult) => {
-      const previous = results.get(marketplace.name)?.items ?? this.state.catalog.filter(item => item.marketplace === marketplace.name);
+      const key = JSON.stringify([marketplace.name, marketplace.source, marketplace.ref, marketplace.path]);
+      const previous = results.get(marketplace.name)?.items ?? this.state.catalog.filter(item => item.marketplace === marketplace.name &&
+        (item.metadata?.catalogSource === key || (!marketplace.projectDeclared && item.metadata?.catalogSource === undefined)));
+      const items = result.items.map(item => ({ ...item, metadata: {
+        ...item.metadata, catalogSource: key,
+        ...(marketplace.projectDeclared ? { projectMarketplace: marketplace } : {})
+      } }));
       results.set(marketplace.name, {
         items: !result.items.length && result.errors.length
-          ? previous.map(item => ({ ...item, metadata: { ...item.metadata, stale: true } })) : result.items,
+          ? previous.map(item => ({ ...item, metadata: { ...item.metadata, stale: true } })) : items,
         errors: result.errors
       });
       onProgress?.(collect());
@@ -438,7 +446,8 @@ class ApmExtension implements vscode.Disposable {
         if (onProgress) {
           const cached = await client.getCatalog([marketplace], { cachedOnly: true });
           // A cache miss is provisional; the network refresh below supplies the definitive error.
-          const items = cached.items.length ? cached.items : this.state.catalog.filter(item => item.marketplace === marketplace.name);
+          const items = cached.items.length ? cached.items : this.state.catalog.filter(item => item.marketplace === marketplace.name &&
+            (item.metadata?.catalogSource === key || (!marketplace.projectDeclared && item.metadata?.catalogSource === undefined)));
           publish(marketplace, { items: items.map(item => ({ ...item, metadata: { ...item.metadata, stale: true } })), errors: [] });
         }
         pending.push({ marketplace, key });
@@ -527,16 +536,22 @@ class ApmExtension implements vscode.Disposable {
         if (!current()) return;
         const registered = await client.getMarketplaces();
         if (!current()) return;
-        this.state.marketplaces = registered;
-        this.state.catalog = this.state.catalog.filter(item => registered.some(marketplace => marketplace.name === item.marketplace))
+        const projectMarketplaces = workspace && scope.kind === 'workspace'
+          ? await readProjectMarketplaces(workspace.path, client.home) : [];
+        const effectiveMarketplaces = mergeProjectMarketplaces(registered, projectMarketplaces);
+        this.state.marketplaces = effectiveMarketplaces;
+        this.state.catalog = this.state.catalog.filter(item => effectiveMarketplaces.some(marketplace =>
+          marketplace.name === item.marketplace &&
+          (item.metadata?.catalogSource === JSON.stringify([marketplace.name, marketplace.source, marketplace.ref, marketplace.path]) ||
+            (!marketplace.projectDeclared && item.metadata?.catalogSource === undefined))))
           .map(item => ({ ...item, metadata: { ...item.metadata, stale: true } }));
         const setInstalled = (target: Scope, items: PackageItem[]) => {
           this.state.installed = scopes.flatMap(scope => isSameScope(scope, target) ? items : this.state.installed.filter(item => inScope(item, scope)));
         };
-        const enrich = (items: PackageItem[], target: Scope) => applyCatalogVersions(withCatalogInfo(items, this.state.catalog, registered), this.state.catalog)
+        const enrich = (items: PackageItem[], target: Scope) => applyCatalogVersions(withCatalogInfo(items, this.state.catalog, effectiveMarketplaces), this.state.catalog)
           .map(item => ({ ...item, scope: target }));
         publish();
-        const catalog = Promise.allSettled([this.refreshCatalog(client, registered, result => {
+        const catalog = Promise.allSettled([this.refreshCatalog(client, effectiveMarketplaces, result => {
           if (!current()) return;
           this.state.catalog = result.items;
           for (const { scope: target, result } of installed) {

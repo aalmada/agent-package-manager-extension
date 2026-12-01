@@ -9,7 +9,7 @@ import tarfile
 import urllib.request
 from pathlib import Path
 
-VERSION = "0.35.0"
+VERSION = "0.39.2"
 PREFIX = "src/apm_cli/"
 URL = f"https://codeload.github.com/microsoft/apm/tar.gz/refs/tags/v{VERSION}"
 
@@ -173,9 +173,13 @@ for mod, tree in trees.items():
                 helper_mod, _, helper_name = helper_symbol.rpartition(".")
                 helper_tree = trees.get(helper_mod)
                 if helper_tree:
-                    for helper_fn in helper_tree.body:
-                        if isinstance(helper_fn, ast.FunctionDef) and helper_fn.name == helper_name:
-                            decorators.extend(n for n in ast.walk(helper_fn) if isinstance(n, ast.Call))
+                    for helper_entry in helper_tree.body:
+                        if isinstance(helper_entry, (ast.FunctionDef, ast.AsyncFunctionDef)) and helper_entry.name == helper_name:
+                            decorators.extend(n for n in ast.walk(helper_entry) if isinstance(n, ast.Call))
+                        elif isinstance(helper_entry, (ast.Assign, ast.AnnAssign)):
+                            targets = helper_entry.targets if isinstance(helper_entry, ast.Assign) else [helper_entry.target]
+                            if any(isinstance(target, ast.Name) and target.id == helper_name for target in targets):
+                                decorators.extend(n for n in ast.walk(helper_entry.value) if isinstance(n, ast.Call))
         for d in decorators:
             if not isinstance(d, ast.Call) or not isinstance(d.func, ast.Attribute):
                 continue
@@ -256,7 +260,7 @@ for mod, tree in trees.items():
     if mod == "apm_cli.cli":
         for node in tree.body:
             if isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name) and node.target.id == "_LAZY_COMMANDS":
-                for name, target, attr, _ in literal(node.value, []):
+                for name, target, attr, *_ in literal(node.value, []):
                     edges.setdefault("apm_cli.cli.cli", []).append((resolve(target, attr), name))
 
 result = []
@@ -311,6 +315,30 @@ def visit(symbol, path, inherited_options=None, inherited_arguments=None):
 
 for child, alias in edges["apm_cli.cli.cli"]:
     visit(child, [alias or commands[child]["name"]])
+
+# APM declares these MCP install options by borrowing the install command's
+# Click parameters at runtime; they are not visible as decorators in the AST.
+mcp_command = next(command for command in result if command["id"] == "mcp install")
+install_command = next(command for command in result if command["id"] == "install")
+mcp_module = trees["apm_cli.commands.mcp"]
+forwarded = next(
+    literal(node.value, []) for node in mcp_module.body
+    if isinstance(node, (ast.Assign, ast.AnnAssign)) and any(
+        isinstance(target, ast.Name) and target.id == "_FORWARDED_INSTALL_PARAMS"
+        for target in (node.targets if isinstance(node, ast.Assign) else [node.target])
+    )
+)
+forwarded_names = {
+    "env_pairs": "--env", "header_pairs": "--header", "registry_url": "--registry",
+    "mcp_version": "--mcp-version", "global_": "--global",
+}
+for parameter in forwarded:
+    flag = forwarded_names.get(parameter, f"--{parameter.replace('_', '-')}")
+    option = next((entry for entry in install_command["options"] if entry["name"] == flag), None)
+    if option is None:
+        raise ValueError(f"Unresolved forwarded install option for apm mcp install: {flag}")
+    mcp_command["options"] = [entry for entry in mcp_command["options"] if entry["name"] != flag]
+    mcp_command["options"].append(dict(option, at=len(mcp_command["command"])))
 
 # Verbosity is a root option even on commands without their own verbose flag.
 for command in result:

@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import type { ApmClient } from '../apm/client';
 import type { ExecutionResult } from '../apm/types';
 import { record } from '../apm/adapters';
-import { cliSettings, direction, normalize, pushArguments, same, settingValue, type CliValue } from './cliConfig';
+import { cliSettings, direction, normalize, pushArguments, same, sameCliValue, settingValue, type CliValue } from './cliConfig';
 import { addArguments, defaultName, legacyEntry, location, matches, planSync, resolvedText } from './marketplaces';
 
 const LINKS = 'apm.sync.marketplaces';
@@ -76,7 +76,8 @@ export class SettingsSync {
     for (const definition of cliSettings) {
       const desired = normalize(definition, settings.get(definition.setting));
       let actual = normalize(definition, file[definition.file]);
-      const way = direction(desired, actual, last[definition.key], settings.inspect(definition.setting)?.globalValue !== undefined);
+      const equals = (a: unknown, b: unknown) => sameCliValue(definition, a, b);
+      const way = direction(desired, actual, last[definition.key], settings.inspect(definition.setting)?.globalValue !== undefined, equals);
       if (way === 'push') {
         const current = normalize(definition, vscode.workspace.getConfiguration('apm').get(definition.setting));
         if (!same(current, desired)) { this.again = true; continue; }
@@ -84,7 +85,7 @@ export class SettingsSync {
         const result = await client.execute(pushArguments(definition, desired));
         file = await this.readConfig(client);
         actual = normalize(definition, file[definition.file]);
-        if (result.exitCode === 0 && same(actual, desired)) { next[definition.key] = desired; continue; }
+        if (result.exitCode === 0 && equals(actual, desired)) { next[definition.key] = desired; continue; }
         this.reportError(`APM could not apply setting ${definition.key}: ${result.exitCode === 0 ? 'the persisted value differs from the requested value' : summary(result)}.`);
       }
       if (way !== 'none') {

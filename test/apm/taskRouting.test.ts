@@ -974,7 +974,7 @@ test('executable trust changes preserve package scope and confirm the personal d
   };
   const approved = harness({ installed: [packageItem], picks: [2, 0, 0, 0] });
   await approved.extension.manageExecutableTrust();
-  assert.deepEqual(Array.from(approved.argv[0]), ['approve', '--user', 'owner/repo']);
+  assert.deepEqual(Array.from(approved.argv[0]), ['approve', '--user', '--global', 'owner/repo']);
   assert.equal(approved.executionScopes[0]?.kind, 'global');
   assert.match(approved.confirmations[0], /your personal APM configuration/);
   assert.match(approved.confirmations[0], /Only proceed for sources you trust/);

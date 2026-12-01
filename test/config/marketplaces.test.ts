@@ -5,7 +5,7 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { addArguments, defaultName, entryText, legacyEntry, location, matches, parseEntry, planSync, resolvedText } from '../../src/config/marketplaces';
-import { cliSettings, direction, normalize, pushArguments, settingValue } from '../../src/config/cliConfig';
+import { cliSettings, direction, normalize, pushArguments, sameCliValue, settingValue } from '../../src/config/cliConfig';
 import { parseMessage } from '../../src/protocol';
 import type { Marketplace } from '../../src/apm/types';
 
@@ -163,6 +163,9 @@ test('CLI configuration keys exclude self-update and map values in both directio
   const target = cliSettings.find(s => s.key === 'target')!, temp = cliSettings.find(s => s.key === 'temp-dir')!, auto = cliSettings.find(s => s.key === 'auto-integrate')!;
   assert.deepEqual(normalize(target, ['vscode', 'claude']), normalize(target, 'vscode, claude'));
   assert.deepEqual(pushArguments(target, ['vscode', 'claude']), ['config', 'set', 'target', 'vscode,claude']);
+  const equalsTarget = (a: unknown, b: unknown) => sameCliValue(target, a, b);
+  assert.equal(equalsTarget(['vscode', 'claude'], ['copilot', 'claude']), true);
+  assert.equal(direction(['vscode', 'claude'], ['copilot', 'claude'], ['copilot', 'claude'], true, equalsTarget), 'none');
   assert.deepEqual(pushArguments(target, []), ['config', 'unset', 'target']);
   assert.deepEqual(pushArguments(temp, ''), ['config', 'unset', 'temp-dir']);
   assert.deepEqual(pushArguments(auto, true), ['config', 'set', 'auto-integrate', 'true']);

@@ -96,7 +96,7 @@ const workspaceTree: DependencyTreeNode = { label: 'contoso-web (local)', childr
 
 function browserState(overrides: Partial<State> = {}): State {
   return {
-    mode: 'browser', trusted: true, busy: false, errors: [], version: '0.35.0', projectPresent: true,
+    mode: 'browser', trusted: true, busy: false, errors: [], version: '0.39.2', projectPresent: true,
     scopes: [workspace, global], scopeKey: `workspace:${workspace.path}`,
     commands: descriptors, availableCommands: descriptors.map(descriptor => descriptor.id),
     marketplaces, checkedAt: '2026-05-01T10:00:00Z',
