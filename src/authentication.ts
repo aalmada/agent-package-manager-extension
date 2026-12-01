@@ -177,7 +177,7 @@ export class RepositoryAuthentication implements vscode.Disposable {
     try { return await operation; } finally { if (this.probes.get(key) === operation) this.probes.delete(key); }
   }
   private async select(repository: Repository, generation: number, signal?: AbortSignal,
-    options: { allowFallback?: boolean; reuseAccess?: boolean; anonymousLimit?: RepositoryRateLimitError } = {}): Promise<Candidate | undefined> {
+    options: { allowFallback?: boolean; reuseAccess?: boolean; anonymousLimit?: RepositoryRateLimitError; saveSelection?: boolean } = {}): Promise<Candidate | undefined> {
     const bound = this.bindings().some(binding => repositoryKey(binding.repository) === repositoryKey(repository));
     let anonymousLimit = options.anonymousLimit;
     const key = repositoryKey(repository), deniedAt = this.nonPublic.get(key);
@@ -198,7 +198,7 @@ export class RepositoryAuthentication implements vscode.Disposable {
       if (await this.probe(repository, candidate, generation, signal, options.reuseAccess)) {
         this.check(generation, signal);
         // A rate-limited anonymous probe cannot establish that the repository is private.
-        if (!anonymousLimit) {
+        if (!anonymousLimit && options.saveSelection !== false) {
           await this.save({ repository, ...(candidate.account ? { account: candidate.account } : {}), ...(candidate.secret ? { secret: candidate.secret } : {}) });
           this.check(generation, signal);
         }
@@ -371,7 +371,7 @@ export class RepositoryAuthentication implements vscode.Disposable {
     if (!repository) throw new Error('The marketplace repository changed. Refresh and retry.');
     const generation = this.revision, key = repositoryKey(repository);
     this.marketplaceChecks.delete(key);
-    const candidate = await this.select(repository, generation, AbortSignal.timeout(10_000));
+    const candidate = await this.select(repository, generation, AbortSignal.timeout(10_000), { saveSelection: false });
     const provider = githubAccountProvider(repository);
     const via = !candidate ? 'anonymous' : candidate.secret ? 'saved token' :
       candidate.account && provider ? `account: ${await this.accountLabel(provider, candidate.account)}` : 'VS Code account';

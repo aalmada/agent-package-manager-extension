@@ -298,7 +298,8 @@ test('explicit marketplace access checks probe fresh access without prompting or
   host.state.respond = (_url, headers) => new Response('', { status: headers.get('Authorization') === 'Bearer token-two' ? 200 : 404 });
   assert.match(await host.auth.checkMarketplaceAccess(marketplace), /account: Two/);
   const checked = await host.auth.marketplaceAuthentication(marketplace);
-  assert.ok(checked && checked.status === 'account' && checked.checked?.via === 'account: Two');
+  assert.ok(checked && checked.status === 'none' && checked.checked?.via === 'account: Two');
+  assert.equal(host.auth.knownRepositories().length, 0, 'Checking access must not save an account binding');
   assert.ok(host.calls.every(call => call.options.silent && !call.options.createIfNone));
   host.auth.invalidate();
   const invalidated = await host.auth.marketplaceAuthentication(marketplace);
@@ -312,6 +313,18 @@ test('explicit marketplace access checks probe fresh access without prompting or
   await assert.rejects(host.auth.checkMarketplaceAccess({ name: 'local', source: '/tmp/catalog' }), /supported repository/);
   host.state.trusted = false;
   await assert.rejects(host.auth.checkMarketplaceAccess(marketplace), /Trust/);
+});
+
+test('checking marketplace access does not replace a saved account when another account succeeds', async () => {
+  const host = harness();
+  const marketplace = { name: 'team', source: 'org/team' };
+  host.state.respond = (_url, headers) => new Response('', { status: headers.get('Authorization') === 'Bearer token-one' ? 200 : 404 });
+  host.state.picks.push('Connect GitHub account');
+  await host.auth.manageMarketplace(marketplace);
+  host.state.respond = (_url, headers) => new Response('', { status: headers.get('Authorization') === 'Bearer token-two' ? 200 : 404 });
+  assert.match(await host.auth.checkMarketplaceAccess(marketplace), /account: Two/);
+  const status = await host.auth.marketplaceAuthentication(marketplace);
+  assert.ok(status && status.status === 'account' && status.account === 'One' && status.checked?.via === 'account: Two');
 });
 
 test('marketplace authentication offers repository-specific actions and removes only its binding', async () => {

@@ -64,7 +64,7 @@ Credentials for a private marketplace are managed on the same page. Labels come 
 
 Local paths and `marketplace.json` URLs have no row action: APM reads them without repository authentication. **Repository accounts** in the page header opens the general menu of **APM: Manage Repository Accounts** for repositories that are not marketplaces. See [Private repositories](private-repositories.md) for how accounts and tokens are verified and stored.
 
-Each supported repository row shows its provider and repository. Choose **Check access** on an approved repository to test access using anonymous access or available repository credentials, without prompting for sign-in. The row then shows the time and identity used for the last successful check in this extension session; authentication changes clear it. A past check is not proof of current access. This network check verifies repository API access, not the catalog, ref, or APM's own credential fallback. Approve an unknown host first.
+Each supported repository row shows its provider and repository. Choose **Check access** on an approved repository to test access using anonymous access or available repository credentials, without prompting for sign-in or changing saved bindings. The row then shows the time and identity used for the last successful check in this extension session; authentication changes clear it. A past check is not proof of current access. This network check verifies repository API access, not the catalog, ref, or APM's own credential fallback. Approve an unknown host first.
 
 ### Source formats
 

@@ -382,10 +382,15 @@ class ApmExtension implements vscode.Disposable {
       const result = await vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title: `Checking repository access for ${marketplace.name}…` },
         () => this.authentication.checkMarketplaceAccess(marketplace));
       void vscode.window.showInformationMessage(`${result} This does not check the marketplace catalog or ref.`);
-      await this.refreshAll();
-    } catch (error) {
-      this.scheduleRefresh();
-      throw error;
+    } finally {
+      const config = this.state.marketplaceConfig;
+      const auth = await this.authentication.marketplaceAuthentication(marketplace);
+      if (config && config === this.state.marketplaceConfig && auth && auth.status !== 'host') {
+        for (const row of [...config.user, ...config.project?.entries ?? []]) {
+          if (row.auth && row.auth.status !== 'host' && row.auth.repository === auth.repository && row.auth.provider === auth.provider) row.auth = auth;
+        }
+        this.broadcast();
+      }
     }
   }
   private notifyMarketplaceError(message: string, recovery: MarketplaceRecovery) {

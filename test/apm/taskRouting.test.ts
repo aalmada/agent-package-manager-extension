@@ -718,6 +718,38 @@ test('marketplace catalog errors offer scoped recovery and keep the original rep
   assert.match(changed.errors.at(-1)!, /selected project changed/i);
 });
 
+test('checking marketplace access updates matching rows without refreshing catalogs', async () => {
+  const host = harness();
+  const marketplace: Marketplace = { name: 'team', source: 'org/team' };
+  const base = { status: 'none' as const, repository: 'https://github.com/org/team', provider: 'github' as const, github: true };
+  host.extension.state.marketplaceConfig = {
+    user: [{ name: 'team', source: 'org/team', auth: base }],
+    project: { label: 'project', manifest: true, entries: [{ name: 'other', source: 'org/team', auth: base }] }
+  };
+  Reflect.set(host.extension, 'authentication', {
+    checkMarketplaceAccess: async () => 'Repository access verified via anonymous.',
+    marketplaceAuthentication: async () => ({ ...base, checked: { via: 'anonymous', at: '2026-01-01T12:00:00.000Z' } })
+  });
+  let broadcasts = 0;
+  Reflect.set(host.extension, 'broadcast', () => { broadcasts++; });
+  await Object.getPrototypeOf(host.extension).checkMarketplaceAccess.call(host.extension, marketplace);
+  assert.equal(host.extension.state.marketplaceConfig.user[0].auth?.status, 'none');
+  const userAuth = host.extension.state.marketplaceConfig.user[0].auth;
+  const projectAuth = host.extension.state.marketplaceConfig.project?.entries[0].auth;
+  assert.ok(userAuth?.status === 'none' && userAuth.checked?.via === 'anonymous');
+  assert.ok(projectAuth?.status === 'none' && projectAuth.checked?.via === 'anonymous');
+  assert.equal(broadcasts, 1);
+  assert.equal(host.counts().refreshes, 0);
+  Reflect.set(host.extension, 'authentication', {
+    checkMarketplaceAccess: async () => { throw new Error('Repository unavailable'); },
+    marketplaceAuthentication: async () => base
+  });
+  await assert.rejects(Object.getPrototypeOf(host.extension).checkMarketplaceAccess.call(host.extension, marketplace), /Repository unavailable/);
+  const failedAuth = host.extension.state.marketplaceConfig.user[0].auth;
+  assert.ok(failedAuth?.status === 'none' && !failedAuth.checked);
+  assert.equal(host.counts().refreshes, 0);
+});
+
 test('package execution failures reach VS Code error notifications', async () => {
   const host = harness({ output: () => ({ stdout: '', stderr: 'Package install failed', exitCode: 1 }) });
   host.panel.mode = 'details';
