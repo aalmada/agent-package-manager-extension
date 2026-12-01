@@ -1000,14 +1000,15 @@ test('package browser manages project and user marketplaces in one section', () 
     Object.assign(page.state, { mode: 'gallery', gallery: true, browserSearch: '', marketplaceConfig: {
       user: [
         { name: 'team', source: 'https://github.com/acme/team', manifest: true, shadowed: true,
-          auth: { status: 'account', repository: 'https://github.com/acme/team', account: 'octocat' } },
+          auth: { status: 'account', repository: 'https://github.com/acme/team', provider: 'github', account: 'octocat',
+            checked: { via: 'anonymous', at: '2026-01-01T12:00:00.000Z' } } },
         { name: 'custom', source: 'https://github.com/acme/custom', copyBlocked: 'It uses the custom catalog path x.json, which apm.yml cannot declare.',
-          auth: { status: 'token', repository: 'https://github.com/acme/custom', github: true } },
+          auth: { status: 'token', repository: 'https://github.com/acme/custom', provider: 'github', github: true } },
         { name: 'json', source: 'https://example.test/marketplace.json' },
         { name: 'enterprise', source: 'https://git.example.test/team/catalog', auth: { status: 'host', host: 'https://git.example.test' } }
       ],
       project: { label: 'project', manifest: true, entries: [{ name: 'team', source: 'acme/team', ref: 'v1',
-        auth: { status: 'none', repository: 'https://github.com/acme/team', github: true } }] }
+        auth: { status: 'none', repository: 'https://github.com/acme/team', provider: 'github', github: true } }] }
     } });
     page.update();
     page.dom.window.dispatchEvent(new page.dom.window.MessageEvent('message', { data: { type: 'showSection', section: 'marketplaces' } }));
@@ -1022,8 +1023,10 @@ test('package browser manages project and user marketplaces in one section', () 
     const userRow = document.querySelector('#marketplace-user-team')!;
     assert.match(userRow.textContent!, /From ~\/\.apm\/apm\.yml/);
     assert.match(userRow.textContent!, /Overridden in this project/);
-    assert.match(userRow.textContent!, /Account: octocat/);
-    assert.match(document.querySelector('#marketplace-user-custom')!.textContent!, /Token/);
+    assert.match(userRow.textContent!, /Saved account: octocat/);
+    assert.match(userRow.textContent!, /GitHub repository: https:\/\/github\.com\/acme\/team/);
+    assert.match(userRow.textContent!, /Last access check: anonymous \(2026-01-01T12:00:00.000Z\)/);
+    assert.match(document.querySelector('#marketplace-user-custom')!.textContent!, /Saved token/);
     assert.match(document.querySelector('#marketplace-user-enterprise')!.textContent!, /Host not approved/);
     const actions = (id: string) => [...document.querySelectorAll<HTMLButtonElement>(`#${id} .marketplace-actions button`)];
     assert.deepEqual(actions('marketplace-project-team').map(node => node.textContent), ['Change ref', 'Copy to user', 'Show in apm.yml', 'Add authentication', 'Check access', 'Remove']);

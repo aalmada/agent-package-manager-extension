@@ -49,7 +49,7 @@ Rows show these labels:
 
 - **From ~/.apm/apm.yml**: `apm install -g` registered the marketplace from your user manifest. If you remove it, the next `apm install -g` registers it again unless you also remove it from `~/.apm/apm.yml`.
 - **Overridden in this project**: the project's `apm.yml` declares a marketplace with the same name, so project commands use the project's source.
-- **Account: _name_** or **Token**: the extension authenticates to the marketplace repository with that VS Code account or a saved repository token.
+- **Saved account: _name_** or **Saved token**: the extension has a repository binding. This is not proof of current access.
 - **Host not approved**: the source is on an HTTPS host the extension does not know yet.
 
 ### Marketplace authentication
@@ -64,7 +64,7 @@ Credentials for a private marketplace are managed on the same page. Labels come 
 
 Local paths and `marketplace.json` URLs have no row action: APM reads them without repository authentication. **Repository accounts** in the page header opens the general menu of **APM: Manage Repository Accounts** for repositories that are not marketplaces. See [Private repositories](private-repositories.md) for how accounts and tokens are verified and stored.
 
-Choose **Check access** on an approved repository to test access using anonymous access or available repository credentials, without prompting for sign-in. This network check verifies repository API access, not the catalog, ref, or APM's own credential fallback. Approve an unknown host first.
+Each supported repository row shows its provider and repository. Choose **Check access** on an approved repository to test access using anonymous access or available repository credentials, without prompting for sign-in. The row then shows the time and identity used for the last successful check in this extension session; authentication changes clear it. A past check is not proof of current access. This network check verifies repository API access, not the catalog, ref, or APM's own credential fallback. Approve an unknown host first.
 
 ### Source formats
 

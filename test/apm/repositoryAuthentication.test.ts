@@ -267,8 +267,8 @@ const same = (actual: unknown, expected: unknown) => assert.equal(JSON.stringify
 test('marketplace authentication status reads local bindings without network or secrets', async () => {
   const host = harness();
   const status = (source: string) => host.auth.marketplaceAuthentication({ name: 'm', source });
-  same(await status('org/catalog'), { status: 'none', repository: 'https://github.com/org/catalog', github: true });
-  same(await status('https://gitlab.com/group/catalog'), { status: 'none', repository: 'https://gitlab.com/group/catalog', github: false });
+  same(await status('org/catalog'), { status: 'none', repository: 'https://github.com/org/catalog', provider: 'github', github: true });
+  same(await status('https://gitlab.com/group/catalog'), { status: 'none', repository: 'https://gitlab.com/group/catalog', provider: 'gitlab', github: false });
   same(await status('git@git.example.test:team/catalog.git'), { status: 'host', host: 'https://git.example.test' });
   same(await status('git.example.test/team/catalog'), { status: 'host', host: 'https://git.example.test' });
   assert.equal(await status('https://example.test/marketplace.json'), undefined);
@@ -281,8 +281,8 @@ test('marketplace authentication status reads local bindings without network or 
   host.state.inputs.push('pat');
   await host.auth.manage(repo('tokened'));
   const requests = host.requests.length;
-  same(await status('org/catalog'), { status: 'account', repository: 'https://github.com/org/catalog', account: 'One' });
-  same(await status('https://github.com/org/tokened.git'), { status: 'token', repository: 'https://github.com/org/tokened', github: true });
+  same(await status('org/catalog'), { status: 'account', repository: 'https://github.com/org/catalog', provider: 'github', account: 'One' });
+  same(await status('https://github.com/org/tokened.git'), { status: 'token', repository: 'https://github.com/org/tokened', provider: 'github', github: true });
   assert.equal(host.requests.length, requests);
 });
 
@@ -290,14 +290,24 @@ test('explicit marketplace access checks probe fresh access without prompting or
   const host = harness();
   const marketplace = { name: 'team', source: 'org/team' };
   host.state.respond = () => new Response('', { status: 200 });
-  assert.match(await host.auth.checkMarketplaceAccess(marketplace), /anonymously/);
-  assert.match(await host.auth.checkMarketplaceAccess(marketplace), /anonymously/);
+  assert.match(await host.auth.checkMarketplaceAccess(marketplace), /anonymous/);
+  assert.match(await host.auth.checkMarketplaceAccess(marketplace), /anonymous/);
+  const anonymous = await host.auth.marketplaceAuthentication(marketplace);
+  assert.ok(anonymous && anonymous.status !== 'host' && anonymous.checked?.via === 'anonymous');
   assert.equal(host.requests.length, 2);
   host.state.respond = (_url, headers) => new Response('', { status: headers.get('Authorization') === 'Bearer token-two' ? 200 : 404 });
-  assert.match(await host.auth.checkMarketplaceAccess(marketplace), /VS Code account/);
+  assert.match(await host.auth.checkMarketplaceAccess(marketplace), /account: Two/);
+  const checked = await host.auth.marketplaceAuthentication(marketplace);
+  assert.ok(checked && checked.status === 'account' && checked.checked?.via === 'account: Two');
   assert.ok(host.calls.every(call => call.options.silent && !call.options.createIfNone));
+  host.auth.invalidate();
+  const invalidated = await host.auth.marketplaceAuthentication(marketplace);
+  assert.ok(invalidated && invalidated.status !== 'host' && !invalidated.checked);
+  await host.auth.checkMarketplaceAccess(marketplace);
   host.state.tokens.clear();
   await assert.rejects(host.auth.checkMarketplaceAccess(marketplace), /No authorized account/);
+  const failed = await host.auth.marketplaceAuthentication(marketplace);
+  assert.ok(failed && failed.status !== 'host' && !failed.checked);
   await assert.rejects(host.auth.checkMarketplaceAccess({ name: 'external', source: 'https://unknown.example/org/team' }), /Approve/);
   await assert.rejects(host.auth.checkMarketplaceAccess({ name: 'local', source: '/tmp/catalog' }), /supported repository/);
   host.state.trusted = false;
@@ -329,7 +339,7 @@ test('marketplace on an unapproved host approves only that origin', async () => 
   assert.deepEqual(host.state.shownChoices[0], ['github', 'gitlab', 'azure']);
   same(host.auth.hosts().at(-1), { origin: 'https://git.example.test', provider: 'gitlab' });
   same(await host.auth.marketplaceAuthentication({ name: 'team', source: 'https://git.example.test/team/catalog' }),
-    { status: 'none', repository: 'https://git.example.test/team/catalog', github: false });
+    { status: 'none', repository: 'https://git.example.test/team/catalog', provider: 'gitlab', github: false });
   assert.equal(host.requests.length, 0);
 });
 

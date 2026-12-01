@@ -189,9 +189,9 @@ test('marketplace rows mark manifest origins, project overrides, and copy restri
     const withAuth = await describeMarketplaces([{ name: 'probed', source: 'https://github.com/acme/probed' }, { name: 'broken', source: 'acme/broken' }],
       { kind: 'workspace', label: 'demo', path: root }, home, async marketplace => {
         if (marketplace.name === 'broken') throw new Error('unavailable');
-        return { status: 'none', repository: `https://github.com/${marketplace.source.replace(/^https:\/\/github\.com\//, '')}`, github: true };
+        return { status: 'none', repository: `https://github.com/${marketplace.source.replace(/^https:\/\/github\.com\//, '')}`, provider: 'github', github: true };
       });
-    assert.deepEqual(withAuth.project?.entries[0].auth, { status: 'none', repository: 'https://github.com/acme/catalog', github: true });
+    assert.deepEqual(withAuth.project?.entries[0].auth, { status: 'none', repository: 'https://github.com/acme/catalog', provider: 'github', github: true });
     assert.deepEqual(withAuth.user.map(row => row.auth?.status), ['none', undefined]);
     await writeFile(join(root, 'apm.yml'), 'marketplaces: [\n');
     const broken = await describeMarketplaces([], { kind: 'workspace', label: 'demo', path: root }, home);

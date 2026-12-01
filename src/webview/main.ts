@@ -556,14 +556,23 @@ function marketplaceRow(scope: MarketplaceScope, row: MarketplaceRow, projectAva
   }
   const auth = row.auth;
   if (auth && auth.status !== 'none') {
-    const [text, tip] = auth.status === 'account' ? [`Account: ${auth.account}`, `Uses this VS Code account for ${auth.repository}.`]
+    const [text, tip] = auth.status === 'account' ? [`Saved account: ${auth.account}`, `Saved VS Code account for ${auth.repository}; this is not proof of access.`]
       : auth.status === 'host' ? ['Host not approved', `Approve ${auth.host} before the extension can authenticate to it.`]
-        : ['Token', `Uses a repository token stored in VS Code SecretStorage for ${auth.repository}.`];
+        : ['Saved token', `A repository token is saved in VS Code SecretStorage for ${auth.repository}; this is not proof of access.`];
     const tag = badge(text);
     attachTooltip(tag, tip);
     title.append(tag);
   }
   info.append(title, el('span', 'marketplace-source', row.source));
+  if (auth && auth.status !== 'host') {
+    const provider = { github: 'GitHub', gitlab: 'GitLab', azure: 'Azure DevOps' }[auth.provider];
+    info.append(el('span', 'marketplace-source', `${provider} repository: ${auth.repository}`));
+    if (auth.checked) {
+      const checked = el('span', 'marketplace-source', `Last access check: ${auth.checked.via} (${auth.checked.at})`);
+      attachTooltip(checked, 'A past repository API check; it does not verify the catalog, ref, or current access.');
+      info.append(checked);
+    }
+  }
   const actions = el('div', 'marketplace-actions');
   const disabled = state.busy || !state.trusted;
   const add = (text: string, act: MarketplaceAction, label: string, blocked?: string) => {

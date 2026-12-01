@@ -5,7 +5,7 @@ import { Repository, RepositoryHost, repositoryForRequest, repositoryFromSource,
 import { marketplaceRepository } from './apm/remoteMetadata';
 import type { Marketplace } from './apm/types';
 import { dependencyRepositories } from './auth/dependencies';
-import type { MarketplaceAuth } from './protocol';
+import type { MarketplaceAuth, MarketplaceRepositoryAuth } from './protocol';
 
 export type { Repository, RepositoryHost } from './auth/repositories';
 export { repositoryForRequest, repositoryFromSource, repositoryProbeUrl } from './auth/repositories';
@@ -84,6 +84,7 @@ export class RepositoryAuthentication implements vscode.Disposable {
   private readonly listener?: vscode.Disposable;
   private readonly probes = new Map<string, Promise<boolean>>();
   private readonly access = new Map<string, { at: number; allowed: boolean }>();
+  private readonly marketplaceChecks = new Map<string, NonNullable<MarketplaceRepositoryAuth['checked']>>();
   /** Repositories whose anonymous probe was definitively denied; never stores credentials. */
   private readonly nonPublic = new Map<string, number>();
   private readonly changes = new vscode.EventEmitter<void>();
@@ -97,7 +98,7 @@ export class RepositoryAuthentication implements vscode.Disposable {
   }
 
   get generation(): number { return this.revision; }
-  invalidate(): void { this.revision++; this.probes.clear(); this.access.clear(); this.nonPublic.clear(); this.changes.fire(); }
+  invalidate(): void { this.revision++; this.probes.clear(); this.access.clear(); this.marketplaceChecks.clear(); this.nonPublic.clear(); this.changes.fire(); }
   /** Starts one read-only refresh pass; credentials verified in it are reused only by later calls passing the same object. */
   accessPass(): AccessPass { return { generation: this.revision, selections: new Map() }; }
   dispose(): void { this.disposed = true; this.invalidate(); this.listener?.dispose(); this.changes.dispose(); }
@@ -347,13 +348,18 @@ export class RepositoryAuthentication implements vscode.Disposable {
       return origin && validOrigin(origin) && !hosts.some(host => host.origin === origin) ? { status: 'host', host: origin } : undefined;
     }
     const label = `${repository.origin}/${repository.path}`, github = !!githubAccountProvider(repository);
+    const checked = this.marketplaceChecks.get(repositoryKey(repository));
+    const common = { repository: label, provider: repository.provider, ...(checked ? { checked } : {}) };
     const binding = this.bindings().find(item => repositoryKey(item.repository) === repositoryKey(repository));
-    if (binding?.secret) return { status: 'token', repository: label, github };
+    if (binding?.secret) return { status: 'token', ...common, github };
     const provider = githubAccountProvider(repository);
-    if (!binding?.account || !provider) return { status: 'none', repository: label, github };
-    let account = binding.account;
-    try { account = (await vscode.authentication.getAccounts?.(provider))?.find(item => item.id === binding.account)?.label ?? account; } catch { /* keep the id */ }
-    return { status: 'account', repository: label, account };
+    if (!binding?.account || !provider) return { status: 'none', ...common, github };
+    return { status: 'account', ...common, account: await this.accountLabel(provider, binding.account) };
+  }
+
+  private async accountLabel(provider: 'github' | 'github-enterprise', id: string): Promise<string> {
+    try { return (await vscode.authentication.getAccounts?.(provider))?.find(item => item.id === id)?.label ?? id; }
+    catch { return id; }
   }
 
   /** Verify repository API access without prompting or treating CLI credential fallback as success. */
@@ -363,9 +369,16 @@ export class RepositoryAuthentication implements vscode.Disposable {
     if (!status || status.status === 'host') throw new Error('Approve the repository host before checking access, or use a supported repository source.');
     const repository = marketplaceRepository(marketplace, this.hosts());
     if (!repository) throw new Error('The marketplace repository changed. Refresh and retry.');
-    const candidate = await this.select(repository, this.revision, AbortSignal.timeout(10_000));
-    return candidate ? `Repository access verified with ${candidate.secret ? 'a saved token' : 'a VS Code account'}.`
-      : 'Repository access verified anonymously.';
+    const generation = this.revision, key = repositoryKey(repository);
+    this.marketplaceChecks.delete(key);
+    const candidate = await this.select(repository, generation, AbortSignal.timeout(10_000));
+    const provider = githubAccountProvider(repository);
+    const via = !candidate ? 'anonymous' : candidate.secret ? 'saved token' :
+      candidate.account && provider ? `account: ${await this.accountLabel(provider, candidate.account)}` : 'VS Code account';
+    this.check(generation);
+    if (this.marketplaceChecks.size >= 100) this.marketplaceChecks.clear();
+    this.marketplaceChecks.set(key, { at: new Date().toISOString(), via });
+    return `Repository access verified via ${via}.`;
   }
 
   /** Authentication choices for one marketplace's repository, or approval of its host. */

@@ -26,9 +26,14 @@ export type MarketplaceScope = 'user' | 'project';
  * `host`: the source's HTTPS host must be approved first. Credentials never reach the webview.
  */
 export type MarketplaceAuth =
-  | { status: 'account'; repository: string; account: string }
-  | { status: 'token' | 'none'; repository: string; github: boolean }
+  | ({ status: 'account'; account: string } & MarketplaceRepositoryAuth)
+  | ({ status: 'token' | 'none'; github: boolean } & MarketplaceRepositoryAuth)
   | { status: 'host'; host: string };
+export interface MarketplaceRepositoryAuth {
+  repository: string;
+  provider: 'github' | 'gitlab' | 'azure';
+  checked?: { at: string; via: string };
+}
 export interface MarketplaceRow {
   name: string;
   source: string;
