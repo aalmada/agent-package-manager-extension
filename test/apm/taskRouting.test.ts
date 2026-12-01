@@ -448,15 +448,12 @@ test('automatic update checks are scoped, bounded and never reuse results for ch
   assert.equal(calls, 4);
 });
 
-test('sign-in clears failed marketplace settings and refreshes the browser', async () => {
+test('sign-in refreshes the browser', async () => {
   const host = harness({ token: 'opaque-account-credential' });
   const calls: string[] = [];
-  Reflect.set(host.extension, 'settingsSync', {
-    retry: () => { calls.push('retry'); }
-  });
   Reflect.set(host.extension, 'refresh', async () => { calls.push('refresh'); });
   await host.extension.signIn();
-  assert.deepEqual(calls, ['retry', 'refresh']);
+  assert.deepEqual(calls, ['refresh']);
 });
 
 test('catalog refresh cannot overlap registry mutations', async () => {

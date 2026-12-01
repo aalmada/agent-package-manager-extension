@@ -1,25 +1,22 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { addArguments, defaultName, entryText, legacyEntry, location, matches, parseEntry, planSync, resolvedText } from '../../src/config/marketplaces';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { addArguments, defaultName, location, matches, parseEntry } from '../../src/config/marketplaces';
+import { copyBlocked, describeMarketplaces } from '../../src/config/marketplaceRows';
+import {
+  addDeclaredMarketplace, declaredMarketplaceOffset, declaredMarketplaces, removeDeclaredMarketplace, setDeclaredMarketplaceRef,
+  validateDeclaredRef, validateDeclaredSource
+} from '../../src/config/projectMarketplaces';
 import { cliSettings, direction, normalize, pushArguments, sameCliValue, settingValue } from '../../src/config/cliConfig';
 import { parseMessage } from '../../src/protocol';
 import type { Marketplace } from '../../src/apm/types';
 
 const gh = (owner: string, repo: string, extra: Partial<Marketplace> = {}): Marketplace =>
   ({ name: repo, source: `https://github.com/${owner}/${repo}`, url: `https://github.com/${owner}/${repo}`, owner, repo, host: 'github.com', ref: 'main', ...extra });
-
-test('marketplace settings default to the NetFabric Intelligentium marketplace only', () => {
-  const manifest = JSON.parse(readFileSync('package.json', 'utf8')) as {
-    contributes: { configuration: { properties: Record<string, { default?: unknown }> }[] };
-  };
-  const marketplaces = manifest.contributes.configuration
-    .find(section => 'apm.marketplaces' in section.properties)?.properties['apm.marketplaces'];
-  assert.deepEqual(marketplaces?.default, ['netfabric/intelligentium']);
-});
 
 test('marketplace entries accept the chat marketplace syntax plus APM name and marketplace.json forms', () => {
   assert.deepEqual(addArguments(parseEntry('github/awesome-copilot')), ['marketplace', 'add', 'github/awesome-copilot']);
@@ -37,9 +34,9 @@ test('marketplace entries accept the chat marketplace syntax plus APM name and m
   assert.throws(() => parseEntry('./vendor'), /exactly one local workspace/);
   const relative = parseEntry('named=./vendor', join(homedir(), 'project'));
   assert.deepEqual(addArguments(relative), ['marketplace', 'add', join(homedir(), 'project', 'vendor'), '--name', 'named']);
-  assert.equal(resolvedText(relative), `named=${pathToFileURL(join(homedir(), 'project', 'vendor')).href}`);
   assert.deepEqual(addArguments(parseEntry(`${pathToFileURL(local).href}#release%2Fstable`)),
     ['marketplace', 'add', local, '--ref', 'release/stable']);
+  assert.equal(defaultName(parseEntry('/tmp/a marketplace')), 'a-marketplace');
   assert.throws(() => parseEntry('--evil'), /not a valid/);
   assert.throws(() => parseEntry('named=-evil'), /not a valid/);
   assert.throws(() => parseEntry('owner/repo#'), /empty/);
@@ -48,12 +45,11 @@ test('marketplace entries accept the chat marketplace syntax plus APM name and m
   assert.throws(() => parseEntry('https://user:secret@host/org/repo.git'), /passwords/);
 });
 
-test('marketplace and MCP settings reject URL credentials without importing unsafe registrations', () => {
+test('marketplace sources and MCP settings reject URL credentials and unsafe registrations cannot be copied', () => {
   for (const source of ['https://example-user@host.test/org/repo', 'named=HTTP://example-user@host.test/repo', 'ssh://git:example-value@host.test/repo']) {
     assert.throws(() => parseEntry(source), /passwords or access tokens/);
   }
-  const registered: Marketplace[] = [{ name: 'unsafe', source: 'https://example-user@host.test/org/repo' }];
-  assert.throws(() => planSync([], registered, {}), /Remove or replace that registration/);
+  assert.equal(copyBlocked({ name: 'unsafe', source: 'https://example-user@host.test/org/repo' }), 'Its source contains credentials.');
   const registry = cliSettings.find(setting => setting.key === 'mcp-registry-url')!;
   assert.throws(() => normalize(registry, 'https://example-user@host.test/registry'), /Do not put credentials/);
   assert.equal(normalize(registry, 'https://host.test/registry'), 'https://host.test/registry');
@@ -78,84 +74,6 @@ test('equivalent spellings of one source normalize to the same location', () => 
   assert.ok(!matches(parseEntry('git@github.com:github/awesome-copilot.git'), gh('github', 'awesome-copilot')));
   assert.ok(!matches(parseEntry('github/awesome-copilot#v2'), gh('github', 'awesome-copilot')));
   assert.ok(!matches(parseEntry('other=github/awesome-copilot'), gh('github', 'awesome-copilot')));
-});
-
-test('registrations round-trip through their setting text', () => {
-  const localMarket = pathToFileURL(join(homedir(), 'market')).href;
-  const localRepo = pathToFileURL(join(homedir(), 'repo')).href;
-  const registered: Marketplace[] = [
-    gh('github', 'awesome-copilot'), gh('docker', 'skills', { name: 'docker' }), gh('dotnet', 'skills', { ref: 'v2' }),
-    gh('team', 'private', { source: 'git@github.com:team/private.git', ref: 'release' }),
-    { name: 'x', source: localMarket, url: localMarket, ref: 'main' },
-    { name: '_local', source: localRepo, ref: 'release/stable' },
-    { name: 'catalog', source: 'https://catalog.example.com/marketplace.json', ref: 'main' }
-  ];
-  assert.deepEqual(registered.map(entryText), ['github/awesome-copilot', 'docker=docker/skills', 'dotnet/skills#v2', 'git@github.com:team/private.git#release', `x=${localMarket}`, `_local=${localRepo}#release%2Fstable`, 'catalog=https://catalog.example.com/marketplace.json']);
-  for (const marketplace of registered) assert.ok(matches(parseEntry(entryText(marketplace)), marketplace), marketplace.name);
-});
-
-test('imported local registrations use canonical file URIs', () => {
-  const registered: Marketplace = {
-    name: 'custom', source: String.raw`file://D:\runner\some folder\marketplace`, ref: 'release/stable'
-  };
-  const expected = 'custom=file:///D:/runner/some%20folder/marketplace#release%2Fstable';
-  assert.equal(entryText(registered), expected);
-  assert.deepEqual(planSync([], [registered], {}).setting, [expected]);
-  assert.ok(matches(parseEntry(expected), registered));
-});
-
-test('legacy declarations retain names, hosts, refs and relative paths when migrated', () => {
-  const root = join(homedir(), 'project');
-  assert.equal(legacyEntry({ source: 'team/catalog', name: 'internal', host: 'git.example.com', ref: 'release' }),
-    'internal=git.example.com/team/catalog#release');
-  assert.equal(legacyEntry({ source: './vendor', branch: 'release/stable' }, root),
-    `${pathToFileURL(join(root, 'vendor')).href}#release%2Fstable`);
-  assert.throws(() => legacyEntry({ source: './vendor' }), /exactly one local workspace/);
-  assert.throws(() => legacyEntry({ source: 'owner/repo', ref: 'a', branch: 'b' }), /cannot both/);
-  assert.throws(() => legacyEntry({ source: 'owner/repo', name: 'invalid/name' }), /name is invalid/);
-  assert.equal(defaultName(parseEntry('/tmp/a marketplace')), 'a-marketplace');
-});
-
-test('first sync imports existing registrations without running APM', () => {
-  const plan = planSync([], [gh('github', 'awesome-copilot'), gh('docker', 'skills', { name: 'docker' })], {});
-  assert.deepEqual(plan.setting, ['github/awesome-copilot', 'docker=docker/skills']);
-  assert.deepEqual(plan.links, { 'github/awesome-copilot': 'awesome-copilot', 'docker=docker/skills': 'docker' });
-  assert.deepEqual([plan.add, plan.remove], [[], []]);
-});
-
-test('sync adds new items, removes deleted items and mirrors registry changes made outside VS Code', () => {
-  const links = { 'github/awesome-copilot': 'awesome-copilot', 'docker=docker/skills': 'docker', 'gone/repo': 'repo' };
-  const registered = [gh('github', 'awesome-copilot'), gh('docker', 'skills', { name: 'docker' }), gh('cli', 'added')];
-  const plan = planSync(['github/awesome-copilot', 'gone/repo', 'dotnet/skills', 'bad entry'], registered, links);
-  assert.deepEqual(plan.add.map(e => e.text), ['dotnet/skills']);
-  assert.deepEqual(plan.remove, ['docker']);
-  assert.deepEqual(plan.setting, ['github/awesome-copilot', 'dotnet/skills', 'bad entry', 'cli/added']);
-  assert.equal(plan.invalid.length, 1);
-  assert.deepEqual(plan.links, { 'github/awesome-copilot': 'awesome-copilot', 'cli/added': 'added' });
-});
-
-test('changing the ref of an item replaces the registration; respelling it does not', () => {
-  const links = { 'owner/repo': 'repo' }, registered = [gh('owner', 'repo')];
-  const changed = planSync(['owner/repo#v2'], registered, links);
-  assert.deepEqual([changed.remove, changed.add.map(e => e.text)], [['repo'], ['owner/repo#v2']]);
-  const respelled = planSync(['https://github.com/owner/repo.git'], registered, links);
-  assert.deepEqual([respelled.remove, respelled.add, respelled.links], [[], [], { 'https://github.com/owner/repo.git': 'repo' }]);
-  const transportChanged = planSync(['git@github.com:owner/repo.git'], registered, links);
-  assert.deepEqual([transportChanged.remove, transportChanged.add.map(e => e.text)], [['repo'], ['git@github.com:owner/repo.git']]);
-});
-
-test('external changes to a registration with the same name are mirrored into the setting', () => {
-  const links = { 'owner/repo': 'repo' };
-  const updated = planSync(['owner/repo'], [gh('owner', 'repo', { ref: 'release' })], links);
-  assert.deepEqual(updated.setting, ['owner/repo#release']);
-  assert.deepEqual(updated.links, { 'owner/repo#release': 'repo' });
-  assert.deepEqual([updated.add, updated.remove], [[], []]);
-});
-
-test('duplicate and previously failed entries are not added again', () => {
-  const plan = planSync(['owner/repo', 'https://github.com/owner/repo', 'other/one'], [], {}, new Set(['other/one']));
-  assert.deepEqual(plan.add.map(e => e.text), ['owner/repo']);
-  assert.deepEqual(plan.setting, ['owner/repo', 'https://github.com/owner/repo', 'other/one']);
 });
 
 test('CLI configuration keys exclude self-update and map values in both directions', () => {
@@ -184,8 +102,91 @@ test('CLI configuration sync pushes setting edits and pulls CLI edits', () => {
   assert.equal(direction(true, false, true), 'pull');
 });
 
-test('webview protocol no longer accepts the removed marketplace page requests', () => {
+test('webview protocol accepts scoped marketplace actions and rejects removed page requests', () => {
   for (const type of ['previewSettings', 'applySettings', 'importSettings']) assert.throws(() => parseMessage({ type }));
   assert.throws(() => parseMessage({ type: 'removeMarketplace', name: 'x' }));
   assert.deepEqual(parseMessage({ type: 'marketplaces' }), { type: 'marketplaces' });
+  assert.deepEqual(parseMessage({ type: 'marketplace', action: 'add' }), { type: 'marketplace', action: 'add' });
+  assert.deepEqual(parseMessage({ type: 'marketplace', action: 'copy', scope: 'user', name: 'team.catalog' }),
+    { type: 'marketplace', action: 'copy', scope: 'user', name: 'team.catalog' });
+  assert.throws(() => parseMessage({ type: 'marketplace', action: 'remove', scope: 'user' }));
+  assert.throws(() => parseMessage({ type: 'marketplace', action: 'remove', scope: 'other', name: 'x' }));
+  assert.throws(() => parseMessage({ type: 'marketplace', action: 'remove', scope: 'user', name: '../x' }));
+  assert.throws(() => parseMessage({ type: 'marketplace', action: 'run', scope: 'user', name: 'x' }));
+});
+
+const home = join(tmpdir(), 'apm-home');
+const manifest = [
+  '# Project manifest',
+  'name: demo',
+  'marketplaces:',
+  '  # Shared catalog',
+  '  - name: team',
+  '    source: acme/catalog # pinned below',
+  '    ref: v1',
+  'dependencies:',
+  '  apm: []',
+  ''
+].join('\n');
+
+test('project marketplace edits preserve comments and unrelated fields', () => {
+  assert.deepEqual(declaredMarketplaces(manifest, home), [{ name: 'team', source: 'acme/catalog', ref: 'v1' }]);
+  const added = addDeclaredMarketplace(manifest, { name: 'docs', source: 'https://example.test/marketplace.json' }, home);
+  assert.match(added, /# Project manifest/);
+  assert.match(added, /# Shared catalog/);
+  assert.match(added, /dependencies:\n {2}apm: \[\]/);
+  assert.deepEqual(declaredMarketplaces(added, home).map(entry => entry.name), ['team', 'docs']);
+  assert.throws(() => addDeclaredMarketplace(manifest, { name: 'TEAM', source: 'acme/other' }, home), /already declares/);
+  const replaced = addDeclaredMarketplace(manifest, { name: 'team', source: 'acme/other' }, home, true);
+  assert.deepEqual(declaredMarketplaces(replaced, home), [{ name: 'team', source: 'acme/other' }]);
+  const retargeted = setDeclaredMarketplaceRef(manifest, 'team', 'release/2', home);
+  assert.deepEqual(declaredMarketplaces(retargeted, home)[0].ref, 'release/2');
+  assert.equal(declaredMarketplaces(setDeclaredMarketplaceRef(manifest, 'team', ' ', home), home)[0].ref, undefined);
+  const removed = removeDeclaredMarketplace(manifest, 'team', home);
+  assert.doesNotMatch(removed, /marketplaces:/);
+  assert.match(removed, /name: demo/);
+  assert.equal(manifest.slice(declaredMarketplaceOffset(manifest, 'team')).startsWith('name: team'), true);
+});
+
+test('project marketplace edits keep CRLF line endings and create the list when absent', () => {
+  const text = 'name: demo\r\n';
+  const added = addDeclaredMarketplace(text, { name: 'local', source: '~/catalogs/team' }, home);
+  assert.ok(!/[^\r]\n/.test(added), 'every line ending stays CRLF');
+  assert.deepEqual(declaredMarketplaces(added, home), [{ name: 'local', source: '~/catalogs/team' }]);
+  assert.equal(declaredMarketplaces('', home).length, 0);
+});
+
+test('project marketplace input follows APM declaration rules', () => {
+  assert.match(validateDeclaredSource('./vendor') ?? '', /absolute path or a ~\/ path/);
+  assert.match(validateDeclaredSource('https://user:secret@host.test/org/repo') ?? '', /passwords or access tokens/);
+  assert.match(validateDeclaredSource('--evil') ?? '', /not a valid/);
+  assert.equal(validateDeclaredSource('acme/catalog'), undefined);
+  assert.match(validateDeclaredRef('https://example.test/marketplace.json', 'v1') ?? '', /do not accept a ref/);
+  assert.match(validateDeclaredRef('acme/catalog#main', 'v1') ?? '', /Remove the #ref suffix/);
+  assert.equal(validateDeclaredRef('acme/catalog', ''), undefined);
+  assert.throws(() => addDeclaredMarketplace('name: demo\n', { name: 'bad/name', source: 'acme/catalog' }, home));
+  assert.throws(() => addDeclaredMarketplace('marketplaces: oops\n', { name: 'x', source: 'acme/catalog' }, home), /must be a list/);
+});
+
+test('marketplace rows mark manifest origins, project overrides, and copy restrictions', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'apm-marketplace-rows-'));
+  try {
+    await writeFile(join(root, 'apm.yml'), manifest);
+    const config = await describeMarketplaces([
+      { name: 'Team', source: 'https://github.com/acme/catalog', ref: 'main', origin: 'manifest' },
+      { name: 'custom', source: 'https://github.com/acme/custom', path: 'catalogs/custom.json' },
+      { name: 'probed', source: 'https://github.com/acme/probed', ref: 'v2', path: '.github/plugin/marketplace.json' }
+    ], { kind: 'workspace', label: 'demo', path: root }, home);
+    assert.deepEqual(config.project, { label: 'demo', manifest: true, entries: [{ name: 'team', source: 'acme/catalog', ref: 'v1' }] });
+    assert.deepEqual(config.user[0], { name: 'Team', source: 'https://github.com/acme/catalog', manifest: true, shadowed: true });
+    assert.match(config.user[1].copyBlocked ?? '', /custom catalog path catalogs\/custom\.json/);
+    assert.deepEqual(config.user[2], { name: 'probed', source: 'https://github.com/acme/probed', ref: 'v2' });
+    await writeFile(join(root, 'apm.yml'), 'marketplaces: [\n');
+    const broken = await describeMarketplaces([], { kind: 'workspace', label: 'demo', path: root }, home);
+    assert.ok(broken.project?.error);
+    await rm(join(root, 'apm.yml'));
+    assert.deepEqual((await describeMarketplaces([], { kind: 'workspace', label: 'demo', path: root }, home)).project,
+      { label: 'demo', manifest: false, entries: [] });
+    assert.equal((await describeMarketplaces([], undefined, home)).project, undefined);
+  } finally { await rm(root, { recursive: true, force: true }); }
 });

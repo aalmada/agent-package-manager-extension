@@ -994,6 +994,49 @@ test('plugin page buttons run package actions and show results in place', async 
   assert.equal(labels.includes('Audit'), false);
 });
 
+test('package browser manages project and user marketplaces in one section', () => {
+  const page = browser();
+  try {
+    Object.assign(page.state, { mode: 'gallery', gallery: true, browserSearch: '', marketplaceConfig: {
+      user: [
+        { name: 'team', source: 'https://github.com/acme/team', manifest: true, shadowed: true },
+        { name: 'custom', source: 'https://github.com/acme/custom', copyBlocked: 'It uses the custom catalog path x.json, which apm.yml cannot declare.' },
+        { name: 'json', source: 'https://example.test/marketplace.json' }
+      ],
+      project: { label: 'project', manifest: true, entries: [{ name: 'team', source: 'acme/team', ref: 'v1' }] }
+    } });
+    page.update();
+    page.dom.window.dispatchEvent(new page.dom.window.MessageEvent('message', { data: { type: 'showSection', section: 'marketplaces' } }));
+    const document = page.document;
+    assert.equal(document.querySelector('#gallery-nav-marketplaces')!.getAttribute('aria-current'), 'page');
+    assert.equal(document.querySelector('#gallery-nav-marketplaces .gallery-nav-count')!.textContent, '4');
+    assert.equal(document.querySelector('.gallery-filter-panel, .gallery-filters'), null, 'Package filters are hidden');
+    assert.deepEqual([...document.querySelectorAll('.marketplace-group .gallery-group-heading > span:first-child')].map(node => node.textContent),
+      ['Project marketplaces', 'User marketplaces']);
+    const projectRow = document.querySelector('#marketplace-project-team')!;
+    assert.match(projectRow.textContent!, /ref: v1/);
+    const userRow = document.querySelector('#marketplace-user-team')!;
+    assert.match(userRow.textContent!, /From ~\/\.apm\/apm\.yml/);
+    assert.match(userRow.textContent!, /Overridden in this project/);
+    const actions = (id: string) => [...document.querySelectorAll<HTMLButtonElement>(`#${id} .marketplace-actions button`)];
+    assert.deepEqual(actions('marketplace-project-team').map(node => node.textContent), ['Change ref', 'Copy to user', 'Show in apm.yml', 'Remove']);
+    assert.ok(actions('marketplace-user-custom').find(node => node.textContent === 'Copy to project')!.disabled, 'Undeclarable catalogs cannot be copied');
+    assert.ok(!actions('marketplace-user-json').some(node => node.textContent === 'Change ref'), 'marketplace.json URLs have no ref');
+    actions('marketplace-user-team').find(node => node.textContent === 'Copy to project')!.click();
+    assert.equal(JSON.stringify(page.messages.at(-1)), JSON.stringify({ type: 'marketplace', action: 'copy', scope: 'user', name: 'team' }));
+    document.querySelector<HTMLButtonElement>('#marketplace-add-project')!.click();
+    assert.equal(JSON.stringify(page.messages.at(-1)), JSON.stringify({ type: 'marketplace', action: 'add', scope: 'project' }));
+    document.querySelector<HTMLButtonElement>('#marketplace-add')!.click();
+    assert.equal(JSON.stringify(page.messages.at(-1)), JSON.stringify({ type: 'marketplace', action: 'add' }));
+
+    page.state.marketplaceConfig = { user: [], project: { label: 'project', manifest: false, entries: [] } };
+    page.update();
+    assert.equal(document.querySelector('#marketplace-add-project'), null);
+    assert.match(document.querySelector('.marketplace-group')!.textContent!, /has no apm\.yml yet/);
+    assert.ok(document.querySelector<HTMLButtonElement>('#marketplace-add')!.disabled === false);
+  } finally { page.dom.window.close(); }
+});
+
 test('package browser groups cards by marketplace, filters in place and opens details with a back button', () => {
   const page = browser();
   try {
@@ -1005,7 +1048,7 @@ test('package browser groups cards by marketplace, filters in place and opens de
     assert.equal(root.className, 'gallery');
     assert.deepEqual([...page.document.querySelectorAll('.gallery-nav-item')].map(item =>
       [item.querySelector('.gallery-nav-label')?.textContent, item.querySelector('.gallery-nav-count')?.textContent]),
-    [['Catalog', '2'], ['Installed', '2'], ['Updates', '1'], ['Dependencies', '2']]);
+    [['Catalog', '2'], ['Installed', '2'], ['Updates', '1'], ['Dependencies', '2'], ['Marketplaces', '0']]);
     assert.equal(page.document.querySelector('#gallery-nav-catalog')!.getAttribute('aria-current'), 'page');
     assert.equal(page.document.querySelector('.gallery-header h1')!.textContent, 'Browse packages');
     assert.deepEqual([...page.document.querySelectorAll('.gallery-group-heading > span:first-child')].map(node => node.textContent), ['one', 'two']);
@@ -1016,9 +1059,9 @@ test('package browser groups cards by marketplace, filters in place and opens de
     press('ArrowDown');
     assert.equal(page.document.activeElement?.id, 'gallery-nav-installed');
     press('End');
-    assert.equal(page.document.activeElement?.id, 'gallery-nav-dependencies');
+    assert.equal(page.document.activeElement?.id, 'gallery-nav-marketplaces');
     press('ArrowUp');
-    assert.equal(page.document.activeElement?.id, 'gallery-nav-updates');
+    assert.equal(page.document.activeElement?.id, 'gallery-nav-dependencies');
     press('Home');
     assert.equal(page.document.activeElement?.id, 'gallery-nav-catalog');
 

@@ -2,19 +2,51 @@
 
 Marketplaces are package catalogs registered with APM. The **Catalog** section of the [package browser](package-browser.md) lists the packages from every registered marketplace.
 
-## Add or remove a marketplace
+## Manage marketplaces
 
-The list of marketplaces lives in the `apm.marketplaces` setting. Open it from any of these places:
+Marketplaces are configured in two places, and the **Marketplaces** section of the package browser shows both together:
+
+| Scope | Stored in | Applies to |
+| --- | --- | --- |
+| **Project marketplaces** | The `marketplaces:` list in the workspace folder's root `apm.yml` | Everyone who uses the project. A project marketplace takes precedence over a user marketplace with the same name. |
+| **User marketplaces** | APM's marketplace registry (`apm marketplace add`) | Every project on this machine or remote host. |
+
+Open the **Marketplaces** section from any of these places:
 
 | Where | What to do |
 | --- | --- |
-| APM view | Choose **Add marketplace** when no marketplaces are registered, or open the **...** menu and choose **Settings**. |
-| Command Palette | Run **APM: Open Marketplace Settings**. |
-| Settings editor | Search for `apm.marketplaces`. |
+| Package browser | Choose **Marketplaces** in the section list. |
+| APM view | Choose **Add marketplace** when no marketplaces are registered. |
+| Command Palette | Run **APM: Manage Marketplaces**. |
 
-Add or remove items in the list. Adding an item runs `apm marketplace add`, and removing one runs `apm marketplace remove`. Marketplaces registered or removed with the APM CLI appear in the setting automatically. Synchronization runs only in a trusted workspace.
+When APM has no user marketplaces, the extension registers the default `netfabric/intelligentium` marketplace once, as `intelligentium`, the first time it runs in a trusted workspace. It never adds it again, so you can remove it like any other user marketplace.
 
-The setting is machine-scoped, so it lives in your user settings or, for Remote Development, in the remote host's settings. It cannot be set per workspace.
+The project group uses the selected workspace folder, or the first workspace folder while the global scope is selected. Changes require a trusted workspace.
+
+### Add a marketplace
+
+Choose **Add marketplace** to pick the destination, or **Add** in the **Project marketplaces** or **User marketplaces** heading. Then enter the source, the name used in `plugin@name` references, and an optional Git ref.
+
+- A user marketplace runs `apm marketplace add`.
+- A project marketplace is added to the root `apm.yml`. The extension edits only the `marketplaces:` list and keeps comments and other fields. If the project has no `apm.yml`, choose **Initialize APM project** first.
+
+### Change, copy, or remove a marketplace
+
+Each row offers these actions:
+
+| Action | Project marketplace | User marketplace |
+| --- | --- | --- |
+| **Change ref** | Updates `ref` in `apm.yml`. | Re-registers the marketplace with the new ref. |
+| **Copy to user** / **Copy to project** | Registers it with APM. | Adds it to the project's `apm.yml`. |
+| **Show in apm.yml** | Opens `apm.yml` at the declaration. | Not available. |
+| **Remove** | Removes the declaration from `apm.yml`. | Runs `apm marketplace remove`. |
+
+Removing, and copying over an existing marketplace with the same name, ask for confirmation first. `apm.yml` must have no unsaved changes before the extension edits it. A user marketplace registered with a custom catalog path cannot be copied to a project, because `apm.yml` cannot declare that path.
+
+Rows show these labels:
+
+- **From ~/.apm/apm.yml**: `apm install -g` registered the marketplace from your user manifest. If you remove it, the next `apm install -g` registers it again unless you also remove it from `~/.apm/apm.yml`.
+- **Overridden in this project**: the project's `apm.yml` declares a marketplace with the same name, so project commands use the project's source.
 
 ### Source formats
 
@@ -24,20 +56,19 @@ The setting is machine-scoped, so it lives in your user settings or, for Remote 
 | Shorthand on another host | `host/owner/repo` |
 | Git HTTPS or SSH URL | `https://github.com/owner/repo.git`, `git@github.com:owner/repo.git` |
 | `marketplace.json` URL | `https://example.com/marketplace.json` |
-| Local path or `file:///` URI | `/path/to/marketplace`, `file:///path/to/repo` |
+| Local path | `/path/to/marketplace`, `~/marketplaces/team` |
 
-- Append `#ref` to a Git source, including a `file:///` URI, to pin a tag, branch, or commit.
-- Prefix an entry with `name=` to choose its alias, for example `team=owner/repo`. Otherwise the alias is derived from the source so that it does not replace another registration. The package browser shows this registered alias everywhere, as described in [badges](package-browser.md#badges).
-- Relative paths require a single local workspace folder and are converted to absolute file URIs.
-- Do not put credentials in URLs; SSH usernames are allowed. Use [private repository authentication](private-repositories.md) instead. The extension does not copy an existing APM registration that contains URL credentials into the setting; remove or replace it in APM first.
+- `marketplace.json` URLs do not take a ref.
+- Project marketplaces must use an absolute or `~/` local path; APM rejects relative paths in `apm.yml`. For user marketplaces, a relative path is resolved against the project's workspace folder.
+- Do not put credentials in URLs; SSH usernames are allowed. Use [private repository authentication](private-repositories.md) instead.
 
 For Remote Development, Git credentials and local marketplace paths must be available on the remote host.
 
-### Project-declared marketplaces
+For remote project catalogs, the extension reads APM's identity-scoped cache and never substitutes a same-named user catalog. If the project catalog has not been cached yet, its packages appear after APM loads it during an install or update.
 
-A project can commit its marketplace sources in the root `apm.yml`. APM uses those declarations for project installs, ahead of any registered marketplace with the same name. The extension's marketplace setting remains machine-scoped; project declarations do not register or alter user marketplaces. Keep APM at the supported baseline or later so the extension and CLI agree on project marketplace resolution.
+### The retired `apm.marketplaces` setting
 
-Project-declared local sources must use an absolute path or a `~/` path. For remote project catalogs, the extension reads APM's identity-scoped cache and never substitutes a same-named registered catalog. If the project catalog has not been cached yet, its packages appear after APM loads it during an install or update.
+Earlier versions mirrored user marketplaces into the `apm.marketplaces` setting. The extension no longer reads or writes that setting, and it does not change your APM registry. Users of that setting do not get the default marketplace added again. You can delete the setting from `settings.json`.
 
 ## Browse one marketplace
 

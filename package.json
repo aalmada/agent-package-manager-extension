@@ -176,7 +176,7 @@
       },
       {
         "command": "apm.marketplaces",
-        "title": "APM: Open Marketplace Settings"
+        "title": "APM: Manage Marketplaces"
       },
       {
         "command": "apm.settings",
@@ -799,26 +799,6 @@
             "scope": "resource",
             "restricted": true,
             "description": "Include named manifest scripts in APM tasks. Scripts execute project-defined commands only after explicit invocation and confirmation; APM experimental script support must also be enabled."
-          }
-        }
-      },
-      {
-        "id": "apm.marketplaces",
-        "title": "Marketplaces",
-        "order": 1,
-        "properties": {
-          "apm.marketplaces": {
-            "type": "array",
-            "default": [
-              "netfabric/intelligentium"
-            ],
-            "scope": "machine",
-            "uniqueItems": true,
-            "items": {
-              "type": "string",
-              "minLength": 1
-            },
-            "markdownDescription": "Plugin marketplaces registered with APM. Use `owner/repo`, `host/owner/repo`, Git HTTPS or SSH URLs, a `marketplace.json` URL, or a local path. Do not include URL credentials; use APM authentication instead (SSH usernames are supported). Append `#ref` to Git sources, including `file:///` URIs for local repositories. Relative paths require one local workspace folder and are converted to absolute file URIs. Prefix an entry with `name=` to choose its alias; otherwise an alias is derived from the source to avoid replacing another registration. Adding or removing an item runs the corresponding `apm marketplace` command, and external changes appear in this list."
           }
         }
       },

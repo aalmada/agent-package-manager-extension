@@ -25,7 +25,7 @@ function harness() {
     tokens: new Map([['one', 'token-one'], ['two', 'token-two']]), providerError: undefined as Error | undefined,
     respond: (() => new Response('', { status: 404 })) as (url: string, headers: Headers) => Response,
     picks: [] as (string | undefined)[], inputs: [] as string[], sessionWait: undefined as Promise<void> | undefined,
-    marketplaceSettings: [] as string[], registered: [] as Marketplace[], workspaceRoot: undefined as string | undefined,
+    registered: [] as Marketplace[],
     shownChoices: [] as string[][], warnings: [] as string[]
   };
   const calls: { provider: string; options: { silent?: boolean; account?: { id: string }; createIfNone?: boolean } }[] = [];
@@ -84,7 +84,7 @@ function harness() {
   });
   const api = module.exports as Api;
   const auth = new api.RepositoryAuthentication(context as unknown as ConstructorParameters<Api['RepositoryAuthentication']>[0],
-    async () => ({ settings: state.marketplaceSettings, registered: state.registered, workspaceRoot: state.workspaceRoot }));
+    async () => ({ marketplaces: state.registered }));
   return { api, auth, state, calls, requests, values, secrets, context };
 }
 
@@ -185,18 +185,17 @@ test('a definitively private repository skips repeated anonymous probes but rech
   assert.equal(host.requests.length, 4);
 });
 
-test('repository picker offers configured and registered marketplaces and known repositories without network discovery', async () => {
+test('repository picker offers registered and project marketplaces and known repositories without network discovery', async () => {
   const host = harness();
   host.state.respond = (_url, headers) => new Response('', { status: headers.has('Authorization') ? 200 : 404 });
   await host.auth.credentials([repo('known')]);
   host.requests.length = 0;
-  host.state.marketplaceSettings = [
-    'private=NTT-EMEAL-COPILOT-IBIOL/sdlc-plugins#main', 'org/catalog', '/tmp/local-marketplace',
-    'https://example.test/marketplace.json', 'https://user@example.com/invalid'
-  ];
   host.state.registered = [
     { name: 'catalog', source: 'https://github.com/org/catalog.git' },
-    { name: 'other', source: 'org/other' }
+    { name: 'other', source: 'org/other' },
+    { name: 'json', source: 'https://example.test/marketplace.json' },
+    { name: 'private', source: 'https://github.com/NTT-EMEAL-COPILOT-IBIOL/sdlc-plugins', ref: 'main', projectDeclared: true },
+    { name: 'local', source: '/tmp/local-marketplace', projectDeclared: true }
   ];
   host.state.picks.push('Connect GitHub account', 'https://github.com/NTT-EMEAL-COPILOT-IBIOL/sdlc-plugins');
   await host.auth.manage();
@@ -207,14 +206,13 @@ test('repository picker offers configured and registered marketplaces and known 
   ]);
   assert.equal(host.requests.length, 1, 'Only the chosen credential is probed');
   assert.equal(host.requests[0].url, 'https://api.github.com/repos/NTT-EMEAL-COPILOT-IBIOL/sdlc-plugins');
-  assert.equal(host.state.warnings.length, 1);
-  assert.ok(host.state.warnings.every(message => !message.includes('user@')));
+  assert.equal(host.state.warnings.length, 0);
   assert.equal(host.state.inputs.length, 0);
 });
 
 test('repository picker cancellation never requests credentials or probes access', async () => {
   const host = harness();
-  host.state.marketplaceSettings = ['org/catalog'];
+  host.state.registered = [{ name: 'catalog', source: 'org/catalog' }];
   host.state.picks.push('Add repository token', undefined);
   await host.auth.manage();
   assert.equal(host.requests.length, 0);

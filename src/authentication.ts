@@ -4,7 +4,6 @@ import { hostname } from 'node:os';
 import { Repository, RepositoryHost, repositoryForRequest, repositoryFromSource, repositoryHosts, repositoryKey, repositoryProbeUrl, validOrigin } from './auth/repositories';
 import { marketplaceRepository } from './apm/remoteMetadata';
 import type { Marketplace } from './apm/types';
-import { parseEntry } from './config/marketplaces';
 import { dependencyRepositories } from './auth/dependencies';
 
 export type { Repository, RepositoryHost } from './auth/repositories';
@@ -16,7 +15,8 @@ type Binding = { repository: Repository; account?: string; secret?: string };
 export type RepositoryCredential = { repository: Repository; token: string; username: string; scheme: 'basic' | 'bearer' };
 type Candidate = RepositoryCredential & { account?: string; secret?: string };
 export type AccessPass = { readonly generation: number; readonly selections: Map<string, Promise<Candidate | undefined>> };
-type MarketplaceSources = { settings: readonly string[]; registered: readonly Marketplace[]; workspaceRoot?: string };
+/** User registrations and project declarations offered by the repository picker. */
+type MarketplaceSources = { marketplaces: readonly Marketplace[] };
 
 export class RepositoryAccessError extends Error {
   constructor(readonly repository: Repository) {
@@ -89,7 +89,7 @@ export class RepositoryAuthentication implements vscode.Disposable {
   readonly onDidChange = this.changes.event;
 
   constructor(private readonly context: Context, private readonly marketplaceSources: () => Promise<MarketplaceSources> =
-    async () => ({ settings: [], registered: [] })) {
+    async () => ({ marketplaces: [] })) {
     this.listener = context.secrets.onDidChange?.(event => {
       if (event.key.startsWith(this.namespace)) this.invalidate();
     });
@@ -295,19 +295,9 @@ export class RepositoryAuthentication implements vscode.Disposable {
     for (const repository of this.knownRepositories()) add(repository);
     if (dependencyRoot) for (const repository of await dependencyRepositories(dependencyRoot, hosts)) add(repository);
     trust();
-    for (const marketplace of sources.registered) {
+    for (const marketplace of sources.marketplaces) {
       if (!/\.json(?:\?.*)?$/i.test(marketplace.source)) add(marketplaceRepository(marketplace, hosts));
     }
-    let invalid = false;
-    for (const text of sources.settings) {
-      try {
-        const entry = parseEntry(text, sources.workspaceRoot);
-        if (!entry.local && !/\.json(?:\?.*)?$/i.test(entry.source)) add(repositoryFromSource(entry.source, hosts));
-      } catch {
-        invalid = true;
-      }
-    }
-    if (invalid) void vscode.window.showWarningMessage('Some marketplace settings could not be used for repository selection. Review APM marketplace settings.');
     const choices = [...repositories.values()].map(repository => ({
       label: `${repository.origin}/${repository.path}`, repository
     }));

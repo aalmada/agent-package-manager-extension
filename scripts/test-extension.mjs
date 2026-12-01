@@ -19,16 +19,13 @@ if (process.platform === 'darwin' && !existsSync(vscodeExecutablePath)) vscodeEx
 const home = await realpath(await mkdtemp(join(tmpdir(), 'apm-test-')));
 const userData = join(home, 'user-data');
 try {
-  // Pre-existing CLI state that the extension must import into settings on startup.
+  // Pre-existing CLI state; the retired apm.marketplaces setting below must not change it.
   const seeded = join(home, 'markets', 'seeded');
-  const legacy = join(home, 'markets', 'legacy');
   const project = join(home, 'project');
   await mkdir(seeded, { recursive: true });
-  await mkdir(legacy, { recursive: true });
   await mkdir(project, { recursive: true });
   await mkdir(join(home, '.apm'), { recursive: true });
   await writeFile(join(seeded, 'marketplace.json'), JSON.stringify({ name: 'seeded', plugins: [] }));
-  await writeFile(join(legacy, 'marketplace.json'), JSON.stringify({ name: 'legacy', plugins: [] }));
   await writeFile(join(project, 'apm.yml'), 'name: native-test\nversion: 1.0.0\ndescription: Native task test\nauthor: Example\nscripts:\n  check: echo explicit-only\n');
   await writeFile(join(home, '.apm', 'marketplaces.json'), JSON.stringify({ marketplaces: [{ name: 'seeded', url: seeded }] }));
   await writeFile(join(home, '.apm', 'config.json'), JSON.stringify({ auto_integrate: false, prefer_ssh: false }));
@@ -38,8 +35,7 @@ try {
     'workbench.enableExperiments': false, 'telemetry.telemetryLevel': 'off',
     'task.autoDetect': 'on',
     'apm.executablePath': process.env.APM_TEST_EXECUTABLE ?? 'apm',
-    'apm.marketplaces': [],
-    'apm.marketplaceEntries': [{ source: legacy, name: 'legacy-alias' }],
+    'apm.marketplaces': ['org/retired-setting'],
     'apm.config.preferSsh': true
   }));
   // The extension activates on startup and syncs ~/.apm, so HOME must be isolated before VS Code starts.

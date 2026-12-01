@@ -27,7 +27,7 @@ Most operations are available from more than one place:
 | **Command Palette** | Run **APM:** commands to install packages, initialize, compile, validate, and audit projects, inspect dependencies, manage trust, and install MCP servers. |
 | **Context menus** | Right-click a folder, `apm.yml`, or a deployed file in the Explorer or editor, or use the buttons above an open `apm.yml`. |
 | **More APM Actions** | Open the view's **...** menu for one searchable list of dependency, trust, marketplace, MCP, and lifecycle workflows. |
-| **Settings** | Configure marketplaces (`apm.marketplaces`), the CLI path (`apm.executablePath`), and APM configuration such as default targets and the MCP registry. Settings stay synchronized with APM. |
+| **Settings** | Configure the CLI path (`apm.executablePath`) and APM configuration such as default targets and the MCP registry. Settings stay synchronized with APM. |
 | **Tasks** | Run compile, watch, validate, audit, and opt-in manifest scripts with **Tasks: Run Task**. |
 
 See [Commands](docs/commands.md) and [Settings](docs/settings.md) for the full lists.
@@ -37,7 +37,7 @@ See [Commands](docs/commands.md) and [Settings](docs/settings.md) for the full l
 1. Install the extension and open a trusted workspace.
 2. Select the **APM** icon in the Activity Bar.
 3. If the view reports that the APM CLI is not available, choose **Install APM CLI**, or set `apm.executablePath` to an existing executable.
-4. Browse the catalog. To add a marketplace, choose **Add marketplace** in the view, run **APM: Open Marketplace Settings**, or edit `apm.marketplaces`.
+4. Browse the catalog. To add a user or project marketplace, choose **Add marketplace** in the view or run **APM: Manage Marketplaces**.
 5. Select a package and choose **Install**, then pick a workspace or global destination and confirm.
 
 For workspace installations, initialize the project first with **Initialize APM project** in the view or **APM: Initialize Project** if it has no APM manifest.

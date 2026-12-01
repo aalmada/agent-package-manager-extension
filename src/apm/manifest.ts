@@ -63,7 +63,10 @@ function marketplaceHost(source: string): string | undefined {
 /** Reads the root project's catalog declarations without registering or mutating them. */
 export async function readProjectMarketplaces(root: string, home: string): Promise<Marketplace[]> {
   const text = await readProjectManifest(root);
-  if (text === undefined) return [];
+  return text === undefined ? [] : parseProjectMarketplaces(text, home);
+}
+
+export function parseProjectMarketplaces(text: string, home: string): Marketplace[] {
   const manifest: unknown = parseYaml(text);
   if (!record(manifest) || manifest.marketplaces === undefined) return [];
   if (!Array.isArray(manifest.marketplaces)) throw new Error('The project marketplaces field must be a list.');
