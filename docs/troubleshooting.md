@@ -52,6 +52,8 @@ A private repository can return this misleading error when access is missing. **
 
 A `#ref` pinning warning is a separate issue from authentication.
 
+For project marketplaces, recovery stays with the project that reported the error even if you select another workspace folder. **Review marketplace** switches back to that project; reopen the folder first if it was closed.
+
 ## Rate limits
 
 Anonymous GitHub requests are rate-limited. The extension retries with accounts you have already authorized when they can access the repository. If none can, connect an account with **APM: Sign in to GitHub** or wait until the reset time shown in the notification. Automatic refreshes reuse remote results for five minutes to reduce requests. See [Rate limits](private-repositories.md#rate-limits).

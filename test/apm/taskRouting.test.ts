@@ -71,7 +71,7 @@ interface Harness {
 
 function harness(options: { failStart?: boolean; finishDuringStart?: boolean; trusted?: boolean; root?: string;
   cancelConfirmation?: boolean; onConfirmation?: () => Promise<void>;
-  errorChoice?: string;
+  errorChoice?: string; errorWait?: Promise<void>;
   inputs?: (string | undefined)[]; picks?: (number | number[] | undefined)[]; scriptsEnabled?: boolean; token?: string;
   installed?: PackageItem[];
   marketplaces?: Marketplace[];
@@ -149,6 +149,7 @@ function harness(options: { failStart?: boolean; finishDuringStart?: boolean; tr
         assert.ok(actions.every(action => typeof action === 'string'), 'Errors must be non-modal notifications');
         errors.push(message);
         errorActions.push(actions.filter((action): action is string => typeof action === 'string'));
+        await options.errorWait;
         return options.errorChoice;
       },
       createQuickPick: () => {
@@ -705,17 +706,90 @@ test('marketplace catalog errors offer scoped recovery and keep the original rep
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(checked, marketplace);
   assert.deepEqual(host.errorActions[0], ['Show catalog report', 'Check access', 'Manage authentication', 'Review marketplace', 'Show APM Output']);
+});
 
-  const changed = harness({ errorChoice: 'Check access' });
-  changed.extension.state.marketplaceConfig = host.extension.state.marketplaceConfig;
-  changed.extension.state.errors = ['team: repository not found'];
-  Reflect.get(changed.extension, 'marketplaceRecovery').set(changed.extension.state.errors[0], { marketplace, scope: 'project', projectPath: '/other' });
+test('multi-root recovery uses the original project after the selected scope changes', async () => {
+  const pending = deferred<void>();
+  const host = harness({ errorChoice: 'Check access', errorWait: pending.promise });
+  const original: Marketplace = { name: 'team', source: 'original/team', projectDeclared: true };
+  host.extension.state.marketplaceConfig = { user: [], project: { label: 'project', manifest: true, entries: [{
+    name: 'team', source: original.source, auth: { status: 'none', repository: 'https://github.com/original/team', provider: 'github', github: true }
+  }] } };
+  host.extension.state.errors = ['team: repository not found'];
+  Reflect.get(host.extension, 'marketplaceRecovery').set(host.extension.state.errors[0], { marketplace: original, scope: 'project', projectPath: '/project' });
+  let checked: Marketplace | undefined;
+  Reflect.set(host.extension, 'checkMarketplaceAccess', async (entry: Marketplace) => { checked = entry; });
+  Object.getPrototypeOf(host.extension).notifyRefresh.call(host.extension);
+  host.extension.state.scopeKey = 'workspace:/other';
+  host.extension.state.marketplaceConfig = { user: [], project: { label: 'other', manifest: true, entries: [{
+    name: 'team', source: 'other/team', auth: { status: 'none', repository: 'https://github.com/other/team', provider: 'github', github: true }
+  }] } };
+  pending.resolve();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(checked, original);
+  assert.equal(host.extension.state.scopeKey, 'workspace:/other', 'Checking does not change the selected scope');
+});
+
+test('multi-root authentication recovery uses the original marketplace after a scope switch', async () => {
+  for (const action of ['Manage authentication', 'Approve host']) {
+    const pending = deferred<void>();
+    const host = harness({ errorChoice: action, errorWait: pending.promise });
+    const original: Marketplace = { name: 'team', source: 'original/team', projectDeclared: true };
+    const auth = action === 'Approve host' ? { status: 'host' as const, host: 'https://git.example.test' } :
+      { status: 'none' as const, repository: 'https://github.com/original/team', provider: 'github' as const, github: true };
+    host.extension.state.marketplaceConfig = { user: [], project: { label: 'project', manifest: true,
+      entries: [{ name: 'team', source: original.source, auth }] } };
+    host.extension.state.errors = ['team: repository not found'];
+    Reflect.get(host.extension, 'marketplaceRecovery').set(host.extension.state.errors[0], { marketplace: original, scope: 'project', projectPath: '/project' });
+    let managed: Marketplace | undefined;
+    Reflect.set(host.extension, 'authentication', { manageMarketplace: async (entry: Marketplace) => { managed = entry; } });
+    Reflect.set(host.extension, 'refreshAll', async () => {});
+    Object.getPrototypeOf(host.extension).notifyRefresh.call(host.extension);
+    host.extension.state.scopeKey = 'workspace:/other';
+    pending.resolve();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(managed, original);
+    assert.equal(host.extension.state.scopeKey, 'workspace:/other');
+  }
+});
+
+test('marketplace review returns to the original project and refuses a closed project', async () => {
+  const pending = deferred<void>();
+  const host = harness({ errorChoice: 'Review marketplace', errorWait: pending.promise });
+  const marketplace: Marketplace = { name: 'team', source: 'original/team', projectDeclared: true };
+  host.extension.state.errors = ['team: invalid reference: release'];
+  Reflect.get(host.extension, 'marketplaceRecovery').set(host.extension.state.errors[0], { marketplace, scope: 'project', projectPath: '/project' });
+  let opened = '';
+  Reflect.set(host.extension, 'selectScope', async (key: string) => { host.extension.state.scopeKey = key; });
+  Reflect.set(host.extension, 'openPackageBrowser', async (section: string) => { opened = `${host.extension.state.scopeKey}:${section}`; });
+  Object.getPrototypeOf(host.extension).notifyRefresh.call(host.extension);
+  host.extension.state.scopeKey = 'workspace:/other';
+  pending.resolve();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(opened, 'workspace:/project:marketplaces');
+
+  const closed = harness({ errorChoice: 'Review marketplace' });
+  closed.extension.state.scopes = closed.extension.state.scopes.filter(item => item.path !== '/project');
+  closed.extension.state.errors = ['team: invalid reference: release'];
+  Reflect.get(closed.extension, 'marketplaceRecovery').set(closed.extension.state.errors[0], { marketplace, scope: 'project', projectPath: '/project' });
   let ran = false;
-  Reflect.set(changed.extension, 'checkMarketplaceAccess', async () => { ran = true; });
-  Object.getPrototypeOf(changed.extension).notifyRefresh.call(changed.extension);
+  Reflect.set(closed.extension, 'openPackageBrowser', async () => { ran = true; });
+  Object.getPrototypeOf(closed.extension).notifyRefresh.call(closed.extension);
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(ran, false);
-  assert.match(changed.errors.at(-1)!, /selected project changed/i);
+  assert.match(closed.errors.at(-1)!, /original marketplace project is no longer open/i);
+
+  const raced = harness({ errorChoice: 'Review marketplace' });
+  raced.extension.state.scopeKey = 'workspace:/other';
+  raced.extension.state.errors = ['team: invalid reference: release'];
+  Reflect.get(raced.extension, 'marketplaceRecovery').set(raced.extension.state.errors[0], { marketplace, scope: 'project', projectPath: '/project' });
+  Reflect.set(raced.extension, 'selectScope', async () => { raced.extension.state.scopeKey = 'workspace:/other'; });
+  let racedOpen = false;
+  Reflect.set(raced.extension, 'openPackageBrowser', async () => { racedOpen = true; });
+  Object.getPrototypeOf(raced.extension).notifyRefresh.call(raced.extension);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(racedOpen, false);
+  assert.match(raced.errors.at(-1)!, /selected project changed or closed/i);
 });
 
 test('catalog recovery shows a read-only report and only evidence-relevant actions', async () => {

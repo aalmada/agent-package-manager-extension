@@ -412,10 +412,16 @@ class ApmExtension implements vscode.Disposable {
         await this.showTextResult(`Marketplace catalog: ${marketplace.name}`, catalogReport(marketplace, scope, projectPath, message));
         return;
       }
-      if (scope === 'project' && this.marketplaceProject()?.path !== projectPath) {
-        throw new Error('The selected project changed. Select the original project and refresh before reviewing this marketplace.');
+      const project = scope === 'project' ? this.state.scopes.find(candidate => candidate.kind === 'workspace' && candidate.path === projectPath) : undefined;
+      if (scope === 'project' && !project) throw new Error('The original marketplace project is no longer open. Reopen it and refresh before continuing.');
+      if (choice === 'Review marketplace') {
+        if (project && this.state.scopeKey !== scopeKey(project)) await this.selectScope(scopeKey(project));
+        if (project && (this.state.scopeKey !== scopeKey(project) ||
+            !this.state.scopes.some(candidate => isSameScope(candidate, project)))) {
+          throw new Error('The selected project changed or closed. Select the original project and retry.');
+        }
+        await this.openPackageBrowser('marketplaces');
       }
-      if (choice === 'Review marketplace') await this.openPackageBrowser('marketplaces');
       else if (choice === 'Check access') await this.checkMarketplaceAccess(marketplace);
       else {
         await this.authentication.manageMarketplace(marketplace);
