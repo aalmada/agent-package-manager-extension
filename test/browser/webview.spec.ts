@@ -24,6 +24,37 @@ async function expectBorderlessBadges(page: Page) {
   }
 }
 
+test('marketplace authentication and recovery remain usable at narrow widths', async ({ page }) => {
+  await page.setViewportSize({ width: 340, height: 800 });
+  await page.setContent('<main id="app"></main>');
+  await page.addStyleTag({ path: 'dist/webview.css' });
+  await page.evaluate(() => {
+    Object.defineProperty(window, 'acquireVsCodeApi', { value: () => ({
+      getState: () => undefined, setState() {}, postMessage: (message: unknown) => {
+        document.documentElement.dataset.lastMessage = JSON.stringify(message);
+      }
+    }) });
+  });
+  await page.addScriptTag({ path: 'dist/webview.js' });
+  const state: State = {
+    mode: 'gallery', gallery: true, trusted: true, busy: false, version: '0.39.2', errors: [],
+    scopes: [{ kind: 'workspace', label: 'project', path: '/project' }], scopeKey: 'workspace:/project',
+    commands: descriptors, availableCommands: [], marketplaces: [], catalog: [], installed: [],
+    marketplaceConfig: {
+      user: [{ name: 'team', source: 'org/team', ref: 'release',
+        auth: { status: 'account', provider: 'github', repository: 'https://github.com/org/team', account: 'Example',
+          checked: { via: 'account: Example', at: '2026-01-01T12:00:00.000Z' } } }]
+    }
+  };
+  await postMessage(page, { type: 'state', state });
+  await page.locator('#gallery-nav-marketplaces').click();
+  await expect(page.getByText('GitHub repository: https://github.com/org/team')).toBeVisible();
+  await expect(page.getByText('Last access check: account: Example (2026-01-01T12:00:00.000Z)')).toBeVisible();
+  await page.getByRole('button', { name: 'Check repository access for team' }).click();
+  await expect(page.locator('html')).toHaveAttribute('data-last-message', '{"type":"marketplace","action":"checkAccess","scope":"user","name":"team"}');
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+});
+
 for (const mode of ['browser', 'gallery'] as const) {
   test(`${mode} renders progressive lists while preserving search focus`, async ({ page }) => {
     await page.setContent('<main id="app"></main>');

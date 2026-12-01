@@ -218,6 +218,10 @@ button.badge.update-type[aria-pressed="false"] { font-weight: normal; }
   .gallery-content { padding: 16px; }
   .gallery-controls { flex-wrap: wrap; }
   .gallery-controls .searchbar { flex-basis: 100%; }
+  .gallery-header { flex-wrap: wrap; }
+  .marketplace-row { align-items: flex-start; flex-direction: column; }
+  .marketplace-info { width: 100%; }
+  .marketplace-actions { justify-content: flex-start; }
 }
 @media (forced-colors: active) {
   button, .badge, .count-badge, .content-count, .content-item { border: 1px solid ButtonText; }

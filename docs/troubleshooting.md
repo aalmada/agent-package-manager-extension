@@ -44,9 +44,10 @@ Package lists support the CLI's Unicode and ASCII tables. Malformed rows and tru
 
 A private repository can return this misleading error when access is missing.
 
-1. Sign in or add a token for the repository. See [Private repositories](private-repositories.md).
-2. Grant organization SSO access if required, then retry.
-3. If the error persists, check that the repository contains one of APM's supported marketplace manifests.
+1. For a marketplace catalog error, use **Check access** or **Manage authentication** in the notification. Unknown hosts offer **Approve host** instead. The access check uses the repository API and does not verify the catalog or ref.
+2. Choose **Review marketplace** to open the Marketplaces page and inspect its source and ref, or change its ref. See [Marketplaces](marketplaces.md).
+3. Sign in or add a token if needed, and grant organization SSO access if required. See [Private repositories](private-repositories.md).
+4. If the error persists, check that the repository contains one of APM's supported marketplace manifests.
 
 A `#ref` pinning warning is a separate issue from authentication.
 

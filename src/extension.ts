@@ -32,6 +32,11 @@ import { parseDependencyTree } from './apm/dependencyTree';
 /** `output` and `exitCode` stay on the host for "Open as text"; `signature` detects later package changes. */
 interface StoredDependencyTree extends DependencyTreeView { output?: string; exitCode?: number; signature?: string }
 type CatalogResult = Awaited<ReturnType<ApmClient['getCatalog']>>;
+interface MarketplaceRecovery {
+  marketplace: Marketplace;
+  scope: 'user' | 'project';
+  projectPath?: string;
+}
 interface PanelContext {
   webview?: vscode.Webview;
   mode: Mode | 'native';
@@ -83,6 +88,7 @@ class ApmExtension implements vscode.Disposable {
   private refreshAgain = false;
   private refreshTimer?: ReturnType<typeof setTimeout>;
   private readonly catalogSnapshots = new Map<string, { at: number; items: PackageItem[]; errors: string[] }>();
+  private readonly marketplaceRecovery = new Map<string, MarketplaceRecovery>();
   private readonly updateSnapshots = new Map<string, { at: number; items: PackageItem[]; checkedAt?: string; error?: string }>();
   private readonly probeSnapshots = new Map<string, { at: number; probe: Probe }>();
   private operation?: AbortController;
@@ -124,12 +130,7 @@ class ApmExtension implements vscode.Disposable {
       serialize: operation => this.serialize('apm-mutations', operation), log: text => this.output.append(redact(text)),
       changed: () => this.scheduleRefresh(),
       authenticate: async marketplace => { await this.authentication.manageMarketplace(marketplace); await this.refreshAll(); },
-      checkAccess: async marketplace => {
-        const result = await vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title: `Checking repository access for ${marketplace.name}…` },
-          () => this.authentication.checkMarketplaceAccess(marketplace));
-        void vscode.window.showInformationMessage(`${result} This does not check the marketplace catalog or ref.`);
-        await this.refreshAll();
-      },
+      checkAccess: marketplace => this.checkMarketplaceAccess(marketplace),
       accounts: () => this.manageAccounts()
     });
     this.subscriptions.push(this.output, this.diagnostics);
@@ -376,6 +377,40 @@ class ApmExtension implements vscode.Disposable {
     await this.authentication.manage(repository, scope.path);
     await this.refreshAll();
   }
+  private async checkMarketplaceAccess(marketplace: Marketplace) {
+    try {
+      const result = await vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title: `Checking repository access for ${marketplace.name}…` },
+        () => this.authentication.checkMarketplaceAccess(marketplace));
+      void vscode.window.showInformationMessage(`${result} This does not check the marketplace catalog or ref.`);
+      await this.refreshAll();
+    } catch (error) {
+      this.scheduleRefresh();
+      throw error;
+    }
+  }
+  private notifyMarketplaceError(message: string, recovery: MarketplaceRecovery) {
+    const { marketplace, scope, projectPath } = recovery;
+    const config = this.state.marketplaceConfig;
+    const row = (scope === 'project' ? config?.project?.entries : config?.user)?.find(item => item.name === marketplace.name);
+    const actions = [
+      ...(row?.auth && row.auth.status !== 'host' ? ['Check access'] : []),
+      ...(row?.auth ? [row.auth.status === 'host' ? 'Approve host' : 'Manage authentication'] : []),
+      'Review marketplace', 'Show APM Output'
+    ];
+    void Promise.resolve(vscode.window.showErrorMessage(message, ...actions)).then(async choice => {
+      if (!choice) return;
+      if (choice === 'Show APM Output') { this.output.show(); return; }
+      if (scope === 'project' && this.marketplaceProject()?.path !== projectPath) {
+        throw new Error('The selected project changed. Select the original project and refresh before reviewing this marketplace.');
+      }
+      if (choice === 'Review marketplace') await this.openPackageBrowser('marketplaces');
+      else if (choice === 'Check access') await this.checkMarketplaceAccess(marketplace);
+      else {
+        await this.authentication.manageMarketplace(marketplace);
+        await this.refreshAll();
+      }
+    }).catch(error => this.report(error));
+  }
   private notifyRefresh() {
     const notices = new Set<string>();
     for (const message of this.state.errors) {
@@ -383,7 +418,9 @@ class ApmExtension implements vscode.Disposable {
       notices.add(key);
       if (!this.refreshNotices.has(key)) {
         this.output.appendLine(`\nERROR: ${message}`);
-        this.notifyError(message);
+        const recovery = this.marketplaceRecovery.get(message);
+        if (recovery) this.notifyMarketplaceError(message, recovery);
+        else this.notifyError(message);
       }
     }
     if (this.state.warning) {
@@ -419,7 +456,8 @@ class ApmExtension implements vscode.Disposable {
     if (epoch === this.epoch) this.probeSnapshots.set(key, { at, probe });
     return probe;
   }
-  private async refreshCatalog(client: ApmClient, marketplaces: Marketplace[], onProgress?: (result: CatalogResult) => void) {
+  private async refreshCatalog(client: ApmClient, marketplaces: Marketplace[],
+    onProgress?: (result: CatalogResult, marketplace: Marketplace, issues: string[]) => void) {
     const results = new Map<string, CatalogResult>(), keys = new Set<string>();
     const pending: { marketplace: Marketplace; key: string }[] = [];
     const epoch = this.epoch;
@@ -434,7 +472,7 @@ class ApmExtension implements vscode.Disposable {
     }
     const collect = (): CatalogResult => ({
       items: marketplaces.flatMap(marketplace => results.get(marketplace.name)?.items ?? []),
-      errors: marketplaces.flatMap(marketplace => results.get(marketplace.name)?.errors ?? [])
+      errors: marketplaces.flatMap(marketplace => (results.get(marketplace.name)?.errors ?? []).map(redact))
     });
     const publish = (marketplace: Marketplace, result: CatalogResult) => {
       const key = JSON.stringify([marketplace.name, marketplace.source, marketplace.ref, marketplace.path]);
@@ -449,7 +487,7 @@ class ApmExtension implements vscode.Disposable {
           ? previous.map(item => ({ ...item, metadata: { ...item.metadata, stale: true } })) : items,
         errors: result.errors
       });
-      onProgress?.(collect());
+      onProgress?.(collect(), marketplace, result.errors);
     };
     for (const marketplace of marketplaces) {
       if (epoch !== this.epoch) return collect();
@@ -537,6 +575,7 @@ class ApmExtension implements vscode.Disposable {
     const previousInstalled = this.state.installed;
     this.state.busy = true; this.state.loading = ['catalog', 'installed', 'updates'];
     this.state.error = undefined; this.state.errors = []; this.state.checkedAt = undefined; this.broadcast();
+    this.marketplaceRecovery.clear();
     const current = () => epoch === this.epoch && !controller.signal.aborted;
     const complete = (section: PackageSection) => { this.state.loading = this.state.loading?.filter(value => value !== section); };
     const installed: { scope: Scope; result: PromiseSettledResult<PackageItem[]> }[] = [];
@@ -574,8 +613,12 @@ class ApmExtension implements vscode.Disposable {
         const enrich = (items: PackageItem[], target: Scope) => applyCatalogVersions(withCatalogInfo(items, this.state.catalog, effectiveMarketplaces), this.state.catalog)
           .map(item => ({ ...item, scope: target }));
         publish();
-        const catalog = Promise.allSettled([this.refreshCatalog(client, effectiveMarketplaces, result => {
+        const catalog = Promise.allSettled([this.refreshCatalog(client, effectiveMarketplaces, (result, marketplace, issues) => {
           if (!current()) return;
+          for (const issue of issues) this.marketplaceRecovery.set(redact(issue), {
+            marketplace, scope: marketplace.projectDeclared ? 'project' : 'user',
+            ...(marketplace.projectDeclared && workspace ? { projectPath: workspace.path } : {})
+          });
           this.state.catalog = result.items;
           for (const { scope: target, result } of installed) {
             if (result.status === 'fulfilled') setInstalled(target, enrich(result.value, target));

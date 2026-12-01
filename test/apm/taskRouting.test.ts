@@ -200,7 +200,7 @@ function harness(options: { failStart?: boolean; finishDuringStart?: boolean; tr
       { kind: 'global', label: 'Global (user)', path: '/home/test/.apm' }
     ] },
     nativeOperations: new Set(), results: new Map(), search: '', refreshNotices: new Set(), readmeNotices: new Set(),
-    catalogSnapshots: new Map(), updateSnapshots: new Map(), probeSnapshots: new Map(),
+    catalogSnapshots: new Map(), marketplaceRecovery: new Map(), updateSnapshots: new Map(), probeSnapshots: new Map(),
     authentication: { invalidate() {}, hosts: () => [], accessPass: () => ({ generation: 0, selections: new Map() }) },
     settingsSync: { retry() {} },
     commandEnvironment: async () => options.token ? { GITHUB_APM_PAT: options.token } : {},
@@ -608,6 +608,9 @@ test('refresh publishes cached catalogs, individual marketplaces, installations 
     await refresh;
     assert.equal(host.extension.state.installed.find(item => item.scope?.kind === 'global')?.updateStale, true);
     assert.ok(host.extension.state.errors.some(error => error.includes('two: network unavailable')));
+    const recovery: Map<string, { marketplace: Marketplace; scope: string }> = Reflect.get(host.extension, 'marketplaceRecovery');
+    assert.equal(recovery.get('two: network unavailable')?.marketplace.name, 'two');
+    assert.equal(recovery.get('two: network unavailable')?.scope, 'user');
     assert.ok(host.extension.state.errors.some(error => error.startsWith('Updates: Global')));
     assert.equal(host.extension.state.loading, undefined);
     assert.equal(host.extension.state.busy, false);
@@ -686,6 +689,33 @@ test('refresh errors and compatibility warnings use deduplicated actionable noti
   state.errors = ['Catalog: network unavailable'];
   notify();
   assert.equal(host.errors.length, 2, 'Failures that recur after recovery are reported again');
+});
+
+test('marketplace catalog errors offer scoped recovery and keep the original repository', async () => {
+  const host = harness({ errorChoice: 'Check access' });
+  const marketplace: Marketplace = { name: 'team', source: 'org/team', projectDeclared: true };
+  host.extension.state.marketplaceConfig = { user: [], project: { label: 'project', manifest: true, entries: [{
+    name: 'team', source: 'org/team', auth: { status: 'none', repository: 'https://github.com/org/team', provider: 'github', github: true }
+  }] } };
+  host.extension.state.errors = ['team: repository not found'];
+  Reflect.get(host.extension, 'marketplaceRecovery').set(host.extension.state.errors[0], { marketplace, scope: 'project', projectPath: '/project' });
+  let checked: Marketplace | undefined;
+  Reflect.set(host.extension, 'checkMarketplaceAccess', async (entry: Marketplace) => { checked = entry; });
+  Object.getPrototypeOf(host.extension).notifyRefresh.call(host.extension);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(checked, marketplace);
+  assert.deepEqual(host.errorActions[0], ['Check access', 'Manage authentication', 'Review marketplace', 'Show APM Output']);
+
+  const changed = harness({ errorChoice: 'Check access' });
+  changed.extension.state.marketplaceConfig = host.extension.state.marketplaceConfig;
+  changed.extension.state.errors = ['team: repository not found'];
+  Reflect.get(changed.extension, 'marketplaceRecovery').set(changed.extension.state.errors[0], { marketplace, scope: 'project', projectPath: '/other' });
+  let ran = false;
+  Reflect.set(changed.extension, 'checkMarketplaceAccess', async () => { ran = true; });
+  Object.getPrototypeOf(changed.extension).notifyRefresh.call(changed.extension);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(ran, false);
+  assert.match(changed.errors.at(-1)!, /selected project changed/i);
 });
 
 test('package execution failures reach VS Code error notifications', async () => {
