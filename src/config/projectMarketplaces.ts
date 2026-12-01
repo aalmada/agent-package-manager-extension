@@ -12,6 +12,11 @@ const isJsonUrl = (source: string) => /^https?:\/\//i.test(source) && /\.json(?:
 const isLocal = (source: string) => source.startsWith('/') || source.startsWith('~') || source.startsWith('file://') || source.startsWith('\\\\') ||
   /^[A-Za-z]:[\\/]/.test(source) || source.startsWith('.');
 
+export function splitDeclaredMarketplaceRef(source: string): { source: string; ref?: string } {
+  const index = isLocal(source) ? -1 : source.indexOf('#');
+  return index < 0 ? { source } : { source: source.slice(0, index), ref: source.slice(index + 1) };
+}
+
 export function validateMarketplaceName(name: string): string | undefined {
   return NAME.test(name) ? undefined : 'Use only letters, digits, ".", "_", and "-".';
 }
@@ -120,8 +125,12 @@ export function setDeclaredMarketplaceRef(text: string, name: string, ref: strin
   const index = findIndex(sequence, name);
   if (index < 0) throw new Error(`apm.yml does not declare a marketplace named "${name}".`);
   const entry = sequence!.items[index] as YAMLMap;
-  const error = validateDeclaredRef(String(entry.get('source')), ref);
+  const sourceNode: unknown = entry.get('source', true);
+  if (!isScalar(sourceNode) || typeof sourceNode.value !== 'string') throw new Error(`Marketplace "${name}" has no valid source.`);
+  const current = splitDeclaredMarketplaceRef(sourceNode.value);
+  const error = validateDeclaredRef(current.source, ref);
   if (error) throw new Error(error);
+  if (current.ref !== undefined) sourceNode.value = current.source;
   if (ref.trim()) entry.set('ref', ref.trim());
   else entry.delete('ref');
   return save(document, text, home);

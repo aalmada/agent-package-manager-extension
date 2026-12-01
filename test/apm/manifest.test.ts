@@ -89,3 +89,123 @@ test('project catalogs shadow same-named registrations and read the matching APM
     assert.equal((snapshot.manifest?.plugins as Record<string, unknown>[])[0].name, 'sample');
   } finally { await rm(root, { recursive: true, force: true }); }
 });
+
+test('uncached legacy marketplace registrations accept owner/repo sources', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'apm-legacy-marketplace-'));
+  const cache = process.env.APM_CACHE_DIR, noCache = process.env.APM_NO_CACHE;
+  process.env.APM_CACHE_DIR = join(root, 'cache');
+  delete process.env.APM_NO_CACHE;
+  try {
+    const snapshot = await marketplaceManifest({ name: 'legacy', source: 'team/catalog', host: 'github.com' }, root);
+    assert.match(snapshot.notice ?? '', /No persistent marketplace manifest snapshot/);
+  } finally {
+    if (cache === undefined) delete process.env.APM_CACHE_DIR; else process.env.APM_CACHE_DIR = cache;
+    if (noCache === undefined) delete process.env.APM_NO_CACHE; else process.env.APM_NO_CACHE = noCache;
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test('project catalog cache identities include detected manifest paths', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'apm-project-catalog-identities-'));
+  try {
+    const cache = join(root, '.apm', 'cache', 'marketplace');
+    await mkdir(cache, { recursive: true });
+    const cases = [
+      { name: 'github-path', source: 'https://github.com/contoso/github-catalog', kind: 'github', path: '.github/plugin/marketplace.json' },
+      { name: 'claude-path', source: 'https://github.com/contoso/claude-catalog', kind: 'github', path: '.claude-plugin/marketplace.json' },
+      { name: 'direct', source: 'https://example.test/marketplace.json?channel=stable', kind: 'url', ref: '', path: '' }
+    ];
+    for (const entry of cases) await t.test(entry.name, async () => {
+      const [marketplace] = parseProjectMarketplaces(JSON.stringify({ marketplaces: [{ name: entry.name, source: entry.source }] }), root);
+      const identity = [entry.kind, entry.source, entry.ref ?? 'main', entry.path].join('\0');
+      const key = createHash('sha256').update(identity).digest('hex').slice(0, 16);
+      await writeFile(join(cache, `project__${key}.json`), JSON.stringify({ plugins: [{ name: entry.name }] }));
+      const snapshot = await marketplaceManifest(marketplace, root);
+      assert.deepEqual(snapshot.manifest?.plugins, [{ name: entry.name }]);
+    });
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+test('project Git catalogs require an unambiguous checkout for their source and ref', async () => {
+  const home = await mkdtemp(join(tmpdir(), 'apm-project-git-cache-'));
+  const cache = process.env.APM_CACHE_DIR, noCache = process.env.APM_NO_CACHE;
+  const cacheRoot = join(home, 'git-cache');
+  process.env.APM_CACHE_DIR = cacheRoot;
+  delete process.env.APM_NO_CACHE;
+  try {
+    const source = 'ssh://git@gitea.example/team/marketplace.json';
+    const [marketplace] = parseProjectMarketplaces(JSON.stringify({ marketplaces: [{ name: 'shared', source }] }), home);
+    const shard = cacheShard(source), first = 'a'.repeat(40), second = 'b'.repeat(40);
+    const checkouts = join(cacheRoot, 'git', 'checkouts_v1', shard);
+    const bare = join(cacheRoot, 'git', 'db_v1', shard);
+    await mkdir(join(checkouts, first, 'full'), { recursive: true });
+    await mkdir(bare, { recursive: true });
+    await writeFile(join(bare, 'packed-refs'), `# pack-refs with: peeled\n${first} refs/heads/main\n`);
+    await writeFile(join(checkouts, first, 'full', 'marketplace.json'), JSON.stringify({ plugins: [{ name: 'first' }] }));
+    const sidecars = join(home, '.apm', 'cache', 'marketplace');
+    await mkdir(sidecars, { recursive: true });
+    const wrongUrlKey = createHash('sha256').update(['url', source, '', ''].join('\0')).digest('hex').slice(0, 16);
+    await writeFile(join(sidecars, `project__${wrongUrlKey}.json`), JSON.stringify({ plugins: [{ name: 'wrong-url' }] }));
+    await writeFile(join(sidecars, 'shared.json'), JSON.stringify({ plugins: [{ name: 'wrong-user' }] }));
+
+    assert.deepEqual((await marketplaceManifest(marketplace, home)).manifest?.plugins, [{ name: 'first' }]);
+    process.env.APM_NO_CACHE = ' true ';
+    assert.match((await marketplaceManifest(marketplace, home)).notice ?? '', /caching disabled/);
+    delete process.env.APM_NO_CACHE;
+
+    await mkdir(join(checkouts, second, 'full'), { recursive: true });
+    await writeFile(join(checkouts, second, 'full', 'marketplace.json'), JSON.stringify({ plugins: [{ name: 'second' }] }));
+    const ambiguous = await marketplaceManifest(marketplace, home);
+    assert.equal(ambiguous.manifest, undefined);
+    assert.match(ambiguous.notice ?? '', /multiple|commit SHA/i);
+    assert.deepEqual((await marketplaceManifest({ ...marketplace, ref: second }, home)).manifest?.plugins, [{ name: 'second' }]);
+
+    const receipt = join(cacheRoot, 'git', 'db_v1', `${shard}-${createHash('sha256').update('main').digest('hex')}.ref`);
+    await writeFile(receipt, second);
+    assert.deepEqual((await marketplaceManifest(marketplace, home)).manifest?.plugins, [{ name: 'second' }]);
+    await writeFile(receipt, 'invalid');
+    await rm(join(checkouts, second), { recursive: true });
+    assert.equal((await marketplaceManifest(marketplace, home)).manifest, undefined);
+  } finally {
+    if (cache === undefined) delete process.env.APM_CACHE_DIR; else process.env.APM_CACHE_DIR = cache;
+    if (noCache === undefined) delete process.env.APM_NO_CACHE; else process.env.APM_NO_CACHE = noCache;
+    await rm(home, { recursive: true, force: true });
+  }
+});
+
+test('project Git checkout lookup handles peeled tags and sparse catalog paths', async () => {
+  const home = await mkdtemp(join(tmpdir(), 'apm-project-git-tag-'));
+  const cache = process.env.APM_CACHE_DIR, noCache = process.env.APM_NO_CACHE;
+  const cacheRoot = join(home, 'git-cache');
+  process.env.APM_CACHE_DIR = cacheRoot;
+  delete process.env.APM_NO_CACHE;
+  try {
+    const source = 'git@github.com:example/catalog.git';
+    const [marketplace] = parseProjectMarketplaces(JSON.stringify({
+      marketplaces: [{ name: 'team', source, ref: 'v1' }]
+    }), home);
+    const shard = cacheShard(source), commit = 'a'.repeat(40), tag = 'b'.repeat(40);
+    const checkout = join(cacheRoot, 'git', 'checkouts_v1', shard, commit);
+    const bare = join(cacheRoot, 'git', 'db_v1', shard);
+    const sparse = join(checkout, `sparse-${'c'.repeat(16)}`);
+    await mkdir(join(sparse, '.claude-plugin'), { recursive: true });
+    await mkdir(join(checkout, 'full.tmp-unfinished'), { recursive: true });
+    await mkdir(bare, { recursive: true });
+    await writeFile(join(checkout, 'full.lock'), '');
+    await writeFile(join(checkout, 'full.tmp-unfinished', 'marketplace.json'), JSON.stringify({ plugins: [{ name: 'unfinished' }] }));
+    await writeFile(join(sparse, '.github'), 'not a directory');
+    await writeFile(join(sparse, '.claude-plugin', 'marketplace.json'), JSON.stringify({ plugins: [{ name: 'sample' }] }));
+    await writeFile(join(bare, 'packed-refs'), [
+      '# pack-refs with: peeled',
+      `${tag} refs/tags/v1`, `^${commit}`,
+      `${commit} refs/heads/ambiguous`, `${commit} refs/tags/ambiguous`, ''
+    ].join('\n'));
+    assert.deepEqual((await marketplaceManifest(marketplace, home)).manifest?.plugins, [{ name: 'sample' }]);
+    assert.equal((await marketplaceManifest({ ...marketplace, ref: 'ambiguous' }, home)).manifest, undefined);
+    await assert.rejects(marketplaceManifest({ ...marketplace, ref: 'refs/heads/../other' }, home), /Unsafe marketplace ref/);
+  } finally {
+    if (cache === undefined) delete process.env.APM_CACHE_DIR; else process.env.APM_CACHE_DIR = cache;
+    if (noCache === undefined) delete process.env.APM_NO_CACHE; else process.env.APM_NO_CACHE = noCache;
+    await rm(home, { recursive: true, force: true });
+  }
+});

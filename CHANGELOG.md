@@ -6,6 +6,7 @@
 - Manage project and user marketplaces together in the package browser instead of the `apm.marketplaces` setting. Add, copy, remove, and change refs with compact icon actions; keep `netfabric/intelligentium` as the default marketplace.
 - Manage marketplace authentication and approved repository hosts from the same page, and explicitly check repository access without changing saved credentials.
 - Explain catalog failures with contextual reports and recovery actions that retain the original project in multi-root workspaces.
+- Keep marketplace credentials, catalog versions, and installation badges aligned with their project or user scope.
 - Check the latest stable APM release weekly and open a follow-up issue if the compatibility canary fails.
 - Update development tooling to address minimatch and cross-spawn vulnerabilities.
 

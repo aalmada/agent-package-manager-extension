@@ -1,5 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
@@ -28,6 +29,8 @@ const credential = (path: string, token: string): CliCredential =>
 
 async function fixture(operation: (home: string) => Promise<void>) {
   const home = await mkdtemp(join(tmpdir(), 'apm-cli-auth-'));
+  const cache = process.env.APM_CACHE_DIR;
+  process.env.APM_CACHE_DIR = join(home, 'cache');
   try {
     await mkdir(join(home, '.apm'));
     await writeFile(join(home, '.apm', 'marketplaces.json'), JSON.stringify({ marketplaces: [
@@ -35,7 +38,10 @@ async function fixture(operation: (home: string) => Promise<void>) {
       { name: 'second', owner: 'team', repo: 'repo-b' }
     ] }));
     await operation(home);
-  } finally { await rm(home, { recursive: true, force: true }); }
+  } finally {
+    if (cache === undefined) delete process.env.APM_CACHE_DIR; else process.env.APM_CACHE_DIR = cache;
+    await rm(home, { recursive: true, force: true });
+  }
 }
 
 test('help, local tasks and scripts never enumerate or inject repository credentials', async () => {
@@ -131,6 +137,57 @@ test('lockfile hosts and marketplace-qualified dependencies contribute authentic
     assert.deepEqual(calls[0], [
       repository('group/repo', 'https://git.example.test', 'gitlab'), repository('team/repo-a'), repository('other/plugin')
     ]);
+  });
+});
+
+test('workspace installs use project marketplace credentials before same-named registrations', async () => {
+  await fixture(async home => {
+    const marketplaces = [
+      { name: 'private', source: 'team/private-catalog' },
+      { name: 'FIRST', source: 'team/project-catalog' }
+    ];
+    await writeFile(join(home, 'apm.yml'), JSON.stringify({ marketplaces }));
+    const cold = authentication([credential('team/private-catalog', 'project-only-token')]);
+    assert.deepEqual(await cliEnvironment(cold.auth, ['install', 'plugin@private'], home, home),
+      { GITHUB_APM_PAT: 'project-only-token' });
+    assert.deepEqual(cold.calls[0], [repository('team/private-catalog')]);
+    await writeFile(join(home, 'apm.yml'), JSON.stringify({ marketplaces, dependencies: { apm: [{ name: 'plugin', marketplace: 'first' }] } }));
+    const shadowed = authentication([credential('team/project-catalog', 'project-token')]);
+    assert.deepEqual(await cliEnvironment(shadowed.auth, ['install'], home, home), { GITHUB_APM_PAT: 'project-token' });
+    assert.deepEqual(shadowed.calls[0], [repository('team/project-catalog')]);
+  });
+});
+
+test('all plugins from one project marketplace contribute their repository credentials', async () => {
+  await fixture(async home => {
+    await writeFile(join(home, 'apm.yml'), JSON.stringify({
+      marketplaces: [{ name: 'private', source: 'team/catalog' }],
+      dependencies: { apm: ['first@private', 'second@private'] }
+    }));
+    const cache = join(home, '.apm', 'cache', 'marketplace');
+    await mkdir(cache, { recursive: true });
+    const key = createHash('sha256').update('github\0https://github.com/team/catalog\0main\0marketplace.json').digest('hex').slice(0, 16);
+    await writeFile(join(cache, `project__${key}.json`), JSON.stringify({ plugins: [
+      { name: 'first', source: { source: 'github', repo: 'other/first' } },
+      { name: 'second', source: { source: 'github', repo: 'other/second' } }
+    ] }));
+    const { auth, calls } = authentication();
+    assert.deepEqual(await cliEnvironment(auth, ['install'], home, home), {});
+    assert.deepEqual(calls[0], [repository('team/catalog'), repository('other/first'), repository('other/second')]);
+    const mixed = authentication([credential('other/first', 'first-token'), credential('other/second', 'second-token')]);
+    await assert.rejects(cliEnvironment(mixed.auth, ['install'], home, home), /Different credentials.*other\/first.*other\/second/);
+  });
+});
+
+test('global installs ignore project declarations when collecting marketplace credentials', async () => {
+  await fixture(async home => {
+    await writeFile(join(home, 'apm.yml'), 'marketplaces: [\n');
+    const { auth, calls } = authentication([credential('team/repo-a', 'user-token')]);
+    for (const flag of ['--global', '-g']) {
+      assert.deepEqual(await cliEnvironment(auth, ['install', 'plugin@first', flag], home, home),
+        { GITHUB_APM_PAT: 'user-token' });
+      assert.deepEqual(calls.at(-1), [repository('team/repo-a')]);
+    }
   });
 });
 

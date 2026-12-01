@@ -1,6 +1,6 @@
 # Marketplaces
 
-Marketplaces are package catalogs registered with APM. The **Catalog** section of the [package browser](package-browser.md) lists the packages from every registered marketplace.
+Marketplaces are package catalogs configured with APM. The **Catalog** section of the [package browser](package-browser.md) lists packages from the marketplaces effective in the selected scope.
 
 ## Manage marketplaces
 
@@ -84,7 +84,11 @@ Each supported repository row shows its provider and repository. Choose **Check 
 
 For Remote Development, Git credentials and local marketplace paths must be available on the remote host.
 
-For remote project catalogs, the extension reads APM's identity-scoped cache and never substitutes a same-named user catalog. If the project catalog has not been cached yet, its packages appear after APM loads it during an install or update.
+For remote project catalogs, the extension reads APM's identity-scoped cache and never substitutes a same-named user catalog. Packages can appear after APM loads the project catalog during an install or update. Global installations use the user marketplace even when a project overrides its name.
+
+For SSH and other Git-backed project catalogs, APM may cache multiple revisions without recording which one belongs to a mutable ref. If the extension cannot identify the checkout, pin the marketplace ref to a commit SHA.
+
+If the project's marketplace declarations are invalid, the **Marketplaces** page shows the error and the project's catalog is unavailable until `apm.yml` is fixed. User marketplaces and global installations can still refresh.
 
 ### The retired `apm.marketplaces` setting
 

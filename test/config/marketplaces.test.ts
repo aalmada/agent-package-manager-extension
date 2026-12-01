@@ -76,6 +76,14 @@ test('equivalent spellings of one source normalize to the same location', () => 
   assert.ok(!matches(parseEntry('other=github/awesome-copilot'), gh('github', 'awesome-copilot')));
 });
 
+test('marketplace replacement preserves and verifies the registered catalog path', () => {
+  const entry = { ...parseEntry('catalog=acme/catalog#v2'), path: 'catalogs/custom.json' };
+  assert.deepEqual(addArguments(entry), ['marketplace', 'add', 'acme/catalog', '--name', 'catalog', '--ref', 'v2', '--path', 'catalogs/custom.json']);
+  assert.equal(matches(entry, gh('acme', 'catalog', { ref: 'v2', path: 'catalogs/custom.json' })), true);
+  assert.equal(matches(entry, gh('acme', 'catalog', { ref: 'v2', path: 'marketplace.json' })), false);
+  assert.equal(matches(entry, gh('acme', 'catalog', { ref: 'v2' })), false);
+});
+
 test('CLI configuration keys exclude self-update and map values in both directions', () => {
   assert.ok(!cliSettings.some(s => s.key.startsWith('self-update')));
   const target = cliSettings.find(s => s.key === 'target')!, temp = cliSettings.find(s => s.key === 'temp-dir')!, auto = cliSettings.find(s => s.key === 'auto-integrate')!;
@@ -151,6 +159,16 @@ test('project marketplace edits preserve comments and unrelated fields', () => {
   assert.doesNotMatch(removed, /marketplaces:/);
   assert.match(removed, /name: demo/);
   assert.equal(manifest.slice(declaredMarketplaceOffset(manifest, 'team')).startsWith('name: team'), true);
+});
+
+test('changing or clearing an inline project marketplace ref preserves the source comment', () => {
+  const inline = manifest.replace('source: acme/catalog # pinned below\n    ref: v1', 'source: acme/catalog#v1 # pinned below');
+  const changed = setDeclaredMarketplaceRef(inline, 'team', 'release/2', home);
+  assert.deepEqual(declaredMarketplaces(changed, home), [{ name: 'team', source: 'acme/catalog', ref: 'release/2' }]);
+  assert.match(changed, /source: acme\/catalog # pinned below/);
+  const cleared = setDeclaredMarketplaceRef(inline, 'team', '', home);
+  assert.deepEqual(declaredMarketplaces(cleared, home), [{ name: 'team', source: 'acme/catalog' }]);
+  assert.match(cleared, /source: acme\/catalog # pinned below/);
 });
 
 test('project marketplace edits keep CRLF line endings and create the list when absent', () => {

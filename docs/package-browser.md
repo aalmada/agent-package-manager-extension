@@ -71,7 +71,7 @@ Package lists and details pages use the same scope/status badges. An update or u
 | **Installed** | **Workspace**, **Global** | **Workspace: Minor update**, **Global: Minor update** |
 | **Updates** | | **Workspace: Minor update**, **Global: Minor update** |
 
-A package installed in both scopes has two badges in **Catalog**, and a separate entry for each scope in **Installed** and **Updates**. When a scope filter is active, **Catalog** shows only the badge for that scope. Update status is conveyed by text, not an extra border.
+A package installed in both scopes has two badges in **Catalog**, and a separate entry for each scope in **Installed** and **Updates**. When a project overrides a marketplace with a different source, installations are matched against the catalog for their own scope. When a scope filter is active, **Catalog** shows only the badge for that scope. Update status is conveyed by text, not an extra border.
 
 For stable SemVer versions, update badges are colored and labeled **Patch update** (blue), **Minor update** (green), or **Major update** (amber) based on the version component that changed. A major update may include incompatible changes, so package details show a warning and recommend reviewing release notes. The label describes only the version bump, not the exact release contents. For `0.x`, pre-release, or unparseable versions, the badge stays **Update available** rather than guessing. The text label remains visible so the meaning does not rely on color alone.
 

@@ -7,7 +7,7 @@ import type { ExecutionResult, Marketplace, Scope } from './apm/types';
 import { addArguments, defaultName, matches, parseEntry, type MarketplaceEntry } from './config/marketplaces';
 import {
   addDeclaredMarketplace, declaredMarketplaceOffset, declaredMarketplaces, removeDeclaredMarketplace, setDeclaredMarketplaceRef,
-  validateDeclaredRef, validateDeclaredSource, validateMarketplaceName, type DeclaredMarketplace
+  splitDeclaredMarketplaceRef, validateDeclaredRef, validateDeclaredSource, validateMarketplaceName, type DeclaredMarketplace
 } from './config/projectMarketplaces';
 import type { MarketplaceAction, MarketplaceScope } from './protocol';
 
@@ -49,12 +49,12 @@ export class MarketplaceManager {
       case 'ref': await this.changeRef(this.scope(scope), this.required(name)); break;
       case 'copy': await this.copy(this.scope(scope), this.required(name)); break;
       case 'auth': {
-        const marketplace: Marketplace = this.scope(scope) === 'user' ? await this.registration(this.required(name)) : { ...await this.declaration(this.required(name)) };
+        const marketplace: Marketplace = this.scope(scope) === 'user' ? await this.registration(this.required(name)) : { ...await this.declaration(this.project(), this.required(name)) };
         await this.host.authenticate(marketplace);
         break;
       }
       case 'checkAccess': {
-        const marketplace: Marketplace = this.scope(scope) === 'user' ? await this.registration(this.required(name)) : { ...await this.declaration(this.required(name)) };
+        const marketplace: Marketplace = this.scope(scope) === 'user' ? await this.registration(this.required(name)) : { ...await this.declaration(this.project(), this.required(name)) };
         await this.host.checkAccess(marketplace);
         break;
       }
@@ -70,10 +70,15 @@ export class MarketplaceManager {
     if (!scope) throw new Error('Choose user or project marketplaces.');
     return scope;
   }
-  private project(): Scope {
-    const project = this.host.project();
+  private requireProject(project: Scope | undefined): Scope {
     if (!project) throw new Error('Open a local workspace folder to declare project marketplaces.');
     return project;
+  }
+  private project(): Scope { return this.requireProject(this.host.project()); }
+  private assertProjectOpen(project: Scope) {
+    if (!vscode.workspace.workspaceFolders?.some(folder => folder.uri.scheme === 'file' && folder.uri.fsPath === project.path)) {
+      throw new Error('The original marketplace project is no longer open. Reopen it and retry.');
+    }
   }
   private async registered() { return this.host.client().getMarketplaces(); }
   private async registration(name: string) {
@@ -81,19 +86,20 @@ export class MarketplaceManager {
     if (!registration) throw new Error(`Marketplace "${name}" is no longer registered. Refresh and retry.`);
     return registration;
   }
-  private async declarations() {
-    const text = await readProjectManifest(this.project().path);
-    if (text === undefined) throw new Error(`${this.project().label} has no apm.yml. Initialize an APM project first.`);
+  private async declarations(project: Scope) {
+    this.assertProjectOpen(project);
+    const text = await readProjectManifest(project.path);
+    this.assertProjectOpen(project);
+    if (text === undefined) throw new Error(`${project.label} has no apm.yml. Initialize an APM project first.`);
     return declaredMarketplaces(text, this.host.home);
   }
-  private async declaration(name: string) {
-    const entry = (await this.declarations()).find(candidate => candidate.name.toLowerCase() === name.toLowerCase());
+  private async declaration(project: Scope, name: string) {
+    const entry = (await this.declarations(project)).find(candidate => candidate.name.toLowerCase() === name.toLowerCase());
     if (!entry) throw new Error(`apm.yml no longer declares marketplace "${name}". Refresh and retry.`);
     return entry;
   }
 
-  private async destination(): Promise<MarketplaceScope | undefined> {
-    const project = this.host.project();
+  private async destination(project: Scope | undefined): Promise<MarketplaceScope | undefined> {
     const choice = await vscode.window.showQuickPick([
       { label: 'User', description: 'APM marketplace registry', detail: 'Available in every project on this machine.', scope: 'user' as const },
       ...(project ? [{ label: 'Project', description: `${project.label}/apm.yml`, detail: 'Shared with everyone who uses this project; takes precedence over a user marketplace with the same name.', scope: 'project' as const }] : [])
@@ -102,12 +108,13 @@ export class MarketplaceManager {
   }
 
   private async add(requested?: MarketplaceScope) {
-    const scope = requested ?? await this.destination();
+    const selectedProject = this.host.project();
+    const scope = requested ?? await this.destination(selectedProject);
     if (!scope) return;
-    const project = scope === 'project' ? this.project() : undefined;
-    const existing = new Set((scope === 'user' ? await this.registered() : await this.declarations()).map(entry => entry.name.toLowerCase()));
+    const project = scope === 'project' ? this.requireProject(selectedProject) : undefined;
+    const existing = new Set((project ? await this.declarations(project) : await this.registered()).map(entry => entry.name.toLowerCase()));
     const where = scope === 'user' ? 'user marketplaces' : `${project!.label}/apm.yml`;
-    const workspaceRoot = this.host.project()?.path;
+    const workspaceRoot = selectedProject?.path;
     const source = await vscode.window.showInputBox({
       title: `Add marketplace to ${where} (1/3)`, prompt: 'Marketplace source', ignoreFocusOut: true,
       placeHolder: scope === 'user' ? 'owner/repo, a Git URL, a marketplace.json URL, or a local path'
@@ -139,7 +146,7 @@ export class MarketplaceManager {
       ref = value.trim();
     }
     if (scope === 'user') await this.register({ ...entry!, name: name.trim(), ...(ref ? { ref } : {}) });
-    else await this.editProject(text => addDeclaredMarketplace(text, { name: name.trim(), source: source.trim(), ...(ref ? { ref } : {}) }, this.host.home),
+    else await this.editProject(project!, text => addDeclaredMarketplace(text, { name: name.trim(), source: source.trim(), ...(ref ? { ref } : {}) }, this.host.home),
       `Added marketplace "${name.trim()}" to ${where}.`);
   }
 
@@ -149,9 +156,10 @@ export class MarketplaceManager {
 
   private async remove(scope: MarketplaceScope, name: string) {
     if (scope === 'project') {
-      await this.declaration(name);
-      if (!await this.confirm(`Remove marketplace "${name}" from ${this.project().label}/apm.yml? Dependencies that reference ${name} will no longer resolve through it in this project.`, 'Remove')) return;
-      await this.editProject(text => removeDeclaredMarketplace(text, name, this.host.home), `Removed marketplace "${name}" from apm.yml.`);
+      const project = this.project();
+      await this.declaration(project, name);
+      if (!await this.confirm(`Remove marketplace "${name}" from ${project.label}/apm.yml? Dependencies that reference ${name} will no longer resolve through it in this project.`, 'Remove')) return;
+      await this.editProject(project, text => removeDeclaredMarketplace(text, name, this.host.home), `Removed marketplace "${name}" from apm.yml.`);
       return;
     }
     const registration = await this.registration(name);
@@ -169,42 +177,47 @@ export class MarketplaceManager {
   }
 
   private async changeRef(scope: MarketplaceScope, name: string) {
-    const current = scope === 'project' ? await this.declaration(name) : await this.registration(name);
+    const project = scope === 'project' ? this.project() : undefined;
+    const current = project ? await this.declaration(project, name) : await this.registration(name);
     if (isJsonUrl(current.source)) throw new Error('marketplace.json URLs do not use a Git ref.');
+    const parsed = project ? splitDeclaredMarketplaceRef(current.source) : { source: current.source, ref: undefined };
+    const currentRef = current.ref ?? parsed.ref;
     const value = await vscode.window.showInputBox({
       title: `Change ref of ${name}`, prompt: 'Git ref: a branch, tag, or commit. Leave empty for the default branch (main).',
-      value: current.ref && current.ref !== 'main' ? current.ref : '', placeHolder: 'main', ignoreFocusOut: true,
-      validateInput: text => validateDeclaredRef(current.source, text)
+      value: currentRef && currentRef !== 'main' ? currentRef : '', placeHolder: 'main', ignoreFocusOut: true,
+      validateInput: text => validateDeclaredRef(parsed.source, text)
     });
     if (value === undefined) return;
-    if (scope === 'project') {
-      await this.editProject(text => setDeclaredMarketplaceRef(text, name, value, this.host.home), `Updated the ref of marketplace "${name}" in apm.yml.`);
+    if (project) {
+      await this.editProject(project, text => setDeclaredMarketplaceRef(text, name, value, this.host.home), `Updated the ref of marketplace "${name}" in apm.yml.`);
       return;
     }
     const registration = current as Marketplace;
-    const entry = { ...parseEntry(registration.source), name: registration.name, ref: value.trim() || 'main' };
+    const path = typeof registration.path === 'string' && registration.path ? registration.path : undefined;
+    const entry = { ...parseEntry(registration.source), name: registration.name, ref: value.trim() || 'main', ...(path ? { path } : {}) };
     await this.register(entry, true);
   }
 
   private async copy(scope: MarketplaceScope, name: string) {
+    const project = this.project();
     if (scope === 'user') {
       const registration = await this.registration(name);
       const blocked = copyBlocked(registration);
       if (blocked) throw new Error(`Cannot copy marketplace "${registration.name}" to apm.yml. ${blocked}`);
-      const project = this.project();
-      const declared = (await this.declarations()).some(entry => entry.name.toLowerCase() === registration.name.toLowerCase());
+      const declared = (await this.declarations(project)).some(entry => entry.name.toLowerCase() === registration.name.toLowerCase());
       if (declared && !await this.confirm(`${project.label}/apm.yml already declares marketplace "${registration.name}". Replace it with the user marketplace source?`, 'Replace')) return;
       const entry: DeclaredMarketplace = { name: registration.name, source: registration.source,
         ...(registration.ref && registration.ref !== 'main' && !isJsonUrl(registration.source) ? { ref: registration.ref } : {}) };
-      await this.editProject(text => addDeclaredMarketplace(text, entry, this.host.home, declared),
+      await this.editProject(project, text => addDeclaredMarketplace(text, entry, this.host.home, declared),
         `Copied marketplace "${registration.name}" to ${project.label}/apm.yml.`);
       return;
     }
-    const declaration = await this.declaration(name);
-    const parsed = parseEntry(declaration.source, this.host.project()?.path);
+    const declaration = await this.declaration(project, name);
+    const parsed = parseEntry(declaration.source, project.path);
     const entry: MarketplaceEntry = { ...parsed, name: declaration.name, ...(declaration.ref ? { ref: declaration.ref } : {}) };
     const exists = (await this.registered()).some(m => m.name.toLowerCase() === declaration.name.toLowerCase());
     if (exists && !await this.confirm(`A user marketplace named "${declaration.name}" is already registered. Replace it with the project source?`, 'Replace')) return;
+    this.assertProjectOpen(project);
     await this.register(entry, exists);
   }
 
@@ -212,6 +225,7 @@ export class MarketplaceManager {
     const client = this.host.client();
     const args = [...addArguments(entry), ...(replace ? ['--yes'] : [])];
     if (replace && !await client.supports(['marketplace', 'add'], ['--yes'])) throw new Error('This APM CLI cannot replace a registered marketplace non-interactively. Upgrade APM.');
+    if (entry.path && !await client.supports(['marketplace', 'add'], ['--path'])) throw new Error('This APM CLI cannot preserve the registered catalog path. Upgrade APM.');
     await this.mutate(`Registering marketplace ${entry.name}`, async () => {
       const result = await this.execute(client, args, ADD_TIMEOUT);
       const registered = await this.registered();
@@ -234,19 +248,22 @@ export class MarketplaceManager {
     } finally { this.host.changed(); }
   }
 
-  private async editProject(edit: (text: string) => string, done: string) {
-    const project = this.project();
+  private async editProject(project: Scope, edit: (text: string) => string, done: string) {
     const uri = vscode.Uri.file(projectManifestPath(project.path));
     await this.host.serialize(async () => {
+      this.assertProjectOpen(project);
       let document: vscode.TextDocument;
       try { document = await vscode.workspace.openTextDocument(uri); }
       catch { throw new Error(`${project.label} has no apm.yml. Initialize an APM project first.`); }
+      this.assertProjectOpen(project);
       if (document.isDirty) throw new Error('apm.yml has unsaved changes. Save or revert it, then retry.');
       const original = document.getText(), next = edit(original);
       if (next === original) return;
       const change = new vscode.WorkspaceEdit();
       change.replace(uri, new vscode.Range(document.positionAt(0), document.positionAt(original.length)), next);
-      if (!await vscode.workspace.applyEdit(change) || !await document.save()) throw new Error('Could not update apm.yml.');
+      if (!await vscode.workspace.applyEdit(change)) throw new Error('Could not update apm.yml.');
+      this.assertProjectOpen(project);
+      if (!await document.save()) throw new Error('Could not update apm.yml.');
     });
     this.host.changed();
     void vscode.window.showInformationMessage(done);

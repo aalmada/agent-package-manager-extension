@@ -6,7 +6,7 @@ import { containsUrlCredentials } from '../apm/redact';
 import type { Marketplace } from '../apm/types';
 
 /** A user-entered marketplace source: `[name=]source[#ref]`. */
-export interface MarketplaceEntry { text: string; source: string; name?: string; ref?: string; local: boolean; relative?: boolean }
+export interface MarketplaceEntry { text: string; source: string; name?: string; ref?: string; path?: string; local: boolean; relative?: boolean }
 
 const NAMED = /^([A-Za-z0-9._-]+)=(.+)$/;
 const DEFAULT_REF = 'main';
@@ -73,7 +73,7 @@ function localPath(source: string) {
 
 export function addArguments(entry: MarketplaceEntry): string[] {
   return ['marketplace', 'add', entry.local ? localPath(entry.source) : entry.source,
-    ...(entry.name ? ['--name', entry.name] : []), ...(entry.ref ? ['--ref', entry.ref] : [])];
+    ...(entry.name ? ['--name', entry.name] : []), ...(entry.ref ? ['--ref', entry.ref] : []), ...(entry.path ? ['--path', entry.path] : [])];
 }
 
 /** Normalized location so `owner/repo`, HTTPS, SSH and file URI spellings of one source compare equal. */
@@ -119,6 +119,7 @@ export function matches(entry: MarketplaceEntry, marketplace: Marketplace): bool
   const requestedTransport = transport(entry.source), registeredTransport = transport(marketplace.source);
   if (requestedTransport && registeredTransport && requestedTransport !== registeredTransport) return false;
   if (entry.name && entry.name.toLowerCase() !== marketplace.name.toLowerCase()) return false;
+  if (entry.path !== undefined && entry.path !== marketplace.path) return false;
   return !supportsRef(entry.source) || (entry.ref ?? DEFAULT_REF) === (marketplace.ref || DEFAULT_REF);
 }
 

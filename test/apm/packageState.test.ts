@@ -164,3 +164,26 @@ test('catalog versions give immediate update results that APM refines only with 
   assert.equal(retainUpdateResults([outdated], [])[0].updateStatus, 'outdated');
   assert.equal(retainUpdateResults([outdated], [{ ...outdated, updateStatus: 'current', metadata: {} }])[0].updateStatus, 'current');
 });
+
+test('conflicting source identities do not match installations or catalog versions', () => {
+  const entry: PackageItem = { ...catalog, version: '2.0.0', sourceIdentity: 'project-source', description: 'Project catalog' };
+  const other: PackageItem = { ...installed, version: '1.0.0', sourceIdentity: 'user-source', description: undefined, updateStatus: 'unchecked', latestVersion: undefined };
+  assert.equal(applyCatalogVersions([other], [entry])[0].updateStatus, 'unchecked');
+  assert.equal(withCatalogInfo([other], [entry])[0].description, undefined);
+  assert.equal(withInstallations([entry], [other])[0].installed, false);
+  assert.equal(findInstalledPackage(entry, [other]), undefined);
+  assert.equal(withInstallations([entry], [{ ...other, sourceIdentity: 'project-source' }])[0].installed, true);
+  const projectEntry = { ...entry, sourceIdentity: undefined, metadata: { catalogSource: 'project' } };
+  const globalItem = { ...other, sourceIdentity: undefined, metadata: { catalogContext: 'user' } };
+  assert.equal(applyCatalogVersions([globalItem], [projectEntry])[0].updateStatus, 'unchecked');
+  assert.equal(withInstallations([projectEntry], [globalItem])[0].installed, false);
+  assert.equal(findInstalledPackage(projectEntry, [globalItem]), undefined);
+});
+
+test('saved catalog comparisons are not reused after a marketplace source changes', () => {
+  const old = applyCatalogVersions([{ ...installed, version: '1.0.0', updateStatus: 'unchecked', metadata: { catalogContext: 'old' } }], [{ ...catalog, version: '2.0.0' }])[0];
+  const current = { ...installed, version: '1.0.0', updateStatus: 'unchecked' as const, latestVersion: undefined, metadata: { catalogContext: 'new' } };
+  const result = retainUpdateResults([current], [old], false)[0];
+  assert.equal(result.updateStatus, 'unchecked');
+  assert.equal(result.latestVersion, undefined);
+});

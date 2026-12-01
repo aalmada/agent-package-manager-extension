@@ -129,7 +129,7 @@ export async function resolveContained(root: string, path: string): Promise<stri
   if (escapesRoot(resolvedRoot, candidate)) throw new Error('Manifest path escapes its marketplace.');
   let actual: string;
   try { actual = await realpath(candidate); }
-  catch (error) { if (record(error) && error.code === 'ENOENT') return undefined; throw error; }
+  catch (error) { if (record(error) && (error.code === 'ENOENT' || error.code === 'ENOTDIR')) return undefined; throw error; }
   if (escapesRoot(resolvedRoot, actual)) throw new Error('Manifest symlink escapes its marketplace.');
   return actual;
 }
@@ -181,6 +181,48 @@ export async function readBareFile(path: string, ref: string, filename: string):
   }
 }
 
+async function cachedGitSha(root: string, shard: string, ref: string, project: boolean): Promise<string | undefined> {
+  if (/^[a-f0-9]{40}$/i.test(ref)) return ref.toLowerCase();
+  try {
+    const receipt = await readContained(root, join('git', 'db_v1', `${shard}-${hash(ref)}.ref`));
+    if (receipt !== undefined) return /^[a-f0-9]{40}$/i.test(receipt) ? receipt.toLowerCase() : undefined;
+    if (!project) return undefined;
+    if (!/^[A-Za-z0-9][A-Za-z0-9._/-]*$/.test(ref) || ref.includes('..') || ref.includes('//') || ref.endsWith('/')) {
+      throw new Error('Unsafe marketplace ref or path.');
+    }
+    const checkouts = await resolveContained(root, join('git', 'checkouts_v1', shard));
+    const bare = await resolveContained(root, join('git', 'db_v1', shard));
+    if (!checkouts || !bare) return undefined;
+    const revisions = (await readdir(checkouts, { withFileTypes: true }))
+      .filter(entry => entry.isDirectory() && /^[a-f0-9]{40}$/.test(entry.name));
+    if (revisions.length !== 1) return undefined;
+    const names = ref.startsWith('refs/')
+      ? /^refs\/(?:heads|tags)\//.test(ref) ? [ref] : []
+      : [`refs/heads/${ref}`, `refs/tags/${ref}`];
+    const packed = await readContained(bare, 'packed-refs') ?? '';
+    if (packed && !packed.endsWith('\n')) return undefined;
+    const lines = packed.split('\n'), resolved: string[] = [];
+    for (const name of names) {
+      const indices = lines.flatMap((line, index) => line.endsWith(` ${name}`) ? [index] : []);
+      if (indices.length > 1) return undefined;
+      const index = indices[0];
+      const packedSha = index === undefined ? undefined : /^([a-f0-9]{40}) /i.exec(lines[index])?.[1];
+      const peeled = index === undefined ? undefined : /^\^([a-f0-9]{40})$/i.exec(lines[index + 1] ?? '')?.[1];
+      const loose = await readContained(bare, name);
+      const value = loose?.trim() ?? packedSha;
+      if (value !== undefined) {
+        if (!/^[a-f0-9]{40}$/i.test(value)) return undefined;
+        resolved.push((value.toLowerCase() === packedSha?.toLowerCase() ? peeled ?? value : value).toLowerCase());
+      }
+    }
+    // APM's Git cache does not always record which mutable ref produced a checkout.
+    return resolved.length === 1 && resolved[0] === revisions[0].name ? revisions[0].name : undefined;
+  } catch (error) {
+    if (record(error) && error.code === 'ENOENT') return undefined;
+    throw error;
+  }
+}
+
 export async function marketplaceManifest(marketplace: Marketplace, home: string): Promise<{ manifest?: Record<string, unknown>; root?: string; gitDir?: string; ref?: string; notice?: string }> {
   const source = marketplace.source;
   const paths = [...new Set([typeof marketplace.path === 'string' ? marketplace.path : 'marketplace.json', 'marketplace.json', '.github/plugin/marketplace.json', '.claude-plugin/marketplace.json'])];
@@ -198,42 +240,58 @@ export async function marketplaceManifest(marketplace: Marketplace, home: string
     return { notice: 'No manifest was found in the local marketplace snapshot.' };
   }
   const host = marketplace.host ?? 'github.com';
+  let projectGit = false;
   if (marketplace.projectDeclared) {
-    const direct = /\/marketplace\.json(?:\?|$)/i.test(source);
-    const kind = direct ? 'url' : host === 'github.com' || host.endsWith('.ghe.com') ? 'github'
-      : host === 'gitlab.com' ? 'gitlab'
-        : /(?:dev\.azure\.com|visualstudio\.com)$/.test(host) ? 'ado' : 'git';
+    const ssh = /^ssh:\/\//i.test(source) || /^[^/@:\s]+@(?:\[[^\]]+\]|[^/:\s]+):/.test(source);
+    const direct = /^https:\/\//i.test(source) && /\/marketplace\.json\/*(?:\?.*)?$/.test(source);
+    const kind = direct ? 'url' : ssh ? 'git'
+      : host === 'github.com' || host.endsWith('.ghe.com') ? 'github'
+        : host === 'gitlab.com' ? 'gitlab'
+          : /(?:dev\.azure\.com|visualstudio\.com)$/.test(host) ? 'ado' : 'git';
     const ref = direct ? '' : marketplace.ref ?? 'main';
-    const identity = [kind, source, ref, direct ? '' : 'marketplace.json'].join('\0');
-    const key = `project__${hash(identity).slice(0, 16)}`;
-    const text = await readOptional(join(home, '.apm', 'cache', 'marketplace', `${key}.json`));
-    if (text !== undefined) return { manifest: parseManifest(text) };
-    return { notice: 'The project-declared marketplace has no cached manifest yet. APM will load it when an install or update resolves a package from this catalog.' };
-  }
-  const candidates = [
-    marketplace.name, `${safeName(host)}__${marketplace.name}`,
-    `git__${safeName(host)}__${safeName(marketplace.name)}`,
-    `ado__${safeName(host)}__${safeName(marketplace.name)}`,
-    `url__${hash(source).slice(0, 16)}`
-  ];
-  for (const key of candidates) {
-    const text = await readOptional(join(home, '.apm', 'cache', 'marketplace', `${safeName(key)}.json`));
-    if (text !== undefined) return { manifest: parseManifest(text) };
-  }
-  if (process.env.APM_NO_CACHE && ['1', 'true', 'yes'].includes(process.env.APM_NO_CACHE)) return { notice: 'APM has caching disabled. Only CLI-provided entry metadata is available.' };
-  const shard = cacheShard(source);
-  const root = cacheRoot(home);
-  const ref = marketplace.ref ?? 'main';
-  const sha = /^[a-f0-9]{40}$/i.test(ref) ? ref : await readOptional(join(root, 'git', 'db_v1', `${shard}-${hash(ref)}.ref`));
-  if (sha && /^[a-f0-9]{40}$/i.test(sha)) {
-    const shaRoot = join(root, 'git', 'checkouts_v1', shard, sha);
-    let variants: string[];
-    try { variants = await readdir(shaRoot); }
-    catch (error) { if (record(error) && error.code === 'ENOENT') return { notice: 'The CLI checkout was evicted; refresh the marketplace to reload full metadata.' }; throw error; }
-    for (const variant of variants) for (const candidate of paths) {
-      const text = await readContained(join(shaRoot, variant), candidate);
-      if (text !== undefined) return { manifest: parseManifest(text), root: join(shaRoot, variant) };
+    const cacheSource = source.replace(/^ssh:\/\//i, 'ssh://');
+    for (const candidate of direct ? [''] : paths) {
+      const identity = [kind, cacheSource, ref, candidate].join('\0');
+      const key = `project__${hash(identity).slice(0, 16)}`;
+      const text = await readOptional(join(home, '.apm', 'cache', 'marketplace', `${key}.json`));
+      if (text !== undefined) return { manifest: parseManifest(text) };
+    }
+    projectGit = kind === 'git';
+    if (!projectGit) return { notice: 'The project-declared marketplace has no cached manifest yet. APM will load it when an install or update resolves a package from this catalog.' };
+  } else {
+    const candidates = [
+      marketplace.name, `${safeName(host)}__${marketplace.name}`,
+      `git__${safeName(host)}__${safeName(marketplace.name)}`,
+      `ado__${safeName(host)}__${safeName(marketplace.name)}`,
+      `url__${hash(source).slice(0, 16)}`
+    ];
+    for (const key of candidates) {
+      const text = await readOptional(join(home, '.apm', 'cache', 'marketplace', `${safeName(key)}.json`));
+      if (text !== undefined) return { manifest: parseManifest(text) };
     }
   }
+  if (process.env.APM_NO_CACHE && ['1', 'true', 'yes'].includes(process.env.APM_NO_CACHE.trim())) return { notice: 'APM has caching disabled. Only CLI-provided entry metadata is available.' };
+  const segments = source.split('/');
+  const qualified = segments.length >= 3 && (segments[0].includes('.') || segments[0] === host);
+  const cacheSource = /^(?:[a-z][a-z0-9+.-]*:\/\/|[^@/:\s]+@[^/:\s]+:)/i.test(source)
+    ? source : `https://${qualified ? source : `${host}/${source}`}`;
+  const shard = cacheShard(cacheSource);
+  const root = cacheRoot(home);
+  const ref = marketplace.ref ?? 'main';
+  const sha = await cachedGitSha(root, shard, ref, projectGit);
+  if (sha) {
+    let shaRoot: string | undefined;
+    try { shaRoot = await resolveContained(root, join('git', 'checkouts_v1', shard, sha)); }
+    catch (error) { if (!record(error) || error.code !== 'ENOENT') throw error; }
+    if (!shaRoot) return { notice: 'The CLI checkout was evicted; refresh the marketplace to reload full metadata.' };
+    const variants = (await readdir(shaRoot, { withFileTypes: true }))
+      .filter(entry => entry.isDirectory() && (entry.name === 'full' || /^sparse-[a-f0-9]{16}$/.test(entry.name)));
+    for (const candidate of paths) for (const variant of variants) {
+      const checkout = join(shaRoot, variant.name);
+      const text = await readContained(checkout, candidate);
+      if (text !== undefined) return { manifest: parseManifest(text), root: checkout };
+    }
+  }
+  if (projectGit) return { notice: 'The project-declared marketplace has no cached manifest yet. If APM has cached multiple Git revisions, pin the marketplace ref to a commit SHA to select one.' };
   return { notice: 'No persistent marketplace manifest snapshot is available for this transport/version. Only CLI-provided entry metadata is available.' };
 }
