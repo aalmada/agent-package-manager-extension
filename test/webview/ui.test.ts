@@ -1029,20 +1029,40 @@ test('package browser manages project and user marketplaces in one section', () 
     assert.match(document.querySelector('#marketplace-user-custom')!.textContent!, /Saved token/);
     assert.match(document.querySelector('#marketplace-user-enterprise')!.textContent!, /Host not approved/);
     const actions = (id: string) => [...document.querySelectorAll<HTMLButtonElement>(`#${id} .marketplace-actions button`)];
-    assert.deepEqual(actions('marketplace-project-team').map(node => node.textContent), ['Change ref', 'Copy to user', 'Show in apm.yml', 'Add authentication', 'Check access', 'Remove']);
-    assert.ok(actions('marketplace-user-team').some(node => node.textContent === 'Authentication'));
-    actions('marketplace-project-team').find(node => node.textContent === 'Check access')!.click();
-    assert.equal(JSON.stringify(page.messages.at(-1)), JSON.stringify({ type: 'marketplace', action: 'checkAccess', scope: 'project', name: 'team' }));
-    assert.ok(!actions('marketplace-user-enterprise').some(node => node.textContent === 'Check access'));
-    assert.ok(!actions('marketplace-user-json').some(node => node.textContent === 'Check access'));
-    assert.ok(!actions('marketplace-user-json').some(node => /auth/i.test(node.textContent!)), 'Direct JSON URLs have no repository authentication');
-    actions('marketplace-user-enterprise').find(node => node.textContent === 'Approve host')!.click();
+    const findAction = (id: string, label: string) => actions(id).find(node => node.getAttribute('aria-label') === label);
+    const projectActions = actions('marketplace-project-team');
+    assert.deepEqual(projectActions.map(node => node.title), ['Change ref', 'Copy to user', 'Show in apm.yml', 'Add authentication', 'Check access', 'Remove']);
+    assert.ok(projectActions.every(node => node.classList.contains('icon-button') && node.textContent === '' && node.querySelector('svg[aria-hidden="true"]')));
+    for (const [label, action] of [
+      ['Change the ref of team', 'ref'], ['Copy team to user marketplaces', 'copy'], ['Show team in apm.yml', 'reveal'],
+      ['Add authentication for team', 'auth'], ['Check repository access for team', 'checkAccess'], ['Remove team', 'remove']
+    ]) {
+      findAction('marketplace-project-team', label)!.click();
+      assert.equal(JSON.stringify(page.messages.at(-1)), JSON.stringify({ type: 'marketplace', action, scope: 'project', name: 'team' }));
+    }
+    const check = findAction('marketplace-project-team', 'Check repository access for team')!;
+    check.focus();
+    const tooltip = document.querySelector<HTMLElement>('#apm-webview-tooltip')!;
+    assert.equal(tooltip.textContent, 'Check access');
+    assert.equal(tooltip.hidden, false);
+    assert.equal(check.getAttribute('aria-describedby'), tooltip.id);
+    check.blur();
+    assert.equal(tooltip.hidden, true);
+    assert.ok(findAction('marketplace-user-team', 'Authentication for team'));
+    assert.ok(!findAction('marketplace-user-enterprise', 'Check repository access for enterprise'));
+    assert.ok(!findAction('marketplace-user-json', 'Check repository access for json'));
+    assert.ok(!actions('marketplace-user-json').some(node => /auth/i.test(node.getAttribute('aria-label')!)), 'Direct JSON URLs have no repository authentication');
+    findAction('marketplace-user-enterprise', 'Approve host for enterprise')!.click();
     assert.equal(JSON.stringify(page.messages.at(-1)), JSON.stringify({ type: 'marketplace', action: 'auth', scope: 'user', name: 'enterprise' }));
     document.querySelector<HTMLButtonElement>('#marketplace-accounts')!.click();
     assert.equal(JSON.stringify(page.messages.at(-1)), JSON.stringify({ type: 'marketplace', action: 'accounts' }));
-    assert.ok(actions('marketplace-user-custom').find(node => node.textContent === 'Copy to project')!.disabled, 'Undeclarable catalogs cannot be copied');
-    assert.ok(!actions('marketplace-user-json').some(node => node.textContent === 'Change ref'), 'marketplace.json URLs have no ref');
-    actions('marketplace-user-team').find(node => node.textContent === 'Copy to project')!.click();
+    const blockedCopy = findAction('marketplace-user-custom', 'Copy custom to project')!;
+    assert.ok(blockedCopy.disabled, 'Undeclarable catalogs cannot be copied');
+    assert.match(blockedCopy.title, /custom catalog path x\.json/);
+    blockedCopy.dispatchEvent(new page.dom.window.MouseEvent('mouseenter'));
+    assert.equal(tooltip.textContent, blockedCopy.title);
+    assert.ok(!findAction('marketplace-user-json', 'Change the ref of json'), 'marketplace.json URLs have no ref');
+    findAction('marketplace-user-team', 'Copy team to project')!.click();
     assert.equal(JSON.stringify(page.messages.at(-1)), JSON.stringify({ type: 'marketplace', action: 'copy', scope: 'user', name: 'team' }));
     document.querySelector<HTMLButtonElement>('#marketplace-add-project')!.click();
     assert.equal(JSON.stringify(page.messages.at(-1)), JSON.stringify({ type: 'marketplace', action: 'add', scope: 'project' }));

@@ -25,14 +25,14 @@ The project group uses the selected workspace folder, or the first workspace fol
 
 ### Add a marketplace
 
-Choose **Add marketplace** to pick the destination, or **Add** in the **Project marketplaces** or **User marketplaces** heading. Then enter the source, the name used in `plugin@name` references, and an optional Git ref.
+Choose **Add marketplace** to pick the destination, or **Add project marketplace** or **Add user marketplace** in the respective heading. Then enter the source, the name used in `plugin@name` references, and an optional Git ref.
 
 - A user marketplace runs `apm marketplace add`.
 - A project marketplace is added to the root `apm.yml`. The extension edits only the `marketplaces:` list and keeps comments and other fields. If the project has no `apm.yml`, choose **Initialize APM project** first.
 
 ### Change, copy, or remove a marketplace
 
-Each row offers these actions:
+Each row offers icon buttons for these actions. Hover over or focus a button to see its tooltip.
 
 | Action | Project marketplace | User marketplace |
 | --- | --- | --- |
