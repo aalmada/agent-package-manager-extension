@@ -7,6 +7,7 @@
 - Manage marketplace authentication and approved repository hosts from the same page, and explicitly check repository access without changing saved credentials.
 - Explain catalog failures with contextual reports and recovery actions that retain the original project in multi-root workspaces.
 - Check the latest stable APM release weekly and open a follow-up issue if the compatibility canary fails.
+- Update development tooling to address minimatch and cross-spawn vulnerabilities.
 
 ## 0.9.0
 
