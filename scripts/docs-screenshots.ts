@@ -63,6 +63,9 @@ const marketplaces = [
   { name: 'contoso-agents', source: 'contoso/agent-plugins' },
   { name: 'team-skills', source: 'contoso/team-skills' }
 ];
+const marketplaceRows = marketplaces.map(marketplace => ({
+  ...marketplace, auth: { status: 'none' as const, provider: 'github' as const, github: true, repository: `https://github.com/${marketplace.source}` }
+}));
 
 function entry(marketplace: string, name: string, version: string, description: string): PackageItem {
   return { id: `${marketplace}::${name}`, name, marketplace, version, description, installed: false };
@@ -99,7 +102,7 @@ function browserState(overrides: Partial<State> = {}): State {
     mode: 'browser', trusted: true, busy: false, errors: [], version: '0.39.2', projectPresent: true,
     scopes: [workspace, global], scopeKey: `workspace:${workspace.path}`,
     commands: descriptors, availableCommands: descriptors.map(descriptor => descriptor.id),
-    marketplaces, marketplaceConfig: { user: marketplaces, project: { label: workspace.label, manifest: true, entries: [] } },
+    marketplaces, marketplaceConfig: { user: marketplaceRows, project: { label: workspace.label, manifest: true, entries: [] } },
     checkedAt: '2026-05-01T10:00:00Z',
     catalog: withInstallations(catalogEntries, installed), installed,
     ...overrides
@@ -168,6 +171,11 @@ interface Shot { file: string; width: number; height: number; state: State; sear
 const shots: Shot[] = [
   { file: 'package-browser.png', width: 340, height: 820, state: browserState(), saved: { sizes: { catalog: 185, installed: 140, updates: 55 } } },
   { file: 'package-browser-window.png', width: 1100, height: 560, state: browserState({ mode: 'gallery', gallery: true, browserSearch: '' }) },
+  { file: 'marketplaces.png', width: 1100, height: 650, saved: { gallerySection: 'marketplaces' },
+    state: browserState({ mode: 'gallery', gallery: true, browserSearch: '', marketplaceConfig: {
+      user: [marketplaceRows[0], { ...marketplaceRows[1], shadowed: true }],
+      project: { label: workspace.label, manifest: true, entries: [{ ...marketplaceRows[1], ref: 'stable' }] }
+    } }) },
   { file: 'package-browser-dependency-tree.png', width: 1100, height: 560, saved: { gallerySection: 'dependencies', dependencyView: 'tree' },
     state: browserState({ mode: 'gallery', gallery: true, browserSearch: '', dependencyTrees: { [`workspace:${workspace.path}`]: { root: workspaceTree } } }) },
   { file: 'search-filters.png', width: 340, height: 360, state: browserState(), search: '@installed @scope:workspace' },

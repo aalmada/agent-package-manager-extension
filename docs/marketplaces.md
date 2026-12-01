@@ -23,6 +23,8 @@ When APM has no user marketplaces, the extension registers the default `netfabri
 
 The project group uses the selected workspace folder, or the first workspace folder while the global scope is selected. Changes require a trusted workspace.
 
+![Project and user marketplaces with compact action buttons](images/marketplaces.png)
+
 ### Add a marketplace
 
 Choose **Add marketplace** to pick the destination, or **Add project marketplace** or **Add user marketplace** in the respective heading. Then enter the source, the name used in `plugin@name` references, and an optional Git ref.

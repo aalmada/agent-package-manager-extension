@@ -39,15 +39,15 @@ The workspace disables VS Code's experimental Debug Network view to avoid a [Nod
 
 The extension-host runner creates the project manifest before VS Code starts and overrides the default marketplaces with local fixtures. Keep these tests independent of remote repository access and credentials.
 
-To run the real-CLI tests, provide an isolated APM 0.35.0 executable. The tests use disposable homes and workspaces; they do not install or upgrade your CLI.
+To run the real-CLI tests, provide an isolated APM 0.39.2 executable. The tests use disposable homes and workspaces; they do not install or upgrade your CLI.
 
 ```bash
-APM_TEST_EXECUTABLE=/path/to/apm-0.35.0 npm test
+APM_TEST_EXECUTABLE=/path/to/apm-0.39.2 npm test
 ```
 
 An optional legacy CLI executable can be provided with `APM_LEGACY_EXECUTABLE` for compatibility tests.
 
-To opt into the isolated private direct-install test, set `APM_TEST_EXECUTABLE` to APM 0.35.0, `APM_PRIVATE_TEST_SOURCE` to a private GitHub.com package source, and `APM_PRIVATE_TEST_TOKEN` to a token with access to it. The test writes to a temporary home and project and performs a real installation. Never commit the token.
+To opt into the isolated private direct-install test, set `APM_TEST_EXECUTABLE` to APM 0.39.2, `APM_PRIVATE_TEST_SOURCE` to a private GitHub.com package source, and `APM_PRIVATE_TEST_TOKEN` to a token with access to it. The test writes to a temporary home and project and performs a real installation. Never commit the token.
 
 ```bash
 npx tsx --test test/apm/privateLive.test.ts
@@ -83,7 +83,7 @@ Pass `-- --output <directory>` to write the images elsewhere for comparison. Ins
 
 ## Updating the visual command contract
 
-The generated command contract in `src/apm/contract.json` is pinned to APM 0.35.0. To regenerate it, run:
+The generated command contract in `src/apm/contract.json` is pinned to APM 0.39.2. To regenerate it, run:
 
 ```bash
 python3 scripts/sync-contract.py

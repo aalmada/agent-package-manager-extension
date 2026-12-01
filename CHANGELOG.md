@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.10.0
+
+- Update the APM CLI compatibility baseline and command contract to 0.39.2.
+- Manage project and user marketplaces together in the package browser instead of the `apm.marketplaces` setting. Add, copy, remove, and change refs with compact icon actions; keep `netfabric/intelligentium` as the default marketplace.
+- Manage marketplace authentication and approved repository hosts from the same page, and explicitly check repository access without changing saved credentials.
+- Explain catalog failures with contextual reports and recovery actions that retain the original project in multi-root workspaces.
+- Check the latest stable APM release weekly and open a follow-up issue if the compatibility canary fails.
+
 ## 0.9.0
 
 - Add an **Install plugin** button with a hollow plug icon to the Installed section and package browser page, including direct-source installation.
