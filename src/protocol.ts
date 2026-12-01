@@ -17,10 +17,18 @@ export interface DependencyTreeView {
   /** Installed packages in the scope changed after the tree was loaded. */
   stale?: boolean;
 }
-export const marketplaceActions = ['add', 'remove', 'ref', 'copy', 'reveal'] as const;
+export const marketplaceActions = ['add', 'remove', 'ref', 'copy', 'reveal', 'auth', 'accounts'] as const;
 export type MarketplaceAction = typeof marketplaceActions[number];
 /** `user` is APM's marketplace registry; `project` is the selected workspace folder's root `apm.yml`. */
 export type MarketplaceScope = 'user' | 'project';
+/**
+ * Repository authentication the extension uses for a marketplace's metadata and APM commands, from local state only.
+ * `host`: the source's HTTPS host must be approved first. Credentials never reach the webview.
+ */
+export type MarketplaceAuth =
+  | { status: 'account'; repository: string; account: string }
+  | { status: 'token' | 'none'; repository: string; github: boolean }
+  | { status: 'host'; host: string };
 export interface MarketplaceRow {
   name: string;
   source: string;
@@ -31,6 +39,8 @@ export interface MarketplaceRow {
   shadowed?: boolean;
   /** Why the entry cannot be copied to the other scope. */
   copyBlocked?: string;
+  /** Absent for local and direct JSON URL sources, which APM reads without repository authentication. */
+  auth?: MarketplaceAuth;
 }
 export interface MarketplaceConfig {
   user: MarketplaceRow[];
@@ -113,7 +123,7 @@ export function parseMessage(value: unknown): Message {
   if (value.type === 'marketplace' && marketplaceActions.includes(value.action as MarketplaceAction) &&
     (value.scope === undefined || value.scope === 'user' || value.scope === 'project') &&
     (value.name === undefined || (typeof value.name === 'string' && /^[A-Za-z0-9._-]+$/.test(value.name)))) {
-    if (value.action !== 'add' && (value.scope === undefined || value.name === undefined)) throw new Error('Invalid marketplace request.');
+    if (value.action !== 'add' && value.action !== 'accounts' && (value.scope === undefined || value.name === undefined)) throw new Error('Invalid marketplace request.');
     return { type: 'marketplace', action: value.action as MarketplaceAction,
       ...(value.scope ? { scope: value.scope as MarketplaceScope } : {}), ...(typeof value.name === 'string' ? { name: value.name } : {}) };
   }

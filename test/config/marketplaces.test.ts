@@ -109,6 +109,8 @@ test('webview protocol accepts scoped marketplace actions and rejects removed pa
   assert.deepEqual(parseMessage({ type: 'marketplace', action: 'add' }), { type: 'marketplace', action: 'add' });
   assert.deepEqual(parseMessage({ type: 'marketplace', action: 'copy', scope: 'user', name: 'team.catalog' }),
     { type: 'marketplace', action: 'copy', scope: 'user', name: 'team.catalog' });
+  assert.deepEqual(parseMessage({ type: 'marketplace', action: 'accounts' }), { type: 'marketplace', action: 'accounts' });
+  assert.throws(() => parseMessage({ type: 'marketplace', action: 'auth', scope: 'project' }));
   assert.throws(() => parseMessage({ type: 'marketplace', action: 'remove', scope: 'user' }));
   assert.throws(() => parseMessage({ type: 'marketplace', action: 'remove', scope: 'other', name: 'x' }));
   assert.throws(() => parseMessage({ type: 'marketplace', action: 'remove', scope: 'user', name: '../x' }));
@@ -181,6 +183,13 @@ test('marketplace rows mark manifest origins, project overrides, and copy restri
     assert.deepEqual(config.user[0], { name: 'Team', source: 'https://github.com/acme/catalog', manifest: true, shadowed: true });
     assert.match(config.user[1].copyBlocked ?? '', /custom catalog path catalogs\/custom\.json/);
     assert.deepEqual(config.user[2], { name: 'probed', source: 'https://github.com/acme/probed', ref: 'v2' });
+    const withAuth = await describeMarketplaces([{ name: 'probed', source: 'https://github.com/acme/probed' }, { name: 'broken', source: 'acme/broken' }],
+      { kind: 'workspace', label: 'demo', path: root }, home, async marketplace => {
+        if (marketplace.name === 'broken') throw new Error('unavailable');
+        return { status: 'none', repository: `https://github.com/${marketplace.source.replace(/^https:\/\/github\.com\//, '')}`, github: true };
+      });
+    assert.deepEqual(withAuth.project?.entries[0].auth, { status: 'none', repository: 'https://github.com/acme/catalog', github: true });
+    assert.deepEqual(withAuth.user.map(row => row.auth?.status), ['none', undefined]);
     await writeFile(join(root, 'apm.yml'), 'marketplaces: [\n');
     const broken = await describeMarketplaces([], { kind: 'workspace', label: 'demo', path: root }, home);
     assert.ok(broken.project?.error);

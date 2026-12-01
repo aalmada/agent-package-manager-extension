@@ -39,6 +39,7 @@ Each row offers these actions:
 | **Change ref** | Updates `ref` in `apm.yml`. | Re-registers the marketplace with the new ref. |
 | **Copy to user** / **Copy to project** | Registers it with APM. | Adds it to the project's `apm.yml`. |
 | **Show in apm.yml** | Opens `apm.yml` at the declaration. | Not available. |
+| **Add authentication** / **Authentication** / **Approve host** | Manages the marketplace repository's credentials. See [Marketplace authentication](#marketplace-authentication). | Same as project. |
 | **Remove** | Removes the declaration from `apm.yml`. | Runs `apm marketplace remove`. |
 
 Removing, and copying over an existing marketplace with the same name, ask for confirmation first. `apm.yml` must have no unsaved changes before the extension edits it. A user marketplace registered with a custom catalog path cannot be copied to a project, because `apm.yml` cannot declare that path.
@@ -47,6 +48,20 @@ Rows show these labels:
 
 - **From ~/.apm/apm.yml**: `apm install -g` registered the marketplace from your user manifest. If you remove it, the next `apm install -g` registers it again unless you also remove it from `~/.apm/apm.yml`.
 - **Overridden in this project**: the project's `apm.yml` declares a marketplace with the same name, so project commands use the project's source.
+- **Account: _name_** or **Token**: the extension authenticates to the marketplace repository with that VS Code account or a saved repository token.
+- **Host not approved**: the source is on an HTTPS host the extension does not know yet.
+
+### Marketplace authentication
+
+Credentials for a private marketplace are managed on the same page. Labels come from saved bindings only; the page never checks access or prompts while loading.
+
+| Row action | Shown when | Choices |
+| --- | --- | --- |
+| **Add authentication** | The repository has no saved credentials. Public repositories and your signed-in GitHub accounts may already work. | **Connect GitHub account** (GitHub only), **Add repository token** |
+| **Authentication** | An account or token is saved. | The same choices, plus **Remove saved authentication** |
+| **Approve host** | The source is on an unapproved host. | Choose the provider (`github`, `gitlab`, or `azure`) for that HTTPS origin, then add credentials. |
+
+Local paths and `marketplace.json` URLs have no row action: APM reads them without repository authentication. **Repository accounts** in the page header opens the general menu of **APM: Manage Repository Accounts** for repositories that are not marketplaces. See [Private repositories](private-repositories.md) for how accounts and tokens are verified and stored.
 
 ### Source formats
 
@@ -91,4 +106,4 @@ Network and offline variants are labeled separately. Reports open in read-only d
 
 ## Private marketplaces
 
-A marketplace in a private repository needs repository access. See [Private repositories](private-repositories.md). A misleading **No marketplace.json found** error usually means access is missing; see [Troubleshooting](troubleshooting.md#no-marketplacejson-found).
+A marketplace in a private repository needs repository access. Add it from the marketplace's row; see [Marketplace authentication](#marketplace-authentication) and [Private repositories](private-repositories.md). A misleading **No marketplace.json found** error usually means access is missing; see [Troubleshooting](troubleshooting.md#no-marketplacejson-found).

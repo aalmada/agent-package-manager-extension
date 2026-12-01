@@ -122,7 +122,9 @@ class ApmExtension implements vscode.Disposable {
     this.marketplaceManager = new MarketplaceManager({
       home: homedir(), client: () => this.client(this.globalScope()), project: () => this.marketplaceProject(),
       serialize: operation => this.serialize('apm-mutations', operation), log: text => this.output.append(redact(text)),
-      changed: () => this.scheduleRefresh()
+      changed: () => this.scheduleRefresh(),
+      authenticate: async marketplace => { await this.authentication.manageMarketplace(marketplace); await this.refreshAll(); },
+      accounts: () => this.manageAccounts()
     });
     this.subscriptions.push(this.output, this.diagnostics);
     this.subscriptions.push(registerResultProvider('apm-result', this.results, 'This APM result has expired. Run the action again.'),
@@ -549,7 +551,7 @@ class ApmExtension implements vscode.Disposable {
         if (!current()) return;
         const registered = await client.getMarketplaces();
         if (!current()) return;
-        this.state.marketplaceConfig = await describeMarketplaces(registered, workspace, client.home);
+        this.state.marketplaceConfig = await describeMarketplaces(registered, workspace, client.home, marketplace => this.authentication.marketplaceAuthentication(marketplace));
         if (!current()) return;
         const projectMarketplaces = workspace && scope.kind === 'workspace'
           ? await readProjectMarketplaces(workspace.path, client.home) : [];

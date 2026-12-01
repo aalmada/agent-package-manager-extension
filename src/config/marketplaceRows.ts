@@ -1,7 +1,7 @@
 import { readProjectManifest } from '../apm/manifest';
 import { containsUrlCredentials, redact } from '../apm/redact';
 import type { Marketplace, Scope } from '../apm/types';
-import type { MarketplaceConfig, MarketplaceRow } from '../protocol';
+import type { MarketplaceAuth, MarketplaceConfig, MarketplaceRow } from '../protocol';
 import { declaredMarketplaces } from './projectMarketplaces';
 
 /** Catalog locations APM probes automatically; other registered paths cannot be declared in apm.yml. */
@@ -13,8 +13,17 @@ export function copyBlocked(marketplace: Marketplace): string | undefined {
   return undefined;
 }
 
+type AuthStatus = (marketplace: Marketplace) => Promise<MarketplaceAuth | undefined>;
+
 /** Rows for the Marketplaces page; project read errors are reported in place. */
-export async function describeMarketplaces(registered: readonly Marketplace[], project: Scope | undefined, home: string): Promise<MarketplaceConfig> {
+export async function describeMarketplaces(registered: readonly Marketplace[], project: Scope | undefined, home: string,
+  authStatus: AuthStatus = async () => undefined): Promise<MarketplaceConfig> {
+  const withAuth = async (row: MarketplaceRow, marketplace: Marketplace): Promise<MarketplaceRow> => {
+    try {
+      const auth = await authStatus(marketplace);
+      return auth ? { ...row, auth } : row;
+    } catch { return row; }
+  };
   let projectConfig: MarketplaceConfig['project'];
   const declaredNames = new Set<string>();
   if (project) {
@@ -23,22 +32,23 @@ export async function describeMarketplaces(registered: readonly Marketplace[], p
       const text = await readProjectManifest(project.path);
       projectConfig.manifest = text !== undefined;
       if (text !== undefined) {
-        projectConfig.entries = declaredMarketplaces(text, home).map(entry => ({ name: entry.name, source: redact(entry.source), ...(entry.ref ? { ref: entry.ref } : {}) }));
+        projectConfig.entries = await Promise.all(declaredMarketplaces(text, home).map(entry =>
+          withAuth({ name: entry.name, source: redact(entry.source), ...(entry.ref ? { ref: entry.ref } : {}) }, { ...entry })));
         for (const entry of projectConfig.entries) declaredNames.add(entry.name.toLowerCase());
       }
     } catch (error) {
       projectConfig.error = redact(error instanceof Error ? error.message : String(error));
     }
   }
-  const user: MarketplaceRow[] = registered.map(marketplace => {
+  const user: MarketplaceRow[] = await Promise.all(registered.map(marketplace => {
     const blocked = copyBlocked(marketplace);
-    return {
+    return withAuth({
       name: marketplace.name, source: redact(marketplace.source),
       ...(marketplace.ref && marketplace.ref !== 'main' ? { ref: marketplace.ref } : {}),
       ...(marketplace.origin === 'manifest' ? { manifest: true } : {}),
       ...(declaredNames.has(marketplace.name.toLowerCase()) ? { shadowed: true } : {}),
       ...(blocked ? { copyBlocked: blocked } : {})
-    };
-  });
+    }, marketplace);
+  }));
   return { user, ...(projectConfig ? { project: projectConfig } : {}) };
 }

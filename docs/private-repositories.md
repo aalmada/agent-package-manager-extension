@@ -8,6 +8,7 @@ Packages and marketplaces can live in private repositories on GitHub.com, GitHub
 | --- | --- |
 | Command Palette | Run **APM: Sign in to GitHub** to authorize a GitHub account through VS Code Accounts. |
 | Command Palette | Run **APM: Manage Repository Accounts** to connect an account or token to a specific repository. |
+| Package browser | On the **Marketplaces** page, choose a marketplace's **Add authentication**, **Authentication**, or **Approve host** action, or **Repository accounts** in the header. See [Marketplace authentication](marketplaces.md#marketplace-authentication). |
 | Error notifications | When an operation fails because of authentication, choose **Sign in to GitHub**, **Manage Repository Accounts**, or **Authentication Help**. |
 
 Sign-in is requested only after an explicit action. Background refresh never prompts for sign-in or consent.
@@ -58,7 +59,7 @@ Other Git hosts keep working through the CLI and SSH, but the extension cannot b
 
 ## Switch or remove credentials
 
-Run **APM: Manage Repository Accounts** again to change a repository's account or token, or choose **Remove repository authentication**. Removing does not sign the account out of VS Code Accounts or revoke the token at its provider.
+Run **APM: Manage Repository Accounts** again to change a repository's account or token, or choose **Remove repository authentication**. For a marketplace, use its **Authentication** action on the **Marketplaces** page. Removing does not sign the account out of VS Code Accounts or revoke the token at its provider.
 
 Account changes clear cached authentication and reload open package pages. Running processes keep their existing environment.
 
@@ -80,6 +81,6 @@ Sources without managed credentials keep APM's existing environment and CLI auth
 
 ## Credentials in URLs
 
-Do not put credentials in HTTP(S) URLs or passwords in other URLs. Use VS Code Accounts, **APM: Manage Repository Accounts**, or APM's own authentication. The extension rejects such URLs and does not copy an existing APM marketplace registration that contains credentials into its settings; remove or replace that registration in APM first.
+Do not put credentials in HTTP(S) URLs or passwords in other URLs. Use VS Code Accounts, **APM: Manage Repository Accounts**, or APM's own authentication. The extension rejects such URLs and does not copy an existing APM marketplace registration that contains credentials into a project's `apm.yml`; remove or replace that registration in APM first.
 
 For a misleading **No marketplace.json found** error on a private repository, see [Troubleshooting](troubleshooting.md#no-marketplacejson-found).

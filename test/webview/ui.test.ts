@@ -999,17 +999,21 @@ test('package browser manages project and user marketplaces in one section', () 
   try {
     Object.assign(page.state, { mode: 'gallery', gallery: true, browserSearch: '', marketplaceConfig: {
       user: [
-        { name: 'team', source: 'https://github.com/acme/team', manifest: true, shadowed: true },
-        { name: 'custom', source: 'https://github.com/acme/custom', copyBlocked: 'It uses the custom catalog path x.json, which apm.yml cannot declare.' },
-        { name: 'json', source: 'https://example.test/marketplace.json' }
+        { name: 'team', source: 'https://github.com/acme/team', manifest: true, shadowed: true,
+          auth: { status: 'account', repository: 'https://github.com/acme/team', account: 'octocat' } },
+        { name: 'custom', source: 'https://github.com/acme/custom', copyBlocked: 'It uses the custom catalog path x.json, which apm.yml cannot declare.',
+          auth: { status: 'token', repository: 'https://github.com/acme/custom', github: true } },
+        { name: 'json', source: 'https://example.test/marketplace.json' },
+        { name: 'enterprise', source: 'https://git.example.test/team/catalog', auth: { status: 'host', host: 'https://git.example.test' } }
       ],
-      project: { label: 'project', manifest: true, entries: [{ name: 'team', source: 'acme/team', ref: 'v1' }] }
+      project: { label: 'project', manifest: true, entries: [{ name: 'team', source: 'acme/team', ref: 'v1',
+        auth: { status: 'none', repository: 'https://github.com/acme/team', github: true } }] }
     } });
     page.update();
     page.dom.window.dispatchEvent(new page.dom.window.MessageEvent('message', { data: { type: 'showSection', section: 'marketplaces' } }));
     const document = page.document;
     assert.equal(document.querySelector('#gallery-nav-marketplaces')!.getAttribute('aria-current'), 'page');
-    assert.equal(document.querySelector('#gallery-nav-marketplaces .gallery-nav-count')!.textContent, '4');
+    assert.equal(document.querySelector('#gallery-nav-marketplaces .gallery-nav-count')!.textContent, '5');
     assert.equal(document.querySelector('.gallery-filter-panel, .gallery-filters'), null, 'Package filters are hidden');
     assert.deepEqual([...document.querySelectorAll('.marketplace-group .gallery-group-heading > span:first-child')].map(node => node.textContent),
       ['Project marketplaces', 'User marketplaces']);
@@ -1018,8 +1022,17 @@ test('package browser manages project and user marketplaces in one section', () 
     const userRow = document.querySelector('#marketplace-user-team')!;
     assert.match(userRow.textContent!, /From ~\/\.apm\/apm\.yml/);
     assert.match(userRow.textContent!, /Overridden in this project/);
+    assert.match(userRow.textContent!, /Account: octocat/);
+    assert.match(document.querySelector('#marketplace-user-custom')!.textContent!, /Token/);
+    assert.match(document.querySelector('#marketplace-user-enterprise')!.textContent!, /Host not approved/);
     const actions = (id: string) => [...document.querySelectorAll<HTMLButtonElement>(`#${id} .marketplace-actions button`)];
-    assert.deepEqual(actions('marketplace-project-team').map(node => node.textContent), ['Change ref', 'Copy to user', 'Show in apm.yml', 'Remove']);
+    assert.deepEqual(actions('marketplace-project-team').map(node => node.textContent), ['Change ref', 'Copy to user', 'Show in apm.yml', 'Add authentication', 'Remove']);
+    assert.ok(actions('marketplace-user-team').some(node => node.textContent === 'Authentication'));
+    assert.ok(!actions('marketplace-user-json').some(node => /auth/i.test(node.textContent!)), 'Direct JSON URLs have no repository authentication');
+    actions('marketplace-user-enterprise').find(node => node.textContent === 'Approve host')!.click();
+    assert.equal(JSON.stringify(page.messages.at(-1)), JSON.stringify({ type: 'marketplace', action: 'auth', scope: 'user', name: 'enterprise' }));
+    document.querySelector<HTMLButtonElement>('#marketplace-accounts')!.click();
+    assert.equal(JSON.stringify(page.messages.at(-1)), JSON.stringify({ type: 'marketplace', action: 'accounts' }));
     assert.ok(actions('marketplace-user-custom').find(node => node.textContent === 'Copy to project')!.disabled, 'Undeclarable catalogs cannot be copied');
     assert.ok(!actions('marketplace-user-json').some(node => node.textContent === 'Change ref'), 'marketplace.json URLs have no ref');
     actions('marketplace-user-team').find(node => node.textContent === 'Copy to project')!.click();

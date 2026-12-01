@@ -554,6 +554,15 @@ function marketplaceRow(scope: MarketplaceScope, row: MarketplaceRow, projectAva
     attachTooltip(tag, 'The project apm.yml declares a marketplace with this name, so project commands use that one.');
     title.append(tag);
   }
+  const auth = row.auth;
+  if (auth && auth.status !== 'none') {
+    const [text, tip] = auth.status === 'account' ? [`Account: ${auth.account}`, `Uses this VS Code account for ${auth.repository}.`]
+      : auth.status === 'host' ? ['Host not approved', `Approve ${auth.host} before the extension can authenticate to it.`]
+        : ['Token', `Uses a repository token stored in VS Code SecretStorage for ${auth.repository}.`];
+    const tag = badge(text);
+    attachTooltip(tag, tip);
+    title.append(tag);
+  }
   info.append(title, el('span', 'marketplace-source', row.source));
   const actions = el('div', 'marketplace-actions');
   const disabled = state.busy || !state.trusted;
@@ -568,6 +577,10 @@ function marketplaceRow(scope: MarketplaceScope, row: MarketplaceRow, projectAva
   if (scope === 'user') add('Copy to project', 'copy', 'Copy to project', !projectAvailable ? 'Open a workspace folder with an apm.yml to copy marketplaces into it.' : row.copyBlocked);
   else add('Copy to user', 'copy', 'Copy to user marketplaces');
   if (scope === 'project') add('Show in apm.yml', 'reveal', 'Show in apm.yml');
+  if (auth) {
+    const text = auth.status === 'host' ? 'Approve host' : auth.status === 'none' ? 'Add authentication' : 'Authentication';
+    add(text, 'auth', `${text} for`);
+  }
   add('Remove', 'remove', 'Remove');
   node.append(info, actions);
   return node;
@@ -599,9 +612,12 @@ function renderMarketplaces(content: HTMLElement) {
   titles.append(el('h1', '', title), el('p', 'muted', subtitle));
   const add = button('Add marketplace', () => marketplaceSend('add'));
   add.id = 'marketplace-add'; add.disabled = state.busy || !state.trusted;
+  const accounts = button('Repository accounts', () => marketplaceSend('accounts'), 'secondary');
+  accounts.id = 'marketplace-accounts'; accounts.disabled = state.busy || !state.trusted;
+  attachTooltip(accounts, 'Connect GitHub accounts, add repository tokens, approve hosts, or remove saved authentication.');
   const refresh = iconButton('Refresh marketplaces', 'refresh', () => send({ type: 'refresh' }));
   refresh.id = 'gallery-refresh'; refresh.disabled = state.busy;
-  head.append(titles, add, refresh);
+  head.append(titles, add, accounts, refresh);
   content.append(head);
   if (state.busy) {
     const progress = el('div', 'gallery-progress marketplace-progress');

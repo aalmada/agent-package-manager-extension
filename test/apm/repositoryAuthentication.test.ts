@@ -261,6 +261,60 @@ test('repository picker supports tokens for registered non-GitHub marketplaces',
   assert.equal(host.secrets.size, 1);
 });
 
+/** Compares values created in the module's separate realm. */
+const same = (actual: unknown, expected: unknown) => assert.equal(JSON.stringify(actual), JSON.stringify(expected));
+
+test('marketplace authentication status reads local bindings without network or secrets', async () => {
+  const host = harness();
+  const status = (source: string) => host.auth.marketplaceAuthentication({ name: 'm', source });
+  same(await status('org/catalog'), { status: 'none', repository: 'https://github.com/org/catalog', github: true });
+  same(await status('https://gitlab.com/group/catalog'), { status: 'none', repository: 'https://gitlab.com/group/catalog', github: false });
+  same(await status('git@git.example.test:team/catalog.git'), { status: 'host', host: 'https://git.example.test' });
+  same(await status('git.example.test/team/catalog'), { status: 'host', host: 'https://git.example.test' });
+  assert.equal(await status('https://example.test/marketplace.json'), undefined);
+  assert.equal(await status('/tmp/local-marketplace'), undefined);
+  assert.equal(await status('https://user:secret@git.example.test/team/catalog'), undefined);
+  host.state.respond = (_url, headers) => new Response('', { status: headers.has('Authorization') ? 200 : 404 });
+  host.state.picks.push('Connect GitHub account');
+  await host.auth.manage(repo('catalog'));
+  host.state.picks.push('Add repository token');
+  host.state.inputs.push('pat');
+  await host.auth.manage(repo('tokened'));
+  const requests = host.requests.length;
+  same(await status('org/catalog'), { status: 'account', repository: 'https://github.com/org/catalog', account: 'One' });
+  same(await status('https://github.com/org/tokened.git'), { status: 'token', repository: 'https://github.com/org/tokened', github: true });
+  assert.equal(host.requests.length, requests);
+});
+
+test('marketplace authentication offers repository-specific actions and removes only its binding', async () => {
+  const host = harness();
+  host.state.respond = (_url, headers) => new Response('', { status: headers.has('Authorization') || headers.has('PRIVATE-TOKEN') ? 200 : 404 });
+  host.state.picks.push('Add repository token');
+  host.state.inputs.push('pat');
+  await host.auth.manageMarketplace({ name: 'gitlab', source: 'https://gitlab.com/group/catalog' });
+  assert.deepEqual(host.state.shownChoices[0], ['Add repository token']);
+  assert.equal(host.secrets.size, 1);
+  host.state.picks.push('Connect GitHub account');
+  await host.auth.manageMarketplace({ name: 'other', source: 'org/other' });
+  host.state.picks.push('Remove saved authentication');
+  await host.auth.manageMarketplace({ name: 'gitlab', source: 'https://gitlab.com/group/catalog' });
+  assert.deepEqual(host.state.shownChoices.at(-1), ['Add repository token', 'Remove saved authentication']);
+  assert.equal(host.secrets.size, 0);
+  same(host.auth.knownRepositories().map(item => `${item.origin}/${item.path}`), ['https://github.com/org/other']);
+  await assert.rejects(host.auth.manageMarketplace({ name: 'local', source: '/tmp/local-marketplace' }), /without repository authentication/);
+});
+
+test('marketplace on an unapproved host approves only that origin', async () => {
+  const host = harness();
+  host.state.picks.push('gitlab');
+  await host.auth.manageMarketplace({ name: 'team', source: 'https://git.example.test/team/catalog' });
+  assert.deepEqual(host.state.shownChoices[0], ['github', 'gitlab', 'azure']);
+  same(host.auth.hosts().at(-1), { origin: 'https://git.example.test', provider: 'gitlab' });
+  same(await host.auth.marketplaceAuthentication({ name: 'team', source: 'https://git.example.test/team/catalog' }),
+    { status: 'none', repository: 'https://git.example.test/team/catalog', github: false });
+  assert.equal(host.requests.length, 0);
+});
+
 test('private marketplace credentials rotate on expiry and recover after reauthorization', async () => {
   const host = harness();
   await marketplaceFixture('org/a', async home => {

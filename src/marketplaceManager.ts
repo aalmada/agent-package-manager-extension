@@ -22,6 +22,10 @@ export interface MarketplaceHost {
   serialize(operation: () => Promise<void>): Promise<void>;
   log(text: string): void;
   changed(): void;
+  /** Repository authentication for one marketplace's source. */
+  authenticate(marketplace: Marketplace): Promise<void>;
+  /** The general repository accounts menu. */
+  accounts(): Promise<void>;
 }
 
 function summary(result: ExecutionResult) {
@@ -42,6 +46,12 @@ export class MarketplaceManager {
       case 'remove': await this.remove(this.scope(scope), this.required(name)); break;
       case 'ref': await this.changeRef(this.scope(scope), this.required(name)); break;
       case 'copy': await this.copy(this.scope(scope), this.required(name)); break;
+      case 'auth': {
+        const marketplace: Marketplace = this.scope(scope) === 'user' ? await this.registration(this.required(name)) : { ...await this.declaration(this.required(name)) };
+        await this.host.authenticate(marketplace);
+        break;
+      }
+      case 'accounts': await this.host.accounts(); break;
     }
   }
 

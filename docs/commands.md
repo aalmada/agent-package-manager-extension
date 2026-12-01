@@ -16,7 +16,7 @@ Every extension command starts with **APM:** in the Command Palette (**View** > 
 | **APM: Install or Upgrade CLI** | Install or upgrade the APM CLI. See [Set up the APM CLI](getting-started.md#set-up-the-apm-cli). | **Install APM CLI** in the APM view; **Update APM** in compatibility notifications | Always |
 | **APM: Run Doctor** | Run `apm doctor` and open the health check in a read-only document. | **Run Doctor** in error notifications | Always |
 | **APM: Sign in to GitHub** | Authorize a GitHub account through VS Code Accounts. See [Private repositories](private-repositories.md). | Authentication error notifications | Always |
-| **APM: Manage Repository Accounts** | Connect accounts, add tokens, approve hosts, or remove repository credentials. | Authentication error notifications | Always |
+| **APM: Manage Repository Accounts** | Connect accounts, add tokens, approve hosts, or remove repository credentials. | Authentication error notifications, **Repository accounts** on the package browser's **Marketplaces** page | Always |
 
 ### Projects
 
