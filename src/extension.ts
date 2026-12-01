@@ -10,6 +10,7 @@ import type { DependencyTreeView, Message, Mode, PackageSection, State } from '.
 import { inScope, isSameScope, parseMessage, scopeKey, scopeLabel } from './protocol';
 import { SettingsSync } from './config/sync';
 import { describeMarketplaces } from './config/marketplaceRows';
+import { catalogDiagnosis, catalogReport } from './apm/catalogDiagnostics';
 import { MarketplaceManager } from './marketplaceManager';
 import { webviewHtml } from './views/html';
 import { filterTokens, withStatus, withToken, type Ordering } from './webview/filter';
@@ -397,14 +398,20 @@ class ApmExtension implements vscode.Disposable {
     const { marketplace, scope, projectPath } = recovery;
     const config = this.state.marketplaceConfig;
     const row = (scope === 'project' ? config?.project?.entries : config?.user)?.find(item => item.name === marketplace.name);
+    const diagnosis = catalogDiagnosis(message);
     const actions = [
-      ...(row?.auth && row.auth.status !== 'host' ? ['Check access'] : []),
-      ...(row?.auth ? [row.auth.status === 'host' ? 'Approve host' : 'Manage authentication'] : []),
+      'Show catalog report',
+      ...(diagnosis.authenticationRelevant && row?.auth && row.auth.status !== 'host' ? ['Check access'] : []),
+      ...(diagnosis.authenticationRelevant && row?.auth ? [row.auth.status === 'host' ? 'Approve host' : 'Manage authentication'] : []),
       'Review marketplace', 'Show APM Output'
     ];
     void Promise.resolve(vscode.window.showErrorMessage(message, ...actions)).then(async choice => {
       if (!choice) return;
       if (choice === 'Show APM Output') { this.output.show(); return; }
+      if (choice === 'Show catalog report') {
+        await this.showTextResult(`Marketplace catalog: ${marketplace.name}`, catalogReport(marketplace, scope, projectPath, message));
+        return;
+      }
       if (scope === 'project' && this.marketplaceProject()?.path !== projectPath) {
         throw new Error('The selected project changed. Select the original project and refresh before reviewing this marketplace.');
       }

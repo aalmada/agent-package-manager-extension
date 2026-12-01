@@ -704,7 +704,7 @@ test('marketplace catalog errors offer scoped recovery and keep the original rep
   Object.getPrototypeOf(host.extension).notifyRefresh.call(host.extension);
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(checked, marketplace);
-  assert.deepEqual(host.errorActions[0], ['Check access', 'Manage authentication', 'Review marketplace', 'Show APM Output']);
+  assert.deepEqual(host.errorActions[0], ['Show catalog report', 'Check access', 'Manage authentication', 'Review marketplace', 'Show APM Output']);
 
   const changed = harness({ errorChoice: 'Check access' });
   changed.extension.state.marketplaceConfig = host.extension.state.marketplaceConfig;
@@ -716,6 +716,29 @@ test('marketplace catalog errors offer scoped recovery and keep the original rep
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(ran, false);
   assert.match(changed.errors.at(-1)!, /selected project changed/i);
+});
+
+test('catalog recovery shows a read-only report and only evidence-relevant actions', async () => {
+  const marketplace: Marketplace = { name: 'team', source: 'org/team', ref: 'release' };
+  const scenarios = [
+    { error: "team: fatal: couldn't find remote ref release", finding: 'Possible invalid Git ref' },
+    { error: 'team: Invalid marketplace manifest JSON: Unexpected token', finding: 'Malformed marketplace catalog' },
+    { error: 'team: network unavailable', finding: 'Cause not established' }
+  ];
+  for (const { error, finding } of scenarios) {
+    const host = harness({ errorChoice: 'Show catalog report' });
+    host.extension.state.marketplaceConfig = { user: [{ name: 'team', source: 'org/team',
+      auth: { status: 'none', repository: 'https://github.com/org/team', provider: 'github', github: true } }] };
+    host.extension.state.errors = [error];
+    Reflect.get(host.extension, 'marketplaceRecovery').set(error, { marketplace, scope: 'user' });
+    Object.getPrototypeOf(host.extension).notifyRefresh.call(host.extension);
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(host.errorActions[0], ['Show catalog report', 'Review marketplace', 'Show APM Output']);
+    assert.match(host.previews[0].content, new RegExp(finding));
+    assert.match(host.previews[0].content, /Source: org\/team\nRef: release/);
+    assert.ok(host.previews[0].content.includes(error));
+    assert.match(host.previews[0].content, /does not run a new/);
+  }
 });
 
 test('checking marketplace access updates matching rows without refreshing catalogs', async () => {

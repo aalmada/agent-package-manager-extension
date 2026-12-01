@@ -14,6 +14,7 @@ Error notifications offer only the actions relevant to the error:
 | **Explain Policy** | Explains the package's effective executable policy. |
 | **Show Targets** | Lists the deployment targets APM resolves. See [Deployment targets](projects.md#deployment-targets). |
 | **Retry** | Repeats the original operation in its original scope. Changes ask for confirmation again. |
+| **Show catalog report** | Opens the marketplace's existing catalog error and suggested next steps in a read-only document. |
 
 ## Output and diagnostics
 
@@ -42,7 +43,7 @@ Package lists support the CLI's Unicode and ASCII tables. Malformed rows and tru
 
 ## No marketplace.json found
 
-A private repository can return this misleading error when access is missing.
+A private repository can return this misleading error when access is missing. **Show catalog report** groups recognizable errors as possible access problems, missing or malformed manifests, or invalid refs; an unrecognized error stays unclassified. The report does not perform new checks.
 
 1. For a marketplace catalog error, use **Check access** or **Manage authentication** in the notification. Unknown hosts offer **Approve host** instead. The access check uses the repository API and does not verify the catalog or ref.
 2. Choose **Review marketplace** to open the Marketplaces page and inspect its source and ref, or change its ref. See [Marketplaces](marketplaces.md).

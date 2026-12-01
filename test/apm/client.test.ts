@@ -145,6 +145,7 @@ test('cached-only catalogs never run APM and report missing or malformed snapsho
     const malformed = await client.getCatalog([marketplace], { cachedOnly: true });
     assert.equal(malformed.items.length, 0);
     assert.equal(malformed.errors.length, 1);
+    assert.match(malformed.errors[0], /Invalid marketplace manifest JSON/);
     assert.match(malformed.errors[0], /^remote:/);
   } finally { await rm(home, { recursive: true, force: true }); }
 });

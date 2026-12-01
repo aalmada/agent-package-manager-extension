@@ -161,7 +161,11 @@ function cacheRoot(home: string): string {
   return platform() === 'darwin' ? join(home, 'Library', 'Caches', 'apm') : join(home, '.cache', 'apm');
 }
 function parseManifest(text: string): Record<string, unknown> {
-  return marketplaceData(text, 'plugins', 'Marketplace manifest has no plugins array.').data;
+  try { return marketplaceData(text, 'plugins', 'Marketplace manifest has no plugins array.').data; }
+  catch (error) {
+    if (error instanceof SyntaxError) throw new Error(`Invalid marketplace manifest JSON: ${error.message}`, { cause: error });
+    throw error;
+  }
 }
 
 export async function readBareFile(path: string, ref: string, filename: string): Promise<string | undefined> {
