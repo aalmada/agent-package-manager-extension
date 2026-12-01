@@ -13,13 +13,14 @@ Packages and marketplaces can live in private repositories on GitHub.com, GitHub
 
 Sign-in is requested only after an explicit action. Background refresh never prompts for sign-in or consent.
 
-**APM: Manage Repository Accounts** offers four actions:
+**APM: Manage Repository Accounts** offers these actions:
 
 | Action | What it does |
 | --- | --- |
 | **Connect GitHub account** | Binds a GitHub account from VS Code Accounts to a repository after verifying its access. |
 | **Add repository token** | Stores a repository-scoped personal access token after verifying its access. |
 | **Approve repository host** | Approves the HTTPS origin of a GitHub Enterprise, GitLab, or Azure DevOps host and chooses its provider type. |
+| **Manage approved hosts** | Lists built-in and custom hosts and lets you revoke a custom host's approval. |
 | **Remove repository authentication** | Disconnects a repository and deletes its owned token. |
 
 When connecting an account or token, choose a repository from the list or **Enter another repository...**. The list includes configured marketplaces, known repositories, and the remote dependencies in the selected scope; local lockfile entries are not included. It is built locally, without checking access, until you choose a credential.
@@ -47,6 +48,8 @@ Grant organization SSO access where your organization requires it.
 ## Enterprise and self-managed hosts
 
 Approve a host before adding credentials for it: choose **Approve repository host**, enter its HTTPS origin without a path, and choose its provider (`github`, `gitlab`, or `azure`). Existing SSH aliases are not treated as HTTPS API hosts.
+
+Choose **Manage approved hosts** in **APM: Manage Repository Accounts** or under **Repository accounts** on the Marketplaces page to review hosts and revoke a custom approval. Built-in hosts cannot be revoked. Revoking prevents the extension from using credentials on that host but retains its saved bindings and tokens; approving the same host and provider again makes them available. Remove repository authentication before revoking if you also want to delete its saved token. This does not change APM's own Git or SSH authentication.
 
 Other Git hosts keep working through the CLI and SSH, but the extension cannot browse their remote contents.
 

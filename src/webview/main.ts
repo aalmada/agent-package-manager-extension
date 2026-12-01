@@ -624,7 +624,7 @@ function renderMarketplaces(content: HTMLElement) {
   add.id = 'marketplace-add'; add.disabled = state.busy || !state.trusted;
   const accounts = button('Repository accounts', () => marketplaceSend('accounts'), 'secondary');
   accounts.id = 'marketplace-accounts'; accounts.disabled = state.busy || !state.trusted;
-  attachTooltip(accounts, 'Connect GitHub accounts, add repository tokens, approve hosts, or remove saved authentication.');
+  attachTooltip(accounts, 'Connect GitHub accounts, add repository tokens, manage approved hosts, or remove saved authentication.');
   const refresh = iconButton('Refresh marketplaces', 'refresh', () => send({ type: 'refresh' }));
   refresh.id = 'gallery-refresh'; refresh.disabled = state.busy;
   head.append(titles, add, accounts, refresh);

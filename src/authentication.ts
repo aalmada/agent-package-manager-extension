@@ -105,8 +105,9 @@ export class RepositoryAuthentication implements vscode.Disposable {
   hosts(): readonly RepositoryHost[] {
     return repositoryHosts(this.context.globalState.get<RepositoryHost[]>(`${this.namespace}.hosts`, []));
   }
+  private storedBindings(): Binding[] { return this.context.globalState.get<Binding[]>(`${this.namespace}.bindings`, []); }
   private bindings(): Binding[] {
-    return this.context.globalState.get<Binding[]>(`${this.namespace}.bindings`, []).filter(binding =>
+    return this.storedBindings().filter(binding =>
       repositoryFromSource(`${binding.repository.origin}/${binding.repository.path}`, this.hosts())?.provider === binding.repository.provider);
   }
   knownRepositories(): readonly Repository[] { return this.bindings().map(binding => ({ ...binding.repository })); }
@@ -115,7 +116,7 @@ export class RepositoryAuthentication implements vscode.Disposable {
     if (signal?.aborted || this.disposed || generation !== this.revision) throw new Error('Repository authentication cancelled or changed. Retry the operation.');
   }
   private async save(binding: Binding): Promise<void> {
-    const bindings = this.bindings().filter(item => repositoryKey(item.repository) !== repositoryKey(binding.repository));
+    const bindings = this.storedBindings().filter(item => repositoryKey(item.repository) !== repositoryKey(binding.repository));
     await this.context.globalState.update(`${this.namespace}.bindings`, [...bindings, binding]);
   }
   private validate(repository: Repository): void {
@@ -318,7 +319,7 @@ export class RepositoryAuthentication implements vscode.Disposable {
   async manage(preferred?: Repository, dependencyRoot?: string): Promise<void> {
     trust();
     const action = await vscode.window.showQuickPick([
-      'Connect GitHub account', 'Add repository token', 'Approve repository host', 'Remove repository authentication'
+      'Connect GitHub account', 'Add repository token', 'Approve repository host', 'Manage approved hosts', 'Remove repository authentication'
     ], { title: 'APM Repository Authentication' });
     if (!action) return;
     if (action === 'Approve repository host') {
@@ -326,6 +327,7 @@ export class RepositoryAuthentication implements vscode.Disposable {
       if (origin) await this.approveHost(origin);
       return;
     }
+    if (action === 'Manage approved hosts') { await this.manageHosts(); return; }
     if (action === 'Remove repository authentication') {
       const binding = await vscode.window.showQuickPick(this.bindings().map(item => ({ label: `${item.repository.origin}/${item.repository.path}`, binding: item })),
         { title: 'Disconnect repository (does not sign out of VS Code Accounts)' });
@@ -418,12 +420,35 @@ export class RepositoryAuthentication implements vscode.Disposable {
     this.invalidate();
   }
 
+  private async manageHosts(): Promise<void> {
+    trust();
+    const generation = this.revision;
+    const builtIn = new Set(repositoryHosts().map(host => host.origin));
+    const choice = await vscode.window.showQuickPick(this.hosts().map(host => ({
+      label: host.origin, description: `${host.provider}${builtIn.has(host.origin) ? ' · built-in' : ' · approved'}`, host,
+      builtin: builtIn.has(host.origin)
+    })), { title: 'Approved repository hosts', placeHolder: 'Select a custom host to revoke its approval.' });
+    if (!choice) return;
+    this.check(generation);
+    if (choice.builtin) {
+      await vscode.window.showInformationMessage('Built-in repository hosts cannot be revoked.');
+      return;
+    }
+    const action = await vscode.window.showWarningMessage(
+      `Revoke approval for ${choice.host.origin}? The extension will stop using credentials for this host. Saved bindings and tokens remain and will be usable if it is approved again.`,
+      'Revoke approval');
+    if (action !== 'Revoke approval') return;
+    this.check(generation);
+    await this.context.globalState.update(`${this.namespace}.hosts`, this.hosts().filter(host => host.origin !== choice.host.origin));
+    this.invalidate();
+  }
+
   private async disconnect(repository: Repository): Promise<void> {
     trust();
     const binding = this.bindings().find(item => repositoryKey(item.repository) === repositoryKey(repository));
     if (!binding) return;
     if (binding.secret) await this.context.secrets.delete(binding.secret);
-    await this.context.globalState.update(`${this.namespace}.bindings`, this.bindings().filter(item => repositoryKey(item.repository) !== repositoryKey(repository)));
+    await this.context.globalState.update(`${this.namespace}.bindings`, this.storedBindings().filter(item => repositoryKey(item.repository) !== repositoryKey(repository)));
     this.invalidate();
   }
 

@@ -26,7 +26,7 @@ function harness() {
     respond: (() => new Response('', { status: 404 })) as (url: string, headers: Headers) => Response,
     picks: [] as (string | undefined)[], inputs: [] as string[], sessionWait: undefined as Promise<void> | undefined,
     registered: [] as Marketplace[],
-    shownChoices: [] as string[][], warnings: [] as string[]
+    shownChoices: [] as string[][], warnings: [] as string[], warningChoice: undefined as string | undefined
   };
   const calls: { provider: string; options: { silent?: boolean; account?: { id: string }; createIfNone?: boolean } }[] = [];
   const requests: { url: string; headers: Headers; options: RequestInit }[] = [];
@@ -73,7 +73,7 @@ function harness() {
         },
         showInputBox: async () => state.inputs.shift(),
         showInformationMessage: async () => undefined,
-        showWarningMessage: async (message: string) => { state.warnings.push(message); }
+        showWarningMessage: async (message: string) => { state.warnings.push(message); return state.warningChoice; }
       }
     } : nodeRequire(id),
     fetch: async (url: string, options: RequestInit) => {
@@ -354,6 +354,39 @@ test('marketplace on an unapproved host approves only that origin', async () => 
   same(await host.auth.marketplaceAuthentication({ name: 'team', source: 'https://git.example.test/team/catalog' }),
     { status: 'none', repository: 'https://git.example.test/team/catalog', provider: 'gitlab', github: false });
   assert.equal(host.requests.length, 0);
+});
+
+test('custom host approval can be reviewed and revoked without losing dormant credentials', async () => {
+  const host = harness();
+  const marketplace = { name: 'team', source: 'https://git.example.test/team/catalog' };
+  host.state.picks.push('gitlab');
+  await host.auth.manageMarketplace(marketplace);
+  host.state.respond = (_url, headers) => new Response('', { status: headers.has('PRIVATE-TOKEN') || headers.has('Authorization') ? 200 : 404 });
+  host.state.picks.push('Add repository token');
+  host.state.inputs.push('custom-token');
+  await host.auth.manageMarketplace(marketplace);
+  host.state.picks.push('Manage approved hosts', 'https://github.com');
+  await host.auth.manage();
+  assert.ok(host.auth.hosts().some(item => item.origin === 'https://github.com'), 'Built-in hosts remain available');
+  host.state.picks.push('Manage approved hosts', 'https://git.example.test');
+  await host.auth.manage();
+  assert.ok(host.auth.hosts().some(item => item.origin === 'https://git.example.test'), 'Cancellation keeps approval');
+  host.state.warningChoice = 'Revoke approval';
+  host.state.picks.push('Manage approved hosts', 'https://git.example.test');
+  await host.auth.manage();
+  assert.match(host.state.warnings.at(-1)!, /bindings and tokens remain/);
+  assert.equal((await host.auth.marketplaceAuthentication(marketplace))?.status, 'host');
+  const requests = host.requests.length;
+  await assert.rejects(host.auth.credentials([{ origin: 'https://git.example.test', path: 'team/catalog', provider: 'gitlab' }]), /approved repository host/);
+  assert.equal(host.requests.length, requests);
+  assert.equal(host.secrets.size, 1);
+  host.state.picks.push('Add repository token');
+  host.state.inputs.push('other-token');
+  await host.auth.manage(repo('other'));
+  host.state.picks.push('gitlab');
+  await host.auth.manageMarketplace(marketplace);
+  assert.equal((await host.auth.marketplaceAuthentication(marketplace))?.status, 'token');
+  assert.equal(host.secrets.size, 2);
 });
 
 test('private marketplace credentials rotate on expiry and recover after reauthorization', async () => {
