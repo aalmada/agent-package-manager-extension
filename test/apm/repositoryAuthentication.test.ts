@@ -25,8 +25,8 @@ function harness() {
     tokens: new Map([['one', 'token-one'], ['two', 'token-two']]), providerError: undefined as Error | undefined,
     respond: (() => new Response('', { status: 404 })) as (url: string, headers: Headers) => Response,
     picks: [] as (string | undefined)[], inputs: [] as string[], sessionWait: undefined as Promise<void> | undefined,
-    marketplaceSettings: [] as string[], registered: [] as Marketplace[], workspaceRoot: undefined as string | undefined,
-    shownChoices: [] as string[][], warnings: [] as string[]
+    registered: [] as Marketplace[],
+    shownChoices: [] as string[][], warnings: [] as string[], warningChoice: undefined as string | undefined
   };
   const calls: { provider: string; options: { silent?: boolean; account?: { id: string }; createIfNone?: boolean } }[] = [];
   const requests: { url: string; headers: Headers; options: RequestInit }[] = [];
@@ -44,7 +44,7 @@ function harness() {
   };
   const module = { exports: {} };
   runInNewContext(source, {
-    module, exports: module.exports, URL, Headers, Buffer, Date,
+    module, exports: module.exports, URL, Headers, Buffer, Date, AbortSignal,
     require: (id: string) => id === 'vscode' ? {
       EventEmitter: class {
         listeners = new Set<() => void>();
@@ -73,7 +73,7 @@ function harness() {
         },
         showInputBox: async () => state.inputs.shift(),
         showInformationMessage: async () => undefined,
-        showWarningMessage: async (message: string) => { state.warnings.push(message); }
+        showWarningMessage: async (message: string) => { state.warnings.push(message); return state.warningChoice; }
       }
     } : nodeRequire(id),
     fetch: async (url: string, options: RequestInit) => {
@@ -84,7 +84,7 @@ function harness() {
   });
   const api = module.exports as Api;
   const auth = new api.RepositoryAuthentication(context as unknown as ConstructorParameters<Api['RepositoryAuthentication']>[0],
-    async () => ({ settings: state.marketplaceSettings, registered: state.registered, workspaceRoot: state.workspaceRoot }));
+    async () => ({ marketplaces: state.registered }));
   return { api, auth, state, calls, requests, values, secrets, context };
 }
 
@@ -185,18 +185,17 @@ test('a definitively private repository skips repeated anonymous probes but rech
   assert.equal(host.requests.length, 4);
 });
 
-test('repository picker offers configured and registered marketplaces and known repositories without network discovery', async () => {
+test('repository picker offers registered and project marketplaces and known repositories without network discovery', async () => {
   const host = harness();
   host.state.respond = (_url, headers) => new Response('', { status: headers.has('Authorization') ? 200 : 404 });
   await host.auth.credentials([repo('known')]);
   host.requests.length = 0;
-  host.state.marketplaceSettings = [
-    'private=NTT-EMEAL-COPILOT-IBIOL/sdlc-plugins#main', 'org/catalog', '/tmp/local-marketplace',
-    'https://example.test/marketplace.json', 'https://user@example.com/invalid'
-  ];
   host.state.registered = [
     { name: 'catalog', source: 'https://github.com/org/catalog.git' },
-    { name: 'other', source: 'org/other' }
+    { name: 'other', source: 'org/other' },
+    { name: 'json', source: 'https://example.test/marketplace.json' },
+    { name: 'private', source: 'https://github.com/NTT-EMEAL-COPILOT-IBIOL/sdlc-plugins', ref: 'main', projectDeclared: true },
+    { name: 'local', source: '/tmp/local-marketplace', projectDeclared: true }
   ];
   host.state.picks.push('Connect GitHub account', 'https://github.com/NTT-EMEAL-COPILOT-IBIOL/sdlc-plugins');
   await host.auth.manage();
@@ -207,14 +206,13 @@ test('repository picker offers configured and registered marketplaces and known 
   ]);
   assert.equal(host.requests.length, 1, 'Only the chosen credential is probed');
   assert.equal(host.requests[0].url, 'https://api.github.com/repos/NTT-EMEAL-COPILOT-IBIOL/sdlc-plugins');
-  assert.equal(host.state.warnings.length, 1);
-  assert.ok(host.state.warnings.every(message => !message.includes('user@')));
+  assert.equal(host.state.warnings.length, 0);
   assert.equal(host.state.inputs.length, 0);
 });
 
 test('repository picker cancellation never requests credentials or probes access', async () => {
   const host = harness();
-  host.state.marketplaceSettings = ['org/catalog'];
+  host.state.registered = [{ name: 'catalog', source: 'org/catalog' }];
   host.state.picks.push('Add repository token', undefined);
   await host.auth.manage();
   assert.equal(host.requests.length, 0);
@@ -261,6 +259,134 @@ test('repository picker supports tokens for registered non-GitHub marketplaces',
   assert.equal(host.requests.length, 1);
   assert.equal(host.requests[0].url, 'https://gitlab.com/api/v4/projects/group%2Fcatalog');
   assert.equal(host.secrets.size, 1);
+});
+
+/** Compares values created in the module's separate realm. */
+const same = (actual: unknown, expected: unknown) => assert.equal(JSON.stringify(actual), JSON.stringify(expected));
+
+test('marketplace authentication status reads local bindings without network or secrets', async () => {
+  const host = harness();
+  const status = (source: string) => host.auth.marketplaceAuthentication({ name: 'm', source });
+  same(await status('org/catalog'), { status: 'none', repository: 'https://github.com/org/catalog', provider: 'github', github: true });
+  same(await status('https://gitlab.com/group/catalog'), { status: 'none', repository: 'https://gitlab.com/group/catalog', provider: 'gitlab', github: false });
+  same(await status('git@git.example.test:team/catalog.git'), { status: 'host', host: 'https://git.example.test' });
+  same(await status('git.example.test/team/catalog'), { status: 'host', host: 'https://git.example.test' });
+  assert.equal(await status('https://example.test/marketplace.json'), undefined);
+  assert.equal(await status('/tmp/local-marketplace'), undefined);
+  assert.equal(await status('https://user:secret@git.example.test/team/catalog'), undefined);
+  host.state.respond = (_url, headers) => new Response('', { status: headers.has('Authorization') ? 200 : 404 });
+  host.state.picks.push('Connect GitHub account');
+  await host.auth.manage(repo('catalog'));
+  host.state.picks.push('Add repository token');
+  host.state.inputs.push('pat');
+  await host.auth.manage(repo('tokened'));
+  const requests = host.requests.length;
+  same(await status('org/catalog'), { status: 'account', repository: 'https://github.com/org/catalog', provider: 'github', account: 'One' });
+  same(await status('https://github.com/org/tokened.git'), { status: 'token', repository: 'https://github.com/org/tokened', provider: 'github', github: true });
+  assert.equal(host.requests.length, requests);
+});
+
+test('explicit marketplace access checks probe fresh access without prompting or CLI fallback', async () => {
+  const host = harness();
+  const marketplace = { name: 'team', source: 'org/team' };
+  host.state.respond = () => new Response('', { status: 200 });
+  assert.match(await host.auth.checkMarketplaceAccess(marketplace), /anonymous/);
+  assert.match(await host.auth.checkMarketplaceAccess(marketplace), /anonymous/);
+  const anonymous = await host.auth.marketplaceAuthentication(marketplace);
+  assert.ok(anonymous && anonymous.status !== 'host' && anonymous.checked?.via === 'anonymous');
+  assert.equal(host.requests.length, 2);
+  host.state.respond = (_url, headers) => new Response('', { status: headers.get('Authorization') === 'Bearer token-two' ? 200 : 404 });
+  assert.match(await host.auth.checkMarketplaceAccess(marketplace), /account: Two/);
+  const checked = await host.auth.marketplaceAuthentication(marketplace);
+  assert.ok(checked && checked.status === 'none' && checked.checked?.via === 'account: Two');
+  assert.equal(host.auth.knownRepositories().length, 0, 'Checking access must not save an account binding');
+  assert.ok(host.calls.every(call => call.options.silent && !call.options.createIfNone));
+  host.auth.invalidate();
+  const invalidated = await host.auth.marketplaceAuthentication(marketplace);
+  assert.ok(invalidated && invalidated.status !== 'host' && !invalidated.checked);
+  await host.auth.checkMarketplaceAccess(marketplace);
+  host.state.tokens.clear();
+  await assert.rejects(host.auth.checkMarketplaceAccess(marketplace), /No authorized account/);
+  const failed = await host.auth.marketplaceAuthentication(marketplace);
+  assert.ok(failed && failed.status !== 'host' && !failed.checked);
+  await assert.rejects(host.auth.checkMarketplaceAccess({ name: 'external', source: 'https://unknown.example/org/team' }), /Approve/);
+  await assert.rejects(host.auth.checkMarketplaceAccess({ name: 'local', source: '/tmp/catalog' }), /supported repository/);
+  host.state.trusted = false;
+  await assert.rejects(host.auth.checkMarketplaceAccess(marketplace), /Trust/);
+});
+
+test('checking marketplace access does not replace a saved account when another account succeeds', async () => {
+  const host = harness();
+  const marketplace = { name: 'team', source: 'org/team' };
+  host.state.respond = (_url, headers) => new Response('', { status: headers.get('Authorization') === 'Bearer token-one' ? 200 : 404 });
+  host.state.picks.push('Connect GitHub account');
+  await host.auth.manageMarketplace(marketplace);
+  host.state.respond = (_url, headers) => new Response('', { status: headers.get('Authorization') === 'Bearer token-two' ? 200 : 404 });
+  assert.match(await host.auth.checkMarketplaceAccess(marketplace), /account: Two/);
+  const status = await host.auth.marketplaceAuthentication(marketplace);
+  assert.ok(status && status.status === 'account' && status.account === 'One' && status.checked?.via === 'account: Two');
+});
+
+test('marketplace authentication offers repository-specific actions and removes only its binding', async () => {
+  const host = harness();
+  host.state.respond = (_url, headers) => new Response('', { status: headers.has('Authorization') || headers.has('PRIVATE-TOKEN') ? 200 : 404 });
+  host.state.picks.push('Add repository token');
+  host.state.inputs.push('pat');
+  await host.auth.manageMarketplace({ name: 'gitlab', source: 'https://gitlab.com/group/catalog' });
+  assert.deepEqual(host.state.shownChoices[0], ['Add repository token']);
+  assert.equal(host.secrets.size, 1);
+  host.state.picks.push('Connect GitHub account');
+  await host.auth.manageMarketplace({ name: 'other', source: 'org/other' });
+  host.state.picks.push('Remove saved authentication');
+  await host.auth.manageMarketplace({ name: 'gitlab', source: 'https://gitlab.com/group/catalog' });
+  assert.deepEqual(host.state.shownChoices.at(-1), ['Add repository token', 'Remove saved authentication']);
+  assert.equal(host.secrets.size, 0);
+  same(host.auth.knownRepositories().map(item => `${item.origin}/${item.path}`), ['https://github.com/org/other']);
+  await assert.rejects(host.auth.manageMarketplace({ name: 'local', source: '/tmp/local-marketplace' }), /without repository authentication/);
+});
+
+test('marketplace on an unapproved host approves only that origin', async () => {
+  const host = harness();
+  host.state.picks.push('gitlab');
+  await host.auth.manageMarketplace({ name: 'team', source: 'https://git.example.test/team/catalog' });
+  assert.deepEqual(host.state.shownChoices[0], ['github', 'gitlab', 'azure']);
+  same(host.auth.hosts().at(-1), { origin: 'https://git.example.test', provider: 'gitlab' });
+  same(await host.auth.marketplaceAuthentication({ name: 'team', source: 'https://git.example.test/team/catalog' }),
+    { status: 'none', repository: 'https://git.example.test/team/catalog', provider: 'gitlab', github: false });
+  assert.equal(host.requests.length, 0);
+});
+
+test('custom host approval can be reviewed and revoked without losing dormant credentials', async () => {
+  const host = harness();
+  const marketplace = { name: 'team', source: 'https://git.example.test/team/catalog' };
+  host.state.picks.push('gitlab');
+  await host.auth.manageMarketplace(marketplace);
+  host.state.respond = (_url, headers) => new Response('', { status: headers.has('PRIVATE-TOKEN') || headers.has('Authorization') ? 200 : 404 });
+  host.state.picks.push('Add repository token');
+  host.state.inputs.push('custom-token');
+  await host.auth.manageMarketplace(marketplace);
+  host.state.picks.push('Manage approved hosts', 'https://github.com');
+  await host.auth.manage();
+  assert.ok(host.auth.hosts().some(item => item.origin === 'https://github.com'), 'Built-in hosts remain available');
+  host.state.picks.push('Manage approved hosts', 'https://git.example.test');
+  await host.auth.manage();
+  assert.ok(host.auth.hosts().some(item => item.origin === 'https://git.example.test'), 'Cancellation keeps approval');
+  host.state.warningChoice = 'Revoke approval';
+  host.state.picks.push('Manage approved hosts', 'https://git.example.test');
+  await host.auth.manage();
+  assert.match(host.state.warnings.at(-1)!, /bindings and tokens remain/);
+  assert.equal((await host.auth.marketplaceAuthentication(marketplace))?.status, 'host');
+  const requests = host.requests.length;
+  await assert.rejects(host.auth.credentials([{ origin: 'https://git.example.test', path: 'team/catalog', provider: 'gitlab' }]), /approved repository host/);
+  assert.equal(host.requests.length, requests);
+  assert.equal(host.secrets.size, 1);
+  host.state.picks.push('Add repository token');
+  host.state.inputs.push('other-token');
+  await host.auth.manage(repo('other'));
+  host.state.picks.push('gitlab');
+  await host.auth.manageMarketplace(marketplace);
+  assert.equal((await host.auth.marketplaceAuthentication(marketplace))?.status, 'token');
+  assert.equal(host.secrets.size, 2);
 });
 
 test('private marketplace credentials rotate on expiry and recover after reauthorization', async () => {

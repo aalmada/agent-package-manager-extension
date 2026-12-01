@@ -71,7 +71,7 @@ interface Harness {
 
 function harness(options: { failStart?: boolean; finishDuringStart?: boolean; trusted?: boolean; root?: string;
   cancelConfirmation?: boolean; onConfirmation?: () => Promise<void>;
-  errorChoice?: string;
+  errorChoice?: string; errorWait?: Promise<void>;
   inputs?: (string | undefined)[]; picks?: (number | number[] | undefined)[]; scriptsEnabled?: boolean; token?: string;
   installed?: PackageItem[];
   marketplaces?: Marketplace[];
@@ -149,6 +149,7 @@ function harness(options: { failStart?: boolean; finishDuringStart?: boolean; tr
         assert.ok(actions.every(action => typeof action === 'string'), 'Errors must be non-modal notifications');
         errors.push(message);
         errorActions.push(actions.filter((action): action is string => typeof action === 'string'));
+        await options.errorWait;
         return options.errorChoice;
       },
       createQuickPick: () => {
@@ -200,7 +201,7 @@ function harness(options: { failStart?: boolean; finishDuringStart?: boolean; tr
       { kind: 'global', label: 'Global (user)', path: '/home/test/.apm' }
     ] },
     nativeOperations: new Set(), results: new Map(), search: '', refreshNotices: new Set(), readmeNotices: new Set(),
-    catalogSnapshots: new Map(), updateSnapshots: new Map(), probeSnapshots: new Map(),
+    catalogSnapshots: new Map(), marketplaceRecovery: new Map(), updateSnapshots: new Map(), probeSnapshots: new Map(),
     authentication: { invalidate() {}, hosts: () => [], accessPass: () => ({ generation: 0, selections: new Map() }) },
     settingsSync: { retry() {} },
     commandEnvironment: async () => options.token ? { GITHUB_APM_PAT: options.token } : {},
@@ -448,15 +449,12 @@ test('automatic update checks are scoped, bounded and never reuse results for ch
   assert.equal(calls, 4);
 });
 
-test('sign-in clears failed marketplace settings and refreshes the browser', async () => {
+test('sign-in refreshes the browser', async () => {
   const host = harness({ token: 'opaque-account-credential' });
   const calls: string[] = [];
-  Reflect.set(host.extension, 'settingsSync', {
-    retry: () => { calls.push('retry'); }
-  });
   Reflect.set(host.extension, 'refresh', async () => { calls.push('refresh'); });
   await host.extension.signIn();
-  assert.deepEqual(calls, ['retry', 'refresh']);
+  assert.deepEqual(calls, ['refresh']);
 });
 
 test('catalog refresh cannot overlap registry mutations', async () => {
@@ -611,6 +609,9 @@ test('refresh publishes cached catalogs, individual marketplaces, installations 
     await refresh;
     assert.equal(host.extension.state.installed.find(item => item.scope?.kind === 'global')?.updateStale, true);
     assert.ok(host.extension.state.errors.some(error => error.includes('two: network unavailable')));
+    const recovery: Map<string, { marketplace: Marketplace; scope: string }> = Reflect.get(host.extension, 'marketplaceRecovery');
+    assert.equal(recovery.get('two: network unavailable')?.marketplace.name, 'two');
+    assert.equal(recovery.get('two: network unavailable')?.scope, 'user');
     assert.ok(host.extension.state.errors.some(error => error.startsWith('Updates: Global')));
     assert.equal(host.extension.state.loading, undefined);
     assert.equal(host.extension.state.busy, false);
@@ -626,6 +627,246 @@ test('refresh publishes cached catalogs, individual marketplaces, installations 
     await refresh;
     host.extension.dispose();
     await rm(root, { recursive: true, force: true });
+  }
+});
+
+test('refresh enriches each installation from its scope-specific marketplace', async () => {
+  for (const [selectedKind, knownSources] of [
+    ['workspace', true], ['workspace', false], ['global', true], ['global', false]
+  ] as const) {
+    const root = await mkdtemp(join(tmpdir(), 'apm-scoped-catalog-'));
+    const host = harness({ root });
+    const prototype = Object.getPrototypeOf(host.extension);
+    const global = host.extension.state.scopes.find(scope => scope.kind === 'global')!;
+    const workspace = host.extension.state.scopes.find(scope => scope.path === root)!;
+    const selected = selectedKind === 'global' ? global : workspace;
+    const calls: string[] = [];
+    Reflect.set(host.extension, 'scope', () => selected);
+    host.extension.state.scopeKey = `${selected.kind}:${selected.path}`;
+    Reflect.set(host.extension, 'epoch', 0);
+    Reflect.set(host.extension, 'settingsSync', { sync: async () => {} });
+    Reflect.set(host.extension, 'broadcast', () => {});
+    Reflect.set(host.extension, 'client', (scope: Scope) => ({
+      home: root,
+      probe: async () => ({ version: '0.39.2', commands: [] }),
+      getMarketplaces: async () => [{ name: 'shared', source: 'https://github.com/acme/user' }],
+      getCatalog: async ([marketplace]: Marketplace[], options?: { cachedOnly?: boolean }) => {
+        if (!options?.cachedOnly) calls.push(marketplace.projectDeclared ? 'project' : 'user');
+        const project = marketplace.projectDeclared === true;
+        return { items: [{
+          id: 'shared::sample', name: 'sample', marketplace: 'shared', installed: false,
+          version: project ? '4.0.0' : '2.0.0',
+          ...(knownSources ? { sourceIdentity: project ? 'project-source' : 'user-source' } : {}),
+          description: project ? 'Project catalog' : 'User catalog'
+        }], errors: [] };
+      },
+      getInstalled: async () => [{
+        id: 'shared::sample', name: 'sample', marketplace: 'shared', version: '1.0.0', installed: true,
+        ...(knownSources ? { sourceIdentity: scope.kind === 'global' ? 'user-source' : 'project-source' } : {}),
+        updateStatus: 'unchecked'
+      }],
+      checkUpdates: async () => [{ package: 'sample', current: '1.0.0', latest: '-', status: 'unknown', source: 'apm outdated' }]
+    }));
+    try {
+      await writeFile(join(root, 'apm.yml'), 'marketplaces:\n  - name: shared\n    source: https://github.com/acme/project\n');
+      await prototype.doRefresh.call(host.extension);
+      const projectItem = host.extension.state.installed.find(item => item.scope?.kind === 'workspace')!;
+      const globalItem = host.extension.state.installed.find(item => item.scope?.kind === 'global')!;
+      assert.equal(projectItem.latestVersion, '4.0.0');
+      assert.equal(projectItem.description, 'Project catalog');
+      assert.equal(globalItem.latestVersion, '2.0.0');
+      assert.equal(globalItem.description, 'User catalog');
+      assert.equal(host.extension.state.catalog[0].version, selectedKind === 'workspace' ? '4.0.0' : '2.0.0');
+      assert.deepEqual(Array.from(host.extension.state.catalog[0].installations ?? [], item => item.scope?.kind), [selectedKind]);
+      assert.deepEqual(calls.sort(), ['project', 'user']);
+      const opened: PackageItem[] = [];
+      Reflect.set(host.extension, 'openPackageDetails', async (item: PackageItem) => { opened.push(item); });
+      await host.extension.handle({ type: 'details', id: 'shared::sample', scopeKey: `global:${global.path}` }, { mode: 'browser', extra: {} });
+      await host.extension.handle({ type: 'details', id: 'shared::sample', scopeKey: `workspace:${root}` }, { mode: 'browser', extra: {} });
+      assert.deepEqual(opened.map(item => [item.scope?.kind, item.description]), [['global', 'User catalog'], ['workspace', 'Project catalog']]);
+    } finally { host.extension.dispose(); await rm(root, { recursive: true, force: true }); }
+  }
+});
+
+test('invalid project marketplaces leave the project catalog unavailable without blocking global scans', async () => {
+  for (const manifest of ['marketplaces: invalid\n', 'marketplaces: [\n']) {
+    const root = await mkdtemp(join(tmpdir(), 'apm-invalid-catalog-'));
+    const host = harness({ root });
+    const prototype = Object.getPrototypeOf(host.extension);
+    const reads: string[] = [], catalogs: string[] = [];
+    Reflect.set(host.extension, 'epoch', 0);
+    Reflect.set(host.extension, 'settingsSync', { sync: async () => {} });
+    Reflect.set(host.extension, 'broadcast', () => {});
+    Reflect.set(host.extension, 'client', (scope: Scope) => ({
+      home: root,
+      probe: async () => ({ version: '0.39.2', commands: [] }),
+      getMarketplaces: async () => [{ name: 'shared', source: 'https://github.com/acme/user' }],
+      getCatalog: async ([marketplace]: Marketplace[], options?: { cachedOnly?: boolean }) => {
+        if (!options?.cachedOnly) catalogs.push(marketplace.source);
+        return { items: [{ id: 'shared::sample', name: 'sample', marketplace: 'shared', version: '2.0.0',
+          description: 'User catalog', installed: false }], errors: [] };
+      },
+      getInstalled: async () => {
+        reads.push(scope.kind);
+        return [{ id: 'shared::sample', name: 'sample', marketplace: 'shared', version: '1.0.0', installed: true }];
+      },
+      checkUpdates: async () => {
+        if (scope.kind === 'workspace') throw new Error('Invalid project manifest');
+        return [{ package: 'sample', current: '1.0.0', latest: '-', status: 'unknown', source: 'apm outdated' }];
+      }
+    }));
+    try {
+      await writeFile(join(root, 'apm.yml'), manifest);
+      await prototype.doRefresh.call(host.extension);
+      assert.ok(host.extension.state.marketplaceConfig?.project?.error);
+      assert.deepEqual(reads.sort(), ['global', 'workspace']);
+      assert.deepEqual(catalogs, ['https://github.com/acme/user']);
+      assert.equal(host.extension.state.catalog.length, 0);
+      assert.equal(host.extension.state.marketplaces.length, 0);
+      const projectItem = host.extension.state.installed.find(item => item.scope?.kind === 'workspace')!;
+      const globalItem = host.extension.state.installed.find(item => item.scope?.kind === 'global')!;
+      assert.equal(projectItem.description, undefined);
+      assert.equal(projectItem.latestVersion, undefined);
+      assert.equal(globalItem.description, 'User catalog');
+      assert.equal(globalItem.latestVersion, '2.0.0');
+      assert.ok(host.extension.state.errors.some(error => error.includes('Invalid project manifest')));
+    } finally { host.extension.dispose(); await rm(root, { recursive: true, force: true }); }
+  }
+});
+
+test('changing a project marketplace cannot reuse its previous catalog-derived update', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'apm-changed-catalog-'));
+  const host = harness({ root });
+  const prototype = Object.getPrototypeOf(host.extension);
+  let checks = 0;
+  Reflect.set(host.extension, 'epoch', 0);
+  Reflect.set(host.extension, 'settingsSync', { sync: async () => {} });
+  Reflect.set(host.extension, 'broadcast', () => {});
+  Reflect.set(host.extension, 'client', (scope: Scope) => ({
+    home: root,
+    probe: async () => ({ version: '0.39.2', commands: [] }),
+    getMarketplaces: async () => [{ name: 'shared', source: 'https://github.com/acme/user' }],
+    getCatalog: async ([marketplace]: Marketplace[]) => marketplace.source.endsWith('/new')
+      ? { items: [], errors: ['shared: project catalog is not cached'] }
+      : { items: [{ id: 'shared::sample', name: 'sample', marketplace: 'shared', version: '2.0.0',
+        sourceIdentity: 'package-source', installed: false }], errors: [] },
+    getInstalled: async () => scope.kind === 'global' ? [] : [{
+      id: 'shared::sample', name: 'sample', marketplace: 'shared', version: '1.0.0', installed: true,
+      sourceIdentity: 'package-source', updateStatus: 'unchecked'
+    }],
+    checkUpdates: async () => {
+      checks++;
+      return [{ package: 'sample', current: '1.0.0', latest: '-', status: 'unknown', source: 'apm outdated' }];
+    }
+  }));
+  try {
+    const manifest = (source: string) => `marketplaces:\n  - name: shared\n    source: https://github.com/acme/${source}\n`;
+    await writeFile(join(root, 'apm.yml'), manifest('old'));
+    await prototype.doRefresh.call(host.extension);
+    assert.equal(host.extension.state.installed[0].latestVersion, '2.0.0');
+    await writeFile(join(root, 'apm.yml'), manifest('new'));
+    await prototype.doRefresh.call(host.extension);
+    assert.equal(host.extension.state.installed[0].latestVersion, undefined);
+    assert.equal(host.extension.state.installed[0].updateStatus, 'unchecked');
+    assert.equal(checks, 1, 'The previous CLI check remains cached without reusing the old catalog version');
+  } finally { host.extension.dispose(); await rm(root, { recursive: true, force: true }); }
+});
+
+test('same-named marketplace errors keep their own recovery destinations', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'apm-marketplace-errors-'));
+  const host = harness({ root });
+  const prototype = Object.getPrototypeOf(host.extension);
+  Reflect.set(host.extension, 'epoch', 0);
+  Reflect.set(host.extension, 'settingsSync', { sync: async () => {} });
+  Reflect.set(host.extension, 'broadcast', () => {});
+  Reflect.set(host.extension, 'client', () => ({
+    home: root,
+    probe: async () => ({ version: '0.39.2', commands: [] }),
+    getMarketplaces: async () => [{ name: 'shared', source: 'https://github.com/acme/user' }],
+    getCatalog: async () => ({ items: [], errors: ['shared: repository unavailable'] }),
+    getInstalled: async () => []
+  }));
+  try {
+    await writeFile(join(root, 'apm.yml'), 'marketplaces:\n  - name: shared\n    source: https://github.com/acme/project\n');
+    await prototype.doRefresh.call(host.extension);
+    const recovery: Map<string, { scope: string; projectPath?: string }> = Reflect.get(host.extension, 'marketplaceRecovery');
+    assert.equal(recovery.get('User marketplace: shared: repository unavailable')?.scope, 'user');
+    assert.deepEqual(recovery.get('Project marketplace: shared: repository unavailable')?.projectPath, root);
+    assert.equal(recovery.get('Project marketplace: shared: repository unavailable')?.scope, 'project');
+    assert.equal(host.extension.state.errors.length, 2);
+  } finally { host.extension.dispose(); await rm(root, { recursive: true, force: true }); }
+});
+
+test('a project manifest that becomes invalid during refresh does not block user catalogs', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'apm-marketplace-race-'));
+  const host = harness({ root });
+  const prototype = Object.getPrototypeOf(host.extension);
+  let changed = false, globalScans = 0;
+  const authentication = Reflect.get(host.extension, 'authentication');
+  Reflect.set(authentication, 'marketplaceAuthentication', async () => {
+    if (!changed) { changed = true; await writeFile(join(root, 'apm.yml'), 'marketplaces: invalid\n'); }
+    return undefined;
+  });
+  Reflect.set(host.extension, 'epoch', 0);
+  Reflect.set(host.extension, 'settingsSync', { sync: async () => {} });
+  Reflect.set(host.extension, 'broadcast', () => {});
+  Reflect.set(host.extension, 'client', (scope: Scope) => ({
+    home: root,
+    probe: async () => ({ version: '0.39.2', commands: [] }),
+    getMarketplaces: async () => [{ name: 'shared', source: 'https://github.com/acme/user' }],
+    getCatalog: async () => ({ items: [], errors: [] }),
+    getInstalled: async () => { if (scope.kind === 'global') globalScans++; return []; }
+  }));
+  try {
+    await writeFile(join(root, 'apm.yml'), 'marketplaces:\n  - name: shared\n    source: https://github.com/acme/project\n');
+    await prototype.doRefresh.call(host.extension);
+    assert.match(host.extension.state.marketplaceConfig?.project?.error ?? '', /marketplaces field must be a list/i);
+    assert.equal(host.extension.state.marketplaceConfig?.project?.entries.length, 0);
+    assert.equal(host.extension.state.marketplaces.length, 0);
+    assert.equal(globalScans, 1);
+  } finally { host.extension.dispose(); await rm(root, { recursive: true, force: true }); }
+});
+
+test('other workspace detail tabs do not inherit the selected project catalog', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'apm-other-catalog-'));
+  const otherRoot = await mkdtemp(join(tmpdir(), 'apm-other-detail-'));
+  const host = harness({ root });
+  const prototype = Object.getPrototypeOf(host.extension);
+  const other: Scope = { kind: 'workspace', label: 'other', path: otherRoot };
+  host.extension.state.scopes[1] = other;
+  const panel: Panel = { mode: 'details', scope: other, extra: {}, item: {
+    id: 'shared::sample', name: 'sample', marketplace: 'shared', version: '1.0.0', installed: true, scope: other
+  } };
+  host.extension.panels.set('other', panel);
+  Reflect.set(host.extension, 'epoch', 0);
+  Reflect.set(host.extension, 'settingsSync', { sync: async () => {} });
+  Reflect.set(host.extension, 'broadcast', () => {});
+  Reflect.set(host.extension, 'client', (scope: Scope) => ({
+    home: root,
+    probe: async () => ({ version: '0.39.2', commands: [] }),
+    getMarketplaces: async () => [{ name: 'shared', source: 'https://github.com/acme/user' }],
+    getCatalog: async () => ({ items: [{
+      id: 'shared::sample', name: 'sample', marketplace: 'shared', version: '5.0.0',
+      installed: false, description: 'Selected project catalog'
+    }], errors: [] }),
+    getInstalled: async () => scope.path === otherRoot ? [{
+      id: 'shared::sample', name: 'sample', marketplace: 'shared', version: '1.0.0', installed: true
+    }] : [],
+    checkUpdates: async () => [{ package: 'sample', current: '1.0.0', latest: '-', status: 'unknown', source: 'apm outdated' }]
+  }));
+  try {
+    await writeFile(join(root, 'apm.yml'), 'marketplaces:\n  - name: shared\n    source: https://github.com/acme/selected\n');
+    await writeFile(join(otherRoot, 'apm.yml'), 'marketplaces:\n  - name: shared\n    source: https://github.com/acme/other\n');
+    await prototype.doRefresh.call(host.extension);
+    assert.equal(panel.item?.description, undefined);
+    assert.equal(panel.item?.latestVersion, '-');
+    await writeFile(join(otherRoot, 'apm.yml'), 'marketplaces: invalid\n');
+    await prototype.doRefresh.call(host.extension);
+    assert.equal(panel.item?.description, undefined);
+    assert.ok(host.errors.some(error => error.includes('Project marketplaces (other)')));
+  } finally {
+    host.extension.dispose();
+    await Promise.all([rm(root, { recursive: true, force: true }), rm(otherRoot, { recursive: true, force: true })]);
   }
 });
 
@@ -689,6 +930,161 @@ test('refresh errors and compatibility warnings use deduplicated actionable noti
   state.errors = ['Catalog: network unavailable'];
   notify();
   assert.equal(host.errors.length, 2, 'Failures that recur after recovery are reported again');
+});
+
+test('marketplace catalog errors offer scoped recovery and keep the original repository', async () => {
+  const host = harness({ errorChoice: 'Check access' });
+  const marketplace: Marketplace = { name: 'team', source: 'org/team', projectDeclared: true };
+  host.extension.state.marketplaceConfig = { user: [], project: { label: 'project', manifest: true, entries: [{
+    name: 'team', source: 'org/team', auth: { status: 'none', repository: 'https://github.com/org/team', provider: 'github', github: true }
+  }] } };
+  host.extension.state.errors = ['team: repository not found'];
+  Reflect.get(host.extension, 'marketplaceRecovery').set(host.extension.state.errors[0], { marketplace, scope: 'project', projectPath: '/project' });
+  let checked: Marketplace | undefined;
+  Reflect.set(host.extension, 'checkMarketplaceAccess', async (entry: Marketplace) => { checked = entry; });
+  Object.getPrototypeOf(host.extension).notifyRefresh.call(host.extension);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(checked, marketplace);
+  assert.deepEqual(host.errorActions[0], ['Show catalog report', 'Check access', 'Manage authentication', 'Review marketplace', 'Show APM Output']);
+});
+
+test('multi-root recovery uses the original project after the selected scope changes', async () => {
+  const pending = deferred<void>();
+  const host = harness({ errorChoice: 'Check access', errorWait: pending.promise });
+  const original: Marketplace = { name: 'team', source: 'original/team', projectDeclared: true };
+  host.extension.state.marketplaceConfig = { user: [], project: { label: 'project', manifest: true, entries: [{
+    name: 'team', source: original.source, auth: { status: 'none', repository: 'https://github.com/original/team', provider: 'github', github: true }
+  }] } };
+  host.extension.state.errors = ['team: repository not found'];
+  Reflect.get(host.extension, 'marketplaceRecovery').set(host.extension.state.errors[0], { marketplace: original, scope: 'project', projectPath: '/project' });
+  let checked: Marketplace | undefined;
+  Reflect.set(host.extension, 'checkMarketplaceAccess', async (entry: Marketplace) => { checked = entry; });
+  Object.getPrototypeOf(host.extension).notifyRefresh.call(host.extension);
+  host.extension.state.scopeKey = 'workspace:/other';
+  host.extension.state.marketplaceConfig = { user: [], project: { label: 'other', manifest: true, entries: [{
+    name: 'team', source: 'other/team', auth: { status: 'none', repository: 'https://github.com/other/team', provider: 'github', github: true }
+  }] } };
+  pending.resolve();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(checked, original);
+  assert.equal(host.extension.state.scopeKey, 'workspace:/other', 'Checking does not change the selected scope');
+});
+
+test('multi-root authentication recovery uses the original marketplace after a scope switch', async () => {
+  for (const action of ['Manage authentication', 'Approve host']) {
+    const pending = deferred<void>();
+    const host = harness({ errorChoice: action, errorWait: pending.promise });
+    const original: Marketplace = { name: 'team', source: 'original/team', projectDeclared: true };
+    const auth = action === 'Approve host' ? { status: 'host' as const, host: 'https://git.example.test' } :
+      { status: 'none' as const, repository: 'https://github.com/original/team', provider: 'github' as const, github: true };
+    host.extension.state.marketplaceConfig = { user: [], project: { label: 'project', manifest: true,
+      entries: [{ name: 'team', source: original.source, auth }] } };
+    host.extension.state.errors = ['team: repository not found'];
+    Reflect.get(host.extension, 'marketplaceRecovery').set(host.extension.state.errors[0], { marketplace: original, scope: 'project', projectPath: '/project' });
+    let managed: Marketplace | undefined;
+    Reflect.set(host.extension, 'authentication', { manageMarketplace: async (entry: Marketplace) => { managed = entry; } });
+    Reflect.set(host.extension, 'refreshAll', async () => {});
+    Object.getPrototypeOf(host.extension).notifyRefresh.call(host.extension);
+    host.extension.state.scopeKey = 'workspace:/other';
+    pending.resolve();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(managed, original);
+    assert.equal(host.extension.state.scopeKey, 'workspace:/other');
+  }
+});
+
+test('marketplace review returns to the original project and refuses a closed project', async () => {
+  const pending = deferred<void>();
+  const host = harness({ errorChoice: 'Review marketplace', errorWait: pending.promise });
+  const marketplace: Marketplace = { name: 'team', source: 'original/team', projectDeclared: true };
+  host.extension.state.errors = ['team: invalid reference: release'];
+  Reflect.get(host.extension, 'marketplaceRecovery').set(host.extension.state.errors[0], { marketplace, scope: 'project', projectPath: '/project' });
+  let opened = '';
+  Reflect.set(host.extension, 'selectScope', async (key: string) => { host.extension.state.scopeKey = key; });
+  Reflect.set(host.extension, 'openPackageBrowser', async (section: string) => { opened = `${host.extension.state.scopeKey}:${section}`; });
+  Object.getPrototypeOf(host.extension).notifyRefresh.call(host.extension);
+  host.extension.state.scopeKey = 'workspace:/other';
+  pending.resolve();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(opened, 'workspace:/project:marketplaces');
+
+  const closed = harness({ errorChoice: 'Review marketplace' });
+  closed.extension.state.scopes = closed.extension.state.scopes.filter(item => item.path !== '/project');
+  closed.extension.state.errors = ['team: invalid reference: release'];
+  Reflect.get(closed.extension, 'marketplaceRecovery').set(closed.extension.state.errors[0], { marketplace, scope: 'project', projectPath: '/project' });
+  let ran = false;
+  Reflect.set(closed.extension, 'openPackageBrowser', async () => { ran = true; });
+  Object.getPrototypeOf(closed.extension).notifyRefresh.call(closed.extension);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(ran, false);
+  assert.match(closed.errors.at(-1)!, /original marketplace project is no longer open/i);
+
+  const raced = harness({ errorChoice: 'Review marketplace' });
+  raced.extension.state.scopeKey = 'workspace:/other';
+  raced.extension.state.errors = ['team: invalid reference: release'];
+  Reflect.get(raced.extension, 'marketplaceRecovery').set(raced.extension.state.errors[0], { marketplace, scope: 'project', projectPath: '/project' });
+  Reflect.set(raced.extension, 'selectScope', async () => { raced.extension.state.scopeKey = 'workspace:/other'; });
+  let racedOpen = false;
+  Reflect.set(raced.extension, 'openPackageBrowser', async () => { racedOpen = true; });
+  Object.getPrototypeOf(raced.extension).notifyRefresh.call(raced.extension);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(racedOpen, false);
+  assert.match(raced.errors.at(-1)!, /selected project changed or closed/i);
+});
+
+test('catalog recovery shows a read-only report and only evidence-relevant actions', async () => {
+  const marketplace: Marketplace = { name: 'team', source: 'org/team', ref: 'release' };
+  const scenarios = [
+    { error: "team: fatal: couldn't find remote ref release", finding: 'Possible invalid Git ref' },
+    { error: 'team: Invalid marketplace manifest JSON: Unexpected token', finding: 'Malformed marketplace catalog' },
+    { error: 'team: network unavailable', finding: 'Cause not established' }
+  ];
+  for (const { error, finding } of scenarios) {
+    const host = harness({ errorChoice: 'Show catalog report' });
+    host.extension.state.marketplaceConfig = { user: [{ name: 'team', source: 'org/team',
+      auth: { status: 'none', repository: 'https://github.com/org/team', provider: 'github', github: true } }] };
+    host.extension.state.errors = [error];
+    Reflect.get(host.extension, 'marketplaceRecovery').set(error, { marketplace, scope: 'user' });
+    Object.getPrototypeOf(host.extension).notifyRefresh.call(host.extension);
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(host.errorActions[0], ['Show catalog report', 'Review marketplace', 'Show APM Output']);
+    assert.match(host.previews[0].content, new RegExp(finding));
+    assert.match(host.previews[0].content, /Source: org\/team\nRef: release/);
+    assert.ok(host.previews[0].content.includes(error));
+    assert.match(host.previews[0].content, /does not run a new/);
+  }
+});
+
+test('checking marketplace access updates matching rows without refreshing catalogs', async () => {
+  const host = harness();
+  const marketplace: Marketplace = { name: 'team', source: 'org/team' };
+  const base = { status: 'none' as const, repository: 'https://github.com/org/team', provider: 'github' as const, github: true };
+  host.extension.state.marketplaceConfig = {
+    user: [{ name: 'team', source: 'org/team', auth: base }],
+    project: { label: 'project', manifest: true, entries: [{ name: 'other', source: 'org/team', auth: base }] }
+  };
+  Reflect.set(host.extension, 'authentication', {
+    checkMarketplaceAccess: async () => 'Repository access verified via anonymous.',
+    marketplaceAuthentication: async () => ({ ...base, checked: { via: 'anonymous', at: '2026-01-01T12:00:00.000Z' } })
+  });
+  let broadcasts = 0;
+  Reflect.set(host.extension, 'broadcast', () => { broadcasts++; });
+  await Object.getPrototypeOf(host.extension).checkMarketplaceAccess.call(host.extension, marketplace);
+  assert.equal(host.extension.state.marketplaceConfig.user[0].auth?.status, 'none');
+  const userAuth = host.extension.state.marketplaceConfig.user[0].auth;
+  const projectAuth = host.extension.state.marketplaceConfig.project?.entries[0].auth;
+  assert.ok(userAuth?.status === 'none' && userAuth.checked?.via === 'anonymous');
+  assert.ok(projectAuth?.status === 'none' && projectAuth.checked?.via === 'anonymous');
+  assert.equal(broadcasts, 1);
+  assert.equal(host.counts().refreshes, 0);
+  Reflect.set(host.extension, 'authentication', {
+    checkMarketplaceAccess: async () => { throw new Error('Repository unavailable'); },
+    marketplaceAuthentication: async () => base
+  });
+  await assert.rejects(Object.getPrototypeOf(host.extension).checkMarketplaceAccess.call(host.extension, marketplace), /Repository unavailable/);
+  const failedAuth = host.extension.state.marketplaceConfig.user[0].auth;
+  assert.ok(failedAuth?.status === 'none' && !failedAuth.checked);
+  assert.equal(host.counts().refreshes, 0);
 });
 
 test('package execution failures reach VS Code error notifications', async () => {
@@ -974,7 +1370,7 @@ test('executable trust changes preserve package scope and confirm the personal d
   };
   const approved = harness({ installed: [packageItem], picks: [2, 0, 0, 0] });
   await approved.extension.manageExecutableTrust();
-  assert.deepEqual(Array.from(approved.argv[0]), ['approve', '--user', 'owner/repo']);
+  assert.deepEqual(Array.from(approved.argv[0]), ['approve', '--user', '--global', 'owner/repo']);
   assert.equal(approved.executionScopes[0]?.kind, 'global');
   assert.match(approved.confirmations[0], /your personal APM configuration/);
   assert.match(approved.confirmations[0], /Only proceed for sources you trust/);

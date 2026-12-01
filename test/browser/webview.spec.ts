@@ -24,6 +24,113 @@ async function expectBorderlessBadges(page: Page) {
   }
 }
 
+test('marketplace icon actions keep details readable and accessible at narrow widths', async ({ page }, testInfo) => {
+  await page.setViewportSize({ width: 809, height: 800 });
+  await page.setContent('<main id="app"></main>');
+  await page.addStyleTag({ content: `:root {
+    --vscode-font-family: Arial, sans-serif; --vscode-font-size: 13px;
+    --vscode-foreground: #ddd; --vscode-icon-foreground: #ccc;
+    --vscode-editor-background: #1e1e1e; --vscode-sideBar-background: #181818;
+    --vscode-descriptionForeground: #aaa; --vscode-badge-background: #444; --vscode-badge-foreground: white;
+    --vscode-focusBorder: #0078d4; --vscode-list-hoverBackground: #2b2d2e;
+    --vscode-toolbar-hoverBackground: #333; --vscode-editorHoverWidget-background: #252526;
+    --vscode-editorHoverWidget-foreground: #ddd; --vscode-editorHoverWidget-border: #454545;
+  }` });
+  await page.addStyleTag({ path: 'dist/webview.css' });
+  await page.evaluate(() => {
+    Object.defineProperty(window, 'acquireVsCodeApi', { value: () => ({
+      getState: () => undefined, setState() {}, postMessage: (message: unknown) => {
+        document.documentElement.dataset.lastMessage = JSON.stringify(message);
+      }
+    }) });
+  });
+  await page.addScriptTag({ path: 'dist/webview.js' });
+  const state: State = {
+    mode: 'gallery', gallery: true, trusted: true, busy: false, version: '0.39.2', errors: [],
+    scopes: [{ kind: 'workspace', label: 'project', path: '/project' }], scopeKey: 'workspace:/project',
+    commands: descriptors, availableCommands: [], marketplaces: [], catalog: [], installed: [],
+    marketplaceConfig: {
+      project: { label: 'project', manifest: true, entries: [{
+        name: 'intelligentium', source: 'https://github.com/netfabric/intelligentium',
+        auth: { status: 'none', provider: 'github', repository: 'https://github.com/netfabric/intelligentium', github: true,
+          checked: { via: 'anonymous', at: '2026-01-01T12:00:00.000Z' } }
+      }] },
+      user: [{ name: 'team', source: 'org/team', ref: 'release', copyBlocked: 'This catalog cannot be copied to the project.',
+        auth: { status: 'account', provider: 'github', repository: 'https://github.com/org/team', account: 'Example',
+          checked: { via: 'account: Example', at: '2026-01-01T12:00:00.000Z' } } }]
+    }
+  };
+  await postMessage(page, { type: 'state', state });
+  await page.locator('#gallery-nav-marketplaces').click();
+  const project = page.locator('#marketplace-project-intelligentium');
+  const controls = project.locator('.marketplace-actions button');
+  await expect(controls).toHaveCount(6);
+  for (const [id, label] of [
+    ['marketplace-add', 'Add marketplace'], ['marketplace-accounts', 'Repository accounts'],
+    ['marketplace-add-project', 'Add project marketplace'], ['marketplace-add-user', 'Add user marketplace']
+  ]) {
+    const control = page.locator(`#${id}`);
+    await expect(control).toHaveClass(/icon-button/);
+    await expect(control).toHaveText('');
+    await expect(control).toHaveAttribute('title', label);
+  }
+  for (const control of await controls.all()) {
+    await expect(control).toHaveClass(/icon-button/);
+    await expect(control).toHaveText('');
+    await expect(control.locator('svg')).toHaveAttribute('aria-hidden', 'true');
+    expect(await control.getAttribute('aria-label')).toBeTruthy();
+  }
+  const metrics = await project.evaluate(row => {
+    const info = row.querySelector<HTMLElement>('.marketplace-info')!;
+    const source = row.querySelector<HTMLElement>('.marketplace-source')!;
+    const name = row.querySelector<HTMLElement>('.marketplace-name')!;
+    return { width: info.getBoundingClientRect().width, sourceHeight: source.getBoundingClientRect().height,
+      sourceFont: parseFloat(getComputedStyle(source).fontSize), nameHeight: name.getBoundingClientRect().height,
+      nameFont: parseFloat(getComputedStyle(name).fontSize) };
+  });
+  expect(metrics.width).toBeGreaterThanOrEqual(250);
+  expect(metrics.sourceHeight).toBeLessThanOrEqual(metrics.sourceFont * 1.5);
+  expect(metrics.nameHeight).toBeLessThanOrEqual(metrics.nameFont * 1.5);
+  const refreshWidth = (await page.locator('#gallery-refresh').boundingBox())!.width;
+  expect((await controls.first().boundingBox())!.width).toBe(refreshWidth);
+  await page.screenshot({ path: testInfo.outputPath('marketplace-icons.png') });
+
+  const ref = project.getByRole('button', { name: 'Change the ref of intelligentium' });
+  await ref.focus();
+  const tooltip = page.locator('#apm-webview-tooltip');
+  await expect(tooltip).toBeVisible();
+  await expect(tooltip).toHaveText('Change ref');
+  await expect(ref).toHaveAttribute('aria-describedby', 'apm-webview-tooltip');
+  await page.keyboard.press('Tab');
+  await expect(project.getByRole('button', { name: 'Copy intelligentium to user marketplaces' })).toBeFocused();
+  await expect(tooltip).toHaveText('Copy to user');
+  await page.keyboard.press('Enter');
+  await expect(page.locator('html')).toHaveAttribute('data-last-message', '{"type":"marketplace","action":"copy","scope":"project","name":"intelligentium"}');
+  const blocked = page.getByRole('button', { name: 'Copy team to project' });
+  await expect(blocked).toBeDisabled();
+  await blocked.hover();
+  await expect(tooltip).toHaveText('Copy to project: This catalog cannot be copied to the project.');
+
+  await page.setViewportSize({ width: 640, height: 800 });
+  const wrapped = await project.evaluate(row => {
+    const info = row.querySelector<HTMLElement>('.marketplace-info')!.getBoundingClientRect();
+    const actions = row.querySelector<HTMLElement>('.marketplace-actions')!.getBoundingClientRect();
+    return { infoWidth: info.width, infoBottom: info.bottom, actionsTop: actions.top };
+  });
+  expect(wrapped.infoWidth).toBeGreaterThanOrEqual(240);
+  expect(wrapped.actionsTop).toBeGreaterThanOrEqual(wrapped.infoBottom);
+
+  await page.setViewportSize({ width: 340, height: 800 });
+  await page.locator('#gallery-main').evaluate(element => { element.scrollTop = 0; });
+  await page.screenshot({ path: testInfo.outputPath('marketplace-icons-narrow.png') });
+  await expect(page.getByText('GitHub repository: https://github.com/org/team')).toBeVisible();
+  await expect(page.getByText('Last access check: account: Example (2026-01-01T12:00:00.000Z)')).toBeVisible();
+  await page.getByRole('button', { name: 'Check repository access for team' }).click();
+  await expect(page.locator('html')).toHaveAttribute('data-last-message', '{"type":"marketplace","action":"checkAccess","scope":"user","name":"team"}');
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+  expect(await page.locator('#gallery-main').evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
+});
+
 for (const mode of ['browser', 'gallery'] as const) {
   test(`${mode} renders progressive lists while preserving search focus`, async ({ page }) => {
     await page.setContent('<main id="app"></main>');
@@ -510,7 +617,7 @@ for (const theme of ['dark', 'light', 'high-contrast']) {
       catalog: withInstallations(catalog, [{ ...catalog[0], scope: workspace }]), installed: [{ ...catalog[0], scope: workspace }]
     };
     await postMessage(page, { type: 'state', state });
-    await expect(page.locator('.gallery-nav-count')).toHaveText(['24', '1', '0', '1', '12', '12']);
+    await expect(page.locator('.gallery-nav-count')).toHaveText(['24', '1', '0', '1', '0', '12', '12']);
     await expect(page.locator('.gallery-group-heading > span:first-child')).toHaveText(['copilot-plugins', 'team-skills']);
     await expect(page.locator('.gallery-main img')).toHaveCount(0);
     const cards = page.locator('.package-card');

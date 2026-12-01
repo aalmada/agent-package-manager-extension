@@ -17,7 +17,8 @@ The extension requires [Workspace Trust](https://code.visualstudio.com/docs/edit
 | Refreshing the view | Read-only commands | Marketplace and update checks, reused for five minutes |
 | Manifest completion, hover, and links | No | No |
 | Task discovery | No | No |
-| Settings synchronization | `apm config` and `apm marketplace` commands | Adding a marketplace can fetch it |
+| Settings synchronization | `apm config` commands | No |
+| Marketplace changes | `apm marketplace` commands only after an explicit action; project changes edit `apm.yml` | Adding a user marketplace can fetch it |
 | Compile, validate, audit, reports, and package actions | Only after an explicit action | Depends on the action; network reports are labeled |
 
 **APM: Run Doctor** can make a network probe. It does not install or repair anything.

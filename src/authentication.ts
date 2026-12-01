@@ -1,11 +1,11 @@
 import * as vscode from 'vscode';
 import { createHash, randomUUID } from 'node:crypto';
 import { hostname } from 'node:os';
-import { Repository, RepositoryHost, repositoryForRequest, repositoryFromSource, repositoryHosts, repositoryKey, repositoryProbeUrl, validOrigin } from './auth/repositories';
+import { Repository, RepositoryHost, repositoryForRequest, repositoryFromSource, repositoryHosts, repositoryKey, repositoryProbeUrl, sourceOrigin, validOrigin } from './auth/repositories';
 import { marketplaceRepository } from './apm/remoteMetadata';
 import type { Marketplace } from './apm/types';
-import { parseEntry } from './config/marketplaces';
 import { dependencyRepositories } from './auth/dependencies';
+import type { MarketplaceAuth, MarketplaceRepositoryAuth } from './protocol';
 
 export type { Repository, RepositoryHost } from './auth/repositories';
 export { repositoryForRequest, repositoryFromSource, repositoryProbeUrl } from './auth/repositories';
@@ -16,7 +16,8 @@ type Binding = { repository: Repository; account?: string; secret?: string };
 export type RepositoryCredential = { repository: Repository; token: string; username: string; scheme: 'basic' | 'bearer' };
 type Candidate = RepositoryCredential & { account?: string; secret?: string };
 export type AccessPass = { readonly generation: number; readonly selections: Map<string, Promise<Candidate | undefined>> };
-type MarketplaceSources = { settings: readonly string[]; registered: readonly Marketplace[]; workspaceRoot?: string };
+/** User registrations and project declarations offered by the repository picker. */
+type MarketplaceSources = { marketplaces: readonly Marketplace[] };
 
 export class RepositoryAccessError extends Error {
   constructor(readonly repository: Repository) {
@@ -83,28 +84,30 @@ export class RepositoryAuthentication implements vscode.Disposable {
   private readonly listener?: vscode.Disposable;
   private readonly probes = new Map<string, Promise<boolean>>();
   private readonly access = new Map<string, { at: number; allowed: boolean }>();
+  private readonly marketplaceChecks = new Map<string, NonNullable<MarketplaceRepositoryAuth['checked']>>();
   /** Repositories whose anonymous probe was definitively denied; never stores credentials. */
   private readonly nonPublic = new Map<string, number>();
   private readonly changes = new vscode.EventEmitter<void>();
   readonly onDidChange = this.changes.event;
 
   constructor(private readonly context: Context, private readonly marketplaceSources: () => Promise<MarketplaceSources> =
-    async () => ({ settings: [], registered: [] })) {
+    async () => ({ marketplaces: [] })) {
     this.listener = context.secrets.onDidChange?.(event => {
       if (event.key.startsWith(this.namespace)) this.invalidate();
     });
   }
 
   get generation(): number { return this.revision; }
-  invalidate(): void { this.revision++; this.probes.clear(); this.access.clear(); this.nonPublic.clear(); this.changes.fire(); }
+  invalidate(): void { this.revision++; this.probes.clear(); this.access.clear(); this.marketplaceChecks.clear(); this.nonPublic.clear(); this.changes.fire(); }
   /** Starts one read-only refresh pass; credentials verified in it are reused only by later calls passing the same object. */
   accessPass(): AccessPass { return { generation: this.revision, selections: new Map() }; }
   dispose(): void { this.disposed = true; this.invalidate(); this.listener?.dispose(); this.changes.dispose(); }
   hosts(): readonly RepositoryHost[] {
     return repositoryHosts(this.context.globalState.get<RepositoryHost[]>(`${this.namespace}.hosts`, []));
   }
+  private storedBindings(): Binding[] { return this.context.globalState.get<Binding[]>(`${this.namespace}.bindings`, []); }
   private bindings(): Binding[] {
-    return this.context.globalState.get<Binding[]>(`${this.namespace}.bindings`, []).filter(binding =>
+    return this.storedBindings().filter(binding =>
       repositoryFromSource(`${binding.repository.origin}/${binding.repository.path}`, this.hosts())?.provider === binding.repository.provider);
   }
   knownRepositories(): readonly Repository[] { return this.bindings().map(binding => ({ ...binding.repository })); }
@@ -113,7 +116,7 @@ export class RepositoryAuthentication implements vscode.Disposable {
     if (signal?.aborted || this.disposed || generation !== this.revision) throw new Error('Repository authentication cancelled or changed. Retry the operation.');
   }
   private async save(binding: Binding): Promise<void> {
-    const bindings = this.bindings().filter(item => repositoryKey(item.repository) !== repositoryKey(binding.repository));
+    const bindings = this.storedBindings().filter(item => repositoryKey(item.repository) !== repositoryKey(binding.repository));
     await this.context.globalState.update(`${this.namespace}.bindings`, [...bindings, binding]);
   }
   private validate(repository: Repository): void {
@@ -175,7 +178,7 @@ export class RepositoryAuthentication implements vscode.Disposable {
     try { return await operation; } finally { if (this.probes.get(key) === operation) this.probes.delete(key); }
   }
   private async select(repository: Repository, generation: number, signal?: AbortSignal,
-    options: { allowFallback?: boolean; reuseAccess?: boolean; anonymousLimit?: RepositoryRateLimitError } = {}): Promise<Candidate | undefined> {
+    options: { allowFallback?: boolean; reuseAccess?: boolean; anonymousLimit?: RepositoryRateLimitError; saveSelection?: boolean } = {}): Promise<Candidate | undefined> {
     const bound = this.bindings().some(binding => repositoryKey(binding.repository) === repositoryKey(repository));
     let anonymousLimit = options.anonymousLimit;
     const key = repositoryKey(repository), deniedAt = this.nonPublic.get(key);
@@ -196,7 +199,7 @@ export class RepositoryAuthentication implements vscode.Disposable {
       if (await this.probe(repository, candidate, generation, signal, options.reuseAccess)) {
         this.check(generation, signal);
         // A rate-limited anonymous probe cannot establish that the repository is private.
-        if (!anonymousLimit) {
+        if (!anonymousLimit && options.saveSelection !== false) {
           await this.save({ repository, ...(candidate.account ? { account: candidate.account } : {}), ...(candidate.secret ? { secret: candidate.secret } : {}) });
           this.check(generation, signal);
         }
@@ -295,19 +298,9 @@ export class RepositoryAuthentication implements vscode.Disposable {
     for (const repository of this.knownRepositories()) add(repository);
     if (dependencyRoot) for (const repository of await dependencyRepositories(dependencyRoot, hosts)) add(repository);
     trust();
-    for (const marketplace of sources.registered) {
+    for (const marketplace of sources.marketplaces) {
       if (!/\.json(?:\?.*)?$/i.test(marketplace.source)) add(marketplaceRepository(marketplace, hosts));
     }
-    let invalid = false;
-    for (const text of sources.settings) {
-      try {
-        const entry = parseEntry(text, sources.workspaceRoot);
-        if (!entry.local && !/\.json(?:\?.*)?$/i.test(entry.source)) add(repositoryFromSource(entry.source, hosts));
-      } catch {
-        invalid = true;
-      }
-    }
-    if (invalid) void vscode.window.showWarningMessage('Some marketplace settings could not be used for repository selection. Review APM marketplace settings.');
     const choices = [...repositories.values()].map(repository => ({
       label: `${repository.origin}/${repository.path}`, repository
     }));
@@ -326,56 +319,173 @@ export class RepositoryAuthentication implements vscode.Disposable {
   async manage(preferred?: Repository, dependencyRoot?: string): Promise<void> {
     trust();
     const action = await vscode.window.showQuickPick([
-      'Connect GitHub account', 'Add repository token', 'Approve repository host', 'Remove repository authentication'
+      'Connect GitHub account', 'Add repository token', 'Approve repository host', 'Manage approved hosts', 'Remove repository authentication'
     ], { title: 'APM Repository Authentication' });
     if (!action) return;
     if (action === 'Approve repository host') {
       const origin = await vscode.window.showInputBox({ prompt: 'Repository host HTTPS origin (no path)', ignoreFocusOut: true });
-      if (!origin) return;
-      if (!validOrigin(origin)) throw new Error('Enter an HTTPS origin without credentials or a path.');
-      const provider = await vscode.window.showQuickPick(['github', 'gitlab', 'azure'] as const, { title: 'Repository host provider' });
-      if (!provider) return;
-      trust();
-      await this.context.globalState.update(`${this.namespace}.hosts`, [...this.hosts().filter(host => host.origin !== origin), { origin, provider }]);
-      this.invalidate(); return;
+      if (origin) await this.approveHost(origin);
+      return;
     }
+    if (action === 'Manage approved hosts') { await this.manageHosts(); return; }
     if (action === 'Remove repository authentication') {
       const binding = await vscode.window.showQuickPick(this.bindings().map(item => ({ label: `${item.repository.origin}/${item.repository.path}`, binding: item })),
         { title: 'Disconnect repository (does not sign out of VS Code Accounts)' });
-      if (!binding) return;
-      trust();
-      if (binding.binding.secret) await this.context.secrets.delete(binding.binding.secret);
-      await this.context.globalState.update(`${this.namespace}.bindings`, this.bindings().filter(item => repositoryKey(item.repository) !== repositoryKey(binding.binding.repository)));
-      this.invalidate(); return;
+      if (binding) await this.disconnect(binding.binding.repository);
+      return;
     }
     const repository = preferred ?? await this.chooseRepository(dependencyRoot);
     if (!repository) return;
+    if (action === 'Connect GitHub account') await this.connectAccount(repository);
+    else await this.addToken(repository);
+  }
+
+  /** Local authentication state for a marketplace's repository; never probes the network or reads secrets. */
+  async marketplaceAuthentication(marketplace: Marketplace): Promise<MarketplaceAuth | undefined> {
+    if (/\.json(?:[?#]|$)/i.test(marketplace.source)) return undefined;
+    const hosts = this.hosts();
+    const repository = marketplaceRepository(marketplace, hosts);
+    if (!repository) {
+      const origin = sourceOrigin(marketplace.source);
+      return origin && validOrigin(origin) && !hosts.some(host => host.origin === origin) ? { status: 'host', host: origin } : undefined;
+    }
+    const label = `${repository.origin}/${repository.path}`, github = !!githubAccountProvider(repository);
+    const checked = this.marketplaceChecks.get(repositoryKey(repository));
+    const common = { repository: label, provider: repository.provider, ...(checked ? { checked } : {}) };
+    const binding = this.bindings().find(item => repositoryKey(item.repository) === repositoryKey(repository));
+    if (binding?.secret) return { status: 'token', ...common, github };
+    const provider = githubAccountProvider(repository);
+    if (!binding?.account || !provider) return { status: 'none', ...common, github };
+    return { status: 'account', ...common, account: await this.accountLabel(provider, binding.account) };
+  }
+
+  private async accountLabel(provider: 'github' | 'github-enterprise', id: string): Promise<string> {
+    try { return (await vscode.authentication.getAccounts?.(provider))?.find(item => item.id === id)?.label ?? id; }
+    catch { return id; }
+  }
+
+  /** Verify repository API access without prompting or treating CLI credential fallback as success. */
+  async checkMarketplaceAccess(marketplace: Marketplace): Promise<string> {
+    trust();
+    const status = await this.marketplaceAuthentication(marketplace);
+    if (!status || status.status === 'host') throw new Error('Approve the repository host before checking access, or use a supported repository source.');
+    const repository = marketplaceRepository(marketplace, this.hosts());
+    if (!repository) throw new Error('The marketplace repository changed. Refresh and retry.');
+    const generation = this.revision, key = repositoryKey(repository);
+    this.marketplaceChecks.delete(key);
+    const candidate = await this.select(repository, generation, AbortSignal.timeout(10_000), { saveSelection: false });
+    const provider = githubAccountProvider(repository);
+    const via = !candidate ? 'anonymous' : candidate.secret ? 'saved token' :
+      candidate.account && provider ? `account: ${await this.accountLabel(provider, candidate.account)}` : 'VS Code account';
+    this.check(generation);
+    if (this.marketplaceChecks.size >= 100) this.marketplaceChecks.clear();
+    this.marketplaceChecks.set(key, { at: new Date().toISOString(), via });
+    return `Repository access verified via ${via}.`;
+  }
+
+  /** Authentication choices for one marketplace's repository, or approval of its host. */
+  async manageMarketplace(marketplace: Marketplace): Promise<void> {
+    trust();
+    const status = await this.marketplaceAuthentication(marketplace);
+    if (!status) throw new Error(`APM reads marketplace "${marketplace.name}" without repository authentication.`);
+    if (status.status === 'host') { await this.approveHost(status.host); return; }
+    const repository = marketplaceRepository(marketplace, this.hosts());
+    if (!repository) throw new Error('The marketplace repository changed. Refresh and retry.');
+    const bound = status.status !== 'none';
+    const github = status.status === 'account' || status.github;
+    const items = [
+      ...(github ? [{ label: 'Connect GitHub account', description: 'Use a VS Code account for this repository' }] : []),
+      { label: 'Add repository token', description: 'Stored only in VS Code SecretStorage' },
+      ...(bound ? [{ label: 'Remove saved authentication', description: 'Does not sign out of VS Code Accounts' }] : [])
+    ];
+    const choice = await vscode.window.showQuickPick(items, { title: `Authentication for ${status.repository}`, placeHolder: `Marketplace ${marketplace.name}` });
+    if (!choice) return;
+    if (choice.label === 'Connect GitHub account') await this.connectAccount(repository);
+    else if (choice.label === 'Add repository token') await this.addToken(repository);
+    else await this.disconnect(repository);
+  }
+
+  private async approveHost(origin: string): Promise<void> {
+    trust();
+    if (!validOrigin(origin)) throw new Error('Enter an HTTPS origin without credentials or a path.');
+    const host = new URL(origin).hostname;
+    const providers = (['github', 'gitlab', 'azure'] as const).map(provider => ({
+      label: provider, description: provider === 'github' ? 'GitHub Enterprise Server' : provider === 'gitlab' ? 'GitLab' : 'Azure DevOps Server', provider
+    }));
+    providers.sort((a, b) => Number(host.includes(b.provider)) - Number(host.includes(a.provider)));
+    const choice = await vscode.window.showQuickPick(providers, { title: `Approve repository host ${origin}`, placeHolder: 'Choose the provider. Approve only hosts you trust with repository credentials.' });
+    if (!choice) return;
+    trust();
+    await this.context.globalState.update(`${this.namespace}.hosts`, [...this.hosts().filter(item => item.origin !== origin), { origin, provider: choice.provider }]);
+    this.invalidate();
+  }
+
+  private async manageHosts(): Promise<void> {
+    trust();
+    const generation = this.revision;
+    const builtIn = new Set(repositoryHosts().map(host => host.origin));
+    const choice = await vscode.window.showQuickPick(this.hosts().map(host => ({
+      label: host.origin, description: `${host.provider}${builtIn.has(host.origin) ? ' · built-in' : ' · approved'}`, host,
+      builtin: builtIn.has(host.origin)
+    })), { title: 'Approved repository hosts', placeHolder: 'Select a custom host to revoke its approval.' });
+    if (!choice) return;
+    this.check(generation);
+    if (choice.builtin) {
+      await vscode.window.showInformationMessage('Built-in repository hosts cannot be revoked.');
+      return;
+    }
+    const action = await vscode.window.showWarningMessage(
+      `Revoke approval for ${choice.host.origin}? The extension will stop using credentials for this host. Saved bindings and tokens remain and will be usable if it is approved again.`,
+      'Revoke approval');
+    if (action !== 'Revoke approval') return;
+    this.check(generation);
+    await this.context.globalState.update(`${this.namespace}.hosts`, this.hosts().filter(host => host.origin !== choice.host.origin));
+    this.invalidate();
+  }
+
+  private async disconnect(repository: Repository): Promise<void> {
+    trust();
+    const binding = this.bindings().find(item => repositoryKey(item.repository) === repositoryKey(repository));
+    if (!binding) return;
+    if (binding.secret) await this.context.secrets.delete(binding.secret);
+    await this.context.globalState.update(`${this.namespace}.bindings`, this.storedBindings().filter(item => repositoryKey(item.repository) !== repositoryKey(repository)));
+    this.invalidate();
+  }
+
+  private async connectAccount(repository: Repository): Promise<void> {
     trust();
     this.validate(repository);
-    if (action === 'Connect GitHub account') {
-      if (repository.provider !== 'github') throw new Error('Use a repository token for GitLab or Azure DevOps.');
-      const provider = githubAccountProvider(repository);
-      if (!provider) throw new Error('Configure github-enterprise.uri for this exact host first.');
-      const session = await vscode.authentication.getSession(provider, scopes, { createIfNone: true, clearSessionPreference: true });
-      const generation = this.revision;
-      this.check(generation);
-      if (!session) throw new Error('GitHub account authorization was not completed.');
-      const candidate: Candidate = { repository, token: session.accessToken, username: 'x-access-token', scheme: 'bearer', account: session.account.id };
-      if (!await this.probe(repository, candidate, generation)) throw new Error('This account cannot access the selected repository.');
-      await this.save({ repository, account: session.account.id });
-    } else {
-      const token = await vscode.window.showInputBox({ prompt: 'Repository-scoped personal access token (stored only in VS Code SecretStorage)', password: true, ignoreFocusOut: true });
-      if (!token) return;
-      const generation = this.revision;
-      this.check(generation);
-      const candidate: Candidate = { repository, token, username: repository.provider === 'gitlab' ? 'oauth2' : 'apm', scheme: repository.provider === 'github' ? 'bearer' : 'basic' };
-      if (!await this.probe(repository, candidate, generation)) throw new Error('This token cannot access the selected repository.');
-      const secret = `${this.namespace}.token.${randomUUID()}`;
-      const old = this.bindings().find(item => repositoryKey(item.repository) === repositoryKey(repository));
-      await this.context.secrets.store(secret, token);
-      await this.save({ repository, secret });
-      if (old?.secret) await this.context.secrets.delete(old.secret);
-    }
+    if (repository.provider !== 'github') throw new Error('Use a repository token for GitLab or Azure DevOps.');
+    const provider = githubAccountProvider(repository);
+    if (!provider) throw new Error('Configure github-enterprise.uri for this exact host first.');
+    const session = await vscode.authentication.getSession(provider, scopes, { createIfNone: true, clearSessionPreference: true });
+    const generation = this.revision;
+    this.check(generation);
+    if (!session) throw new Error('GitHub account authorization was not completed.');
+    const candidate: Candidate = { repository, token: session.accessToken, username: 'x-access-token', scheme: 'bearer', account: session.account.id };
+    if (!await this.probe(repository, candidate, generation)) throw new Error('This account cannot access the selected repository.');
+    await this.save({ repository, account: session.account.id });
+    await this.saved();
+  }
+
+  private async addToken(repository: Repository): Promise<void> {
+    trust();
+    this.validate(repository);
+    const token = await vscode.window.showInputBox({ prompt: 'Repository-scoped personal access token (stored only in VS Code SecretStorage)', password: true, ignoreFocusOut: true });
+    if (!token) return;
+    const generation = this.revision;
+    this.check(generation);
+    const candidate: Candidate = { repository, token, username: repository.provider === 'gitlab' ? 'oauth2' : 'apm', scheme: repository.provider === 'github' ? 'bearer' : 'basic' };
+    if (!await this.probe(repository, candidate, generation)) throw new Error('This token cannot access the selected repository.');
+    const secret = `${this.namespace}.token.${randomUUID()}`;
+    const old = this.bindings().find(item => repositoryKey(item.repository) === repositoryKey(repository));
+    await this.context.secrets.store(secret, token);
+    await this.save({ repository, secret });
+    if (old?.secret) await this.context.secrets.delete(old.secret);
+    await this.saved();
+  }
+
+  private async saved(): Promise<void> {
     this.invalidate();
     await vscode.window.showInformationMessage('Repository authentication saved. Credentials are never shared with the webview.');
   }

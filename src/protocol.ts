@@ -17,6 +17,42 @@ export interface DependencyTreeView {
   /** Installed packages in the scope changed after the tree was loaded. */
   stale?: boolean;
 }
+export const marketplaceActions = ['add', 'remove', 'ref', 'copy', 'reveal', 'auth', 'checkAccess', 'accounts'] as const;
+export type MarketplaceAction = typeof marketplaceActions[number];
+/** `user` is APM's marketplace registry; `project` is the selected workspace folder's root `apm.yml`. */
+export type MarketplaceScope = 'user' | 'project';
+/**
+ * Repository authentication the extension uses for a marketplace's metadata and APM commands, from local state only.
+ * `host`: the source's HTTPS host must be approved first. Credentials never reach the webview.
+ */
+export type MarketplaceAuth =
+  | ({ status: 'account'; account: string } & MarketplaceRepositoryAuth)
+  | ({ status: 'token' | 'none'; github: boolean } & MarketplaceRepositoryAuth)
+  | { status: 'host'; host: string };
+export interface MarketplaceRepositoryAuth {
+  repository: string;
+  provider: 'github' | 'gitlab' | 'azure';
+  checked?: { at: string; via: string };
+}
+export interface MarketplaceRow {
+  name: string;
+  source: string;
+  ref?: string;
+  /** User registration reconciled from the user manifest (`~/.apm/apm.yml`). */
+  manifest?: boolean;
+  /** A project declaration with the same name takes precedence in this project. */
+  shadowed?: boolean;
+  /** Why the entry cannot be copied to the other scope. */
+  copyBlocked?: string;
+  /** Absent for local and direct JSON URL sources, which APM reads without repository authentication. */
+  auth?: MarketplaceAuth;
+}
+export interface MarketplaceConfig {
+  user: MarketplaceRow[];
+  userError?: string;
+  /** Absent without a local workspace folder. */
+  project?: { label: string; manifest: boolean; entries: MarketplaceRow[]; error?: string };
+}
 export interface State {
   mode: Mode;
   gallery?: boolean;
@@ -39,6 +75,7 @@ export interface State {
   catalog: PackageItem[];
   installed: PackageItem[];
   marketplaces: Marketplace[];
+  marketplaceConfig?: MarketplaceConfig;
   commands: CommandDescriptor[];
   availableCommands: string[];
   result?: string;
@@ -61,6 +98,7 @@ export type Message =
   | { type: 'details'; id: string; scopeKey?: string }
   | { type: 'dependencyWhy'; id: string; scopeKey: string }
   | { type: 'packageAction'; action: PackageAction }
+  | { type: 'marketplace'; action: MarketplaceAction; scope?: MarketplaceScope; name?: string }
   | { type: 'external'; url: string }
   | { type: 'workflow'; workflow: Workflow }
   | { type: 'navigate'; id: string }
@@ -87,6 +125,13 @@ export function parseMessage(value: unknown): Message {
   const stringFields: Record<string, string> = { scope: 'key', filters: 'search', external: 'url', navigate: 'id', openTarget: 'target' };
   const field = stringFields[value.type];
   if (field && typeof value[field] === 'string') return { type: value.type, [field]: value[field] } as Message;
+  if (value.type === 'marketplace' && marketplaceActions.includes(value.action as MarketplaceAction) &&
+    (value.scope === undefined || value.scope === 'user' || value.scope === 'project') &&
+    (value.name === undefined || (typeof value.name === 'string' && /^[A-Za-z0-9._-]+$/.test(value.name)))) {
+    if (value.action !== 'add' && value.action !== 'accounts' && (value.scope === undefined || value.name === undefined)) throw new Error('Invalid marketplace request.');
+    return { type: 'marketplace', action: value.action as MarketplaceAction,
+      ...(value.scope ? { scope: value.scope as MarketplaceScope } : {}), ...(typeof value.name === 'string' ? { name: value.name } : {}) };
+  }
   if (value.type === 'packageAction' && packageActions.includes(value.action as PackageAction)) return { type: 'packageAction', action: value.action as PackageAction };
   throw new Error('Unknown or malformed webview request.');
 }

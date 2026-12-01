@@ -1,12 +1,12 @@
 import { homedir } from 'node:os';
 import { basename, resolve } from 'node:path';
-import { fileURLToPath, pathToFileURL } from 'node:url';
-import { gitPortSuffix, record } from '../apm/adapters';
+import { fileURLToPath } from 'node:url';
+import { gitPortSuffix } from '../apm/adapters';
 import { containsUrlCredentials } from '../apm/redact';
 import type { Marketplace } from '../apm/types';
 
-/** One `apm.marketplaces` item: `[name=]source[#ref]`. */
-export interface MarketplaceEntry { text: string; source: string; name?: string; ref?: string; local: boolean; relative?: boolean }
+/** A user-entered marketplace source: `[name=]source[#ref]`. */
+export interface MarketplaceEntry { text: string; source: string; name?: string; ref?: string; path?: string; local: boolean; relative?: boolean }
 
 const NAMED = /^([A-Za-z0-9._-]+)=(.+)$/;
 const DEFAULT_REF = 'main';
@@ -73,7 +73,7 @@ function localPath(source: string) {
 
 export function addArguments(entry: MarketplaceEntry): string[] {
   return ['marketplace', 'add', entry.local ? localPath(entry.source) : entry.source,
-    ...(entry.name ? ['--name', entry.name] : []), ...(entry.ref ? ['--ref', entry.ref] : [])];
+    ...(entry.name ? ['--name', entry.name] : []), ...(entry.ref ? ['--ref', entry.ref] : []), ...(entry.path ? ['--path', entry.path] : [])];
 }
 
 /** Normalized location so `owner/repo`, HTTPS, SSH and file URI spellings of one source compare equal. */
@@ -119,113 +119,8 @@ export function matches(entry: MarketplaceEntry, marketplace: Marketplace): bool
   const requestedTransport = transport(entry.source), registeredTransport = transport(marketplace.source);
   if (requestedTransport && registeredTransport && requestedTransport !== registeredTransport) return false;
   if (entry.name && entry.name.toLowerCase() !== marketplace.name.toLowerCase()) return false;
+  if (entry.path !== undefined && entry.path !== marketplace.path) return false;
   return !supportsRef(entry.source) || (entry.ref ?? DEFAULT_REF) === (marketplace.ref || DEFAULT_REF);
-}
-
-/** The setting text that represents an existing registration. */
-export function entryText(marketplace: Marketplace): string {
-  const { source } = marketplace;
-  const github = (marketplace.host ?? 'github.com').toLowerCase() === 'github.com'
-    ? /^(?:https:\/\/github\.com\/|github\.com\/)?([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+?)(?:\.git)?\/?$/i.exec(source)?.slice(1).join('/')
-    : undefined;
-  let text = github ?? (isLocal(source) ? pathToFileURL(localPath(source)).href : source);
-  if (supportsRef(source) && marketplace.ref && marketplace.ref !== DEFAULT_REF) {
-    text += `#${isLocal(source) ? encodeURIComponent(marketplace.ref) : marketplace.ref}`;
-  }
-  if (marketplace.name !== lastSegment(source) && NAMED.test(`${marketplace.name}=x`)) text = `${marketplace.name}=${text}`;
-  return text;
-}
-
-/** Relative paths become stable, host-specific file URIs after registration. */
-export function resolvedText(entry: MarketplaceEntry): string {
-  if (!entry.relative) return entry.text;
-  return `${entry.name ? `${entry.name}=` : ''}${pathToFileURL(entry.source).href}${entry.ref ? `#${encodeURIComponent(entry.ref)}` : ''}`;
-}
-
-/** Convert one declaration from the previous structured setting without losing its APM options. */
-export function legacyEntry(value: unknown, workspaceRoot?: string): string {
-  if (!record(value) || typeof value.source !== 'string' || !value.source.trim()) throw new Error('A legacy marketplace entry needs a source.');
-  for (const key of ['name', 'ref', 'branch', 'host']) {
-    if (value[key] !== undefined && typeof value[key] !== 'string') throw new Error(`Legacy marketplace ${key} must be a string.`);
-  }
-  const ref = typeof value.ref === 'string' && value.ref ? value.ref : undefined;
-  const branch = typeof value.branch === 'string' && value.branch ? value.branch : undefined;
-  if (ref && branch) throw new Error('Legacy marketplace ref and branch cannot both be set.');
-  let source = value.source.trim();
-  const host = typeof value.host === 'string' ? value.host.trim() : '';
-  if (host && !/^[A-Za-z0-9.-]+(?::\d+)?$/.test(host)) throw new Error('Legacy marketplace host is invalid.');
-  if (host && /^[^/:\s]+\/[^/:\s]+(?:#[^#]+)?$/.test(source)) source = `${host}/${source}`;
-  const requestedRef = ref ?? branch;
-  if (requestedRef) {
-    if (isLocal(source) && !source.startsWith('file://')) {
-      if (relativePath(source)) {
-        if (!workspaceRoot) throw new Error('A legacy relative marketplace path requires exactly one local workspace folder.');
-        source = pathToFileURL(resolve(workspaceRoot, source)).href;
-      } else source = pathToFileURL(localPath(source)).href;
-    }
-    if (source.includes('#')) throw new Error('A legacy marketplace cannot combine a source #ref with ref or branch.');
-    source += `#${isLocal(source) ? encodeURIComponent(requestedRef) : requestedRef}`;
-  }
-  if (typeof value.name === 'string' && value.name && !/^[A-Za-z0-9._-]+$/.test(value.name)) throw new Error('Legacy marketplace name is invalid.');
-  const name = typeof value.name === 'string' && value.name ? `${value.name}=` : '';
-  return resolvedText(parseEntry(`${name}${source}`, workspaceRoot));
-}
-
-export interface SyncPlan {
-  /** Setting value after mirroring registry changes made outside VS Code. */
-  setting: string[];
-  /** Setting text → registered marketplace name. */
-  links: Record<string, string>;
-  add: MarketplaceEntry[];
-  remove: string[];
-  invalid: { text: string; error: string }[];
-}
-
-/**
- * Three-way merge between the setting, the APM registry and the last synchronized links.
- * Entries removed from the setting are unregistered; registrations removed outside VS Code are removed from the setting;
- * registrations added outside VS Code are appended to the setting.
- */
-export function planSync(setting: readonly string[], registered: readonly Marketplace[], links: Readonly<Record<string, string>>, skip: ReadonlySet<string> = new Set(), workspaceRoot?: string): SyncPlan {
-  const unsafe = registered.find(m => containsUrlCredentials(m.source));
-  if (unsafe) throw new Error(`APM marketplace "${unsafe.name}" has credentials in its URL. Remove or replace that registration and use APM authentication before syncing marketplaces.`);
-  const names = new Set(registered.map(m => m.name));
-  const claimed = new Set<string>(), seen = new Set<string>(), present = new Set(setting.map(s => s.trim()));
-  const plan: SyncPlan = { setting: [], links: {}, add: [], remove: [], invalid: [] };
-  const claim = (text: string, name: string) => {
-    plan.links[text] = name;
-    claimed.add(name);
-  };
-  for (const raw of setting) {
-    let entry: MarketplaceEntry;
-    try { entry = parseEntry(raw, workspaceRoot); } catch (error) {
-      plan.invalid.push({ text: raw, error: error instanceof Error ? error.message : String(error) }); plan.setting.push(raw); continue;
-    }
-    const identity = JSON.stringify([location(entry.source), entry.name?.toLowerCase() ?? '', supportsRef(entry.source) ? entry.ref ?? DEFAULT_REF : '']);
-    const linked = links[entry.text];
-    if (linked !== undefined && !names.has(linked)) continue;
-    const registration = linked === undefined ? undefined : registered.find(m => m.name === linked);
-    if (registration && !matches(entry, registration)) {
-      const updated = entryText(registration);
-      plan.setting.push(updated); claim(updated, registration.name); continue;
-    }
-    const text = resolvedText(entry);
-    plan.setting.push(text);
-    if (seen.has(identity)) continue;
-    seen.add(identity);
-    if (linked !== undefined) { claim(text, linked); continue; }
-    const match = registered.find(m => !claimed.has(m.name) && matches(entry, m));
-    if (match) { claim(text, match.name); continue; }
-    if (!skip.has(entry.text)) plan.add.push(entry);
-  }
-  plan.remove = [...new Set(Object.entries(links).filter(([text]) => !present.has(text)).map(([, name]) => name))]
-    .filter(name => names.has(name) && !claimed.has(name));
-  for (const marketplace of registered) {
-    if (claimed.has(marketplace.name) || plan.remove.includes(marketplace.name)) continue;
-    const text = entryText(marketplace);
-    plan.setting.push(text); claim(text, marketplace.name);
-  }
-  return plan;
 }
 
 /** Pick an explicit alias so registration cannot replace an unrelated marketplace's manifest-derived name. */

@@ -12,6 +12,7 @@ import { ApmClient } from '../../src/apm/client';
 import { formatWorkspaceAudit, parseAudit } from '../../src/apm/actions';
 import { descriptors } from '../../src/apm/commands';
 import { addArguments, matches, parseEntry } from '../../src/config/marketplaces';
+import { readProjectMarketplaces } from '../../src/apm/manifest';
 
 const executable = process.env.APM_TEST_EXECUTABLE;
 const git = promisify(execFile);
@@ -124,7 +125,7 @@ test('real baseline CLI covers every descriptor and option', { skip: !executable
     const project = join(home, 'project'); await mkdir(project);
     const client = new ApmClient({ executable: executable!, cwd: project, home });
     const probe = await client.probe();
-    assert.equal(probe.version, '0.35.0');
+    assert.equal(probe.version, process.env.APM_TEST_VERSION ?? '0.39.2');
     const helpCache = new Map<string, string>();
     for (const descriptor of descriptors) {
       const help = await client.execute([...descriptor.command, '--help']);
@@ -222,6 +223,80 @@ test('real baseline package workflows browse, install and read full metadata', {
     assert.equal(marketplaceInstalled[0].marketplace, 'local', JSON.stringify(marketplaceInstalled));
     assert.equal(marketplaceInstalled[0].id, 'local::sample');
   } finally { await rm(home, { recursive: true }); }
+});
+
+test('project-declared marketplace overrides a same-named registered catalog', { skip: !executable, timeout: 60_000 }, async () => {
+  const home = await mkdtemp(join(tmpdir(), 'apm-project-marketplace-'));
+  try {
+    const project = join(home, 'project'), registered = join(home, 'registered'), declared = join(home, 'declared');
+    await mkdir(project); await mkdir(registered); await mkdir(declared);
+    for (const [market, description, body] of [[registered, 'Registered catalog', 'REGISTERED'], [declared, 'Project catalog', 'PROJECT']] as const) {
+      const pkg = join(market, 'package');
+      await mkdir(join(pkg, '.apm', 'skills', 'sample'), { recursive: true });
+      await writeFile(join(market, 'marketplace.json'), JSON.stringify({
+        name: 'shared', plugins: [{ name: 'sample', source: './package', version: '1.0.0', description }]
+      }));
+      await writeFile(join(pkg, 'apm.yml'), 'name: sample\nversion: 1.0.0\nincludes: auto\n');
+      await writeFile(join(pkg, '.apm', 'skills', 'sample', 'SKILL.md'), `---\nname: sample\ndescription: sample skill\n---\n${body}\n`);
+    }
+    await writeFile(join(project, 'apm.yml'), `name: project\nversion: 1.0.0\ntargets: [copilot]\nmarketplaces:\n  - name: shared\n    source: ${declared}\ndependencies:\n  apm: []\n`);
+    const client = new ApmClient({ executable: executable!, cwd: project, home });
+    const add = await client.execute(['marketplace', 'add', registered, '--name', 'shared']);
+    assert.equal(add.exitCode, 0, add.stdout + add.stderr);
+    const [projectMarketplace] = await readProjectMarketplaces(project, home);
+    const catalog = await client.getCatalog([projectMarketplace]);
+    assert.deepEqual(catalog.errors, []);
+    assert.equal(catalog.items[0].description, 'Project catalog');
+    const install = await client.execute(['install', 'sample@shared', '--target', 'copilot']);
+    assert.equal(install.exitCode, 0, install.stdout + install.stderr);
+    assert.match(await readFile(join(project, '.agents', 'skills', 'sample', 'SKILL.md'), 'utf8'), /PROJECT/);
+  } finally { await rm(home, { recursive: true }); }
+});
+
+test('real project SSH marketplace reads the checkout cached by APM', {
+  skip: !executable || process.platform === 'win32', timeout: 60_000
+}, async () => {
+  const home = await mkdtemp(join(tmpdir(), 'apm-project-ssh-'));
+  const cache = process.env.APM_CACHE_DIR, noCache = process.env.APM_NO_CACHE;
+  const cacheRoot = join(home, 'cache');
+  process.env.APM_CACHE_DIR = cacheRoot;
+  delete process.env.APM_NO_CACHE;
+  try {
+    const project = join(home, 'project'), repository = join(home, 'repository'), ssh = join(home, 'ssh');
+    await mkdir(project); await mkdir(repository);
+    const env: NodeJS.ProcessEnv = {
+      PATH: process.env.PATH, HOME: home, USERPROFILE: home, APM_CACHE_DIR: cacheRoot,
+      GIT_CONFIG_GLOBAL: join(home, 'gitconfig'), GIT_CONFIG_NOSYSTEM: '1', GIT_TERMINAL_PROMPT: '0',
+      GIT_SSH_VARIANT: 'ssh', GIT_AUTHOR_NAME: 'APM Test', GIT_AUTHOR_EMAIL: 'apm-test@example.invalid',
+      GIT_COMMITTER_NAME: 'APM Test', GIT_COMMITTER_EMAIL: 'apm-test@example.invalid'
+    };
+    const quote = (value: string) => `'${value.replace(/'/g, "'\\''")}'`;
+    await writeFile(ssh, `#!/bin/sh\nexec git-upload-pack ${quote(repository)}\n`);
+    env.GIT_SSH_COMMAND = `sh ${quote(ssh)}`;
+    const runGit = (...args: string[]) => git('git', args, { cwd: repository, env });
+    await runGit('init', '-b', 'main');
+    await mkdir(join(repository, '.github', 'plugin'), { recursive: true });
+    await mkdir(join(repository, 'sample', '.apm', 'skills', 'sample'), { recursive: true });
+    await writeFile(join(repository, '.github', 'plugin', 'marketplace.json'), JSON.stringify({
+      name: 'shared', owner: { name: 'Example' }, plugins: [{ name: 'sample', source: './sample', description: 'SSH catalog' }]
+    }));
+    await writeFile(join(repository, 'sample', 'apm.yml'), 'name: sample\nversion: 1.0.0\nincludes: auto\n');
+    await writeFile(join(repository, 'sample', '.apm', 'skills', 'sample', 'SKILL.md'), '---\nname: sample\ndescription: Sample\n---\nSample.\n');
+    await runGit('add', '.'); await runGit('commit', '-m', 'fixture');
+    await writeFile(join(project, 'apm.yml'), [
+      'name: project', 'version: 1.0.0', 'marketplaces:', '  - name: shared',
+      '    source: git@gitea.test:team/marketplace.json', 'dependencies:', '  apm: []', ''
+    ].join('\n'));
+    await git(executable!, ['install', 'sample@shared', '--target', 'copilot'], { cwd: project, env, timeout: 50_000 });
+    const [marketplace] = await readProjectMarketplaces(project, home);
+    const catalog = await new ApmClient({ executable: executable!, cwd: project, home }).getCatalog([marketplace]);
+    assert.deepEqual(catalog.errors, []);
+    assert.equal(catalog.items[0]?.description, 'SSH catalog');
+  } finally {
+    if (cache === undefined) delete process.env.APM_CACHE_DIR; else process.env.APM_CACHE_DIR = cache;
+    if (noCache === undefined) delete process.env.APM_NO_CACHE; else process.env.APM_NO_CACHE = noCache;
+    await rm(home, { recursive: true, force: true });
+  }
 });
 
 test('real baseline CLI registers a local Git marketplace at the requested ref', { skip: !executable, timeout: 60_000 }, async () => {

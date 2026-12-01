@@ -17,7 +17,7 @@ Most operations have more than one entry point. Use whichever fits your workflow
 | **Command Palette** | Run any **APM:** command, such as **APM: Install Package** or **APM: Compile**. See [Commands](commands.md). |
 | **More APM Actions** | A searchable picker of dependency, trust, marketplace, MCP, and lifecycle workflows, in the view's **...** menu. |
 | **Context menus and editor title** | Right-click a folder, `apm.yml`, or any file in the Explorer or editor, or use the buttons above an open `apm.yml`. |
-| **Settings** | Configure the CLI path, marketplaces, scripts, remote images, and APM's own configuration. See [Settings](settings.md). |
+| **Settings** | Configure the CLI path, scripts, remote images, and APM's own configuration. See [Settings](settings.md). |
 | **Tasks** | Run compile, watch, validate, audit, and script workflows with **Tasks: Run Task**. See [Tasks and scripts](projects.md#tasks-and-scripts). |
 | **Notifications** | Confirm changes and choose recovery actions such as **Show APM Output**, **Run Doctor**, or **Retry**. |
 
@@ -41,7 +41,7 @@ Most operations have more than one entry point. Use whichever fits your workflow
 | I want to... | In the APM view | Command Palette or menu | Setting |
 | --- | --- | --- | --- |
 | [Install the APM CLI](getting-started.md#set-up-the-apm-cli) | **Install APM CLI** | **APM: Install or Upgrade CLI** | `apm.executablePath` |
-| [Add a marketplace](marketplaces.md#add-or-remove-a-marketplace) | **Add marketplace**, or **...** > **Settings** | **APM: Open Marketplace Settings** | `apm.marketplaces` |
+| [Add a marketplace](marketplaces.md#manage-marketplaces) | **Add marketplace**; **Marketplaces** in the package browser | **APM: Manage Marketplaces** | |
 | [Find a package](package-browser.md#search-and-filters) | Search box and filter (funnel) menu; **Open Package Browser** for a larger window | **APM: Open Package Browser** | |
 | [Install a package](managing-packages.md#install-a-package) | **Install** on a package page | **APM: Install Package** | `apm.config.target` for default targets |
 | [Preview a change](managing-packages.md#preview-changes) | **Preview install**, **Preview version…**, **Preview update** | | |

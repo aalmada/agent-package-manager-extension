@@ -994,6 +994,89 @@ test('plugin page buttons run package actions and show results in place', async 
   assert.equal(labels.includes('Audit'), false);
 });
 
+test('package browser manages project and user marketplaces in one section', () => {
+  const page = browser();
+  try {
+    Object.assign(page.state, { mode: 'gallery', gallery: true, browserSearch: '', marketplaceConfig: {
+      user: [
+        { name: 'team', source: 'https://github.com/acme/team', manifest: true, shadowed: true,
+          auth: { status: 'account', repository: 'https://github.com/acme/team', provider: 'github', account: 'octocat',
+            checked: { via: 'anonymous', at: '2026-01-01T12:00:00.000Z' } } },
+        { name: 'custom', source: 'https://github.com/acme/custom', copyBlocked: 'It uses the custom catalog path x.json, which apm.yml cannot declare.',
+          auth: { status: 'token', repository: 'https://github.com/acme/custom', provider: 'github', github: true } },
+        { name: 'json', source: 'https://example.test/marketplace.json' },
+        { name: 'enterprise', source: 'https://git.example.test/team/catalog', auth: { status: 'host', host: 'https://git.example.test' } }
+      ],
+      project: { label: 'project', manifest: true, entries: [{ name: 'team', source: 'acme/team', ref: 'v1',
+        auth: { status: 'none', repository: 'https://github.com/acme/team', provider: 'github', github: true } }] }
+    } });
+    page.update();
+    page.dom.window.dispatchEvent(new page.dom.window.MessageEvent('message', { data: { type: 'showSection', section: 'marketplaces' } }));
+    const document = page.document;
+    assert.equal(document.querySelector('#gallery-nav-marketplaces')!.getAttribute('aria-current'), 'page');
+    assert.equal(document.querySelector('#gallery-nav-marketplaces .gallery-nav-count')!.textContent, '5');
+    assert.equal(document.querySelector('.gallery-filter-panel, .gallery-filters'), null, 'Package filters are hidden');
+    assert.deepEqual([...document.querySelectorAll('.marketplace-group .gallery-group-heading > span:first-child')].map(node => node.textContent),
+      ['Project marketplaces', 'User marketplaces']);
+    const projectRow = document.querySelector('#marketplace-project-team')!;
+    assert.match(projectRow.textContent!, /ref: v1/);
+    const userRow = document.querySelector('#marketplace-user-team')!;
+    assert.match(userRow.textContent!, /From ~\/\.apm\/apm\.yml/);
+    assert.match(userRow.textContent!, /Overridden in this project/);
+    assert.match(userRow.textContent!, /Saved account: octocat/);
+    assert.match(userRow.textContent!, /GitHub repository: https:\/\/github\.com\/acme\/team/);
+    assert.match(userRow.textContent!, /Last access check: anonymous \(2026-01-01T12:00:00.000Z\)/);
+    assert.match(document.querySelector('#marketplace-user-custom')!.textContent!, /Saved token/);
+    assert.match(document.querySelector('#marketplace-user-enterprise')!.textContent!, /Host not approved/);
+    const actions = (id: string) => [...document.querySelectorAll<HTMLButtonElement>(`#${id} .marketplace-actions button`)];
+    const findAction = (id: string, label: string) => actions(id).find(node => node.getAttribute('aria-label') === label);
+    const projectActions = actions('marketplace-project-team');
+    assert.deepEqual(projectActions.map(node => node.title), ['Change ref', 'Copy to user', 'Show in apm.yml', 'Add authentication', 'Check access', 'Remove']);
+    assert.ok(projectActions.every(node => node.classList.contains('icon-button') && node.textContent === '' && node.querySelector('svg[aria-hidden="true"]')));
+    for (const [label, action] of [
+      ['Change the ref of team', 'ref'], ['Copy team to user marketplaces', 'copy'], ['Show team in apm.yml', 'reveal'],
+      ['Add authentication for team', 'auth'], ['Check repository access for team', 'checkAccess'], ['Remove team', 'remove']
+    ]) {
+      findAction('marketplace-project-team', label)!.click();
+      assert.equal(JSON.stringify(page.messages.at(-1)), JSON.stringify({ type: 'marketplace', action, scope: 'project', name: 'team' }));
+    }
+    const check = findAction('marketplace-project-team', 'Check repository access for team')!;
+    check.focus();
+    const tooltip = document.querySelector<HTMLElement>('#apm-webview-tooltip')!;
+    assert.equal(tooltip.textContent, 'Check access');
+    assert.equal(tooltip.hidden, false);
+    assert.equal(check.getAttribute('aria-describedby'), tooltip.id);
+    check.blur();
+    assert.equal(tooltip.hidden, true);
+    assert.ok(findAction('marketplace-user-team', 'Authentication for team'));
+    assert.ok(!findAction('marketplace-user-enterprise', 'Check repository access for enterprise'));
+    assert.ok(!findAction('marketplace-user-json', 'Check repository access for json'));
+    assert.ok(!actions('marketplace-user-json').some(node => /auth/i.test(node.getAttribute('aria-label')!)), 'Direct JSON URLs have no repository authentication');
+    findAction('marketplace-user-enterprise', 'Approve host for enterprise')!.click();
+    assert.equal(JSON.stringify(page.messages.at(-1)), JSON.stringify({ type: 'marketplace', action: 'auth', scope: 'user', name: 'enterprise' }));
+    document.querySelector<HTMLButtonElement>('#marketplace-accounts')!.click();
+    assert.equal(JSON.stringify(page.messages.at(-1)), JSON.stringify({ type: 'marketplace', action: 'accounts' }));
+    const blockedCopy = findAction('marketplace-user-custom', 'Copy custom to project')!;
+    assert.ok(blockedCopy.disabled, 'Undeclarable catalogs cannot be copied');
+    assert.match(blockedCopy.title, /custom catalog path x\.json/);
+    blockedCopy.dispatchEvent(new page.dom.window.MouseEvent('mouseenter'));
+    assert.equal(tooltip.textContent, blockedCopy.title);
+    assert.ok(!findAction('marketplace-user-json', 'Change the ref of json'), 'marketplace.json URLs have no ref');
+    findAction('marketplace-user-team', 'Copy team to project')!.click();
+    assert.equal(JSON.stringify(page.messages.at(-1)), JSON.stringify({ type: 'marketplace', action: 'copy', scope: 'user', name: 'team' }));
+    document.querySelector<HTMLButtonElement>('#marketplace-add-project')!.click();
+    assert.equal(JSON.stringify(page.messages.at(-1)), JSON.stringify({ type: 'marketplace', action: 'add', scope: 'project' }));
+    document.querySelector<HTMLButtonElement>('#marketplace-add')!.click();
+    assert.equal(JSON.stringify(page.messages.at(-1)), JSON.stringify({ type: 'marketplace', action: 'add' }));
+
+    page.state.marketplaceConfig = { user: [], project: { label: 'project', manifest: false, entries: [] } };
+    page.update();
+    assert.equal(document.querySelector('#marketplace-add-project'), null);
+    assert.match(document.querySelector('.marketplace-group')!.textContent!, /has no apm\.yml yet/);
+    assert.ok(document.querySelector<HTMLButtonElement>('#marketplace-add')!.disabled === false);
+  } finally { page.dom.window.close(); }
+});
+
 test('package browser groups cards by marketplace, filters in place and opens details with a back button', () => {
   const page = browser();
   try {
@@ -1005,7 +1088,7 @@ test('package browser groups cards by marketplace, filters in place and opens de
     assert.equal(root.className, 'gallery');
     assert.deepEqual([...page.document.querySelectorAll('.gallery-nav-item')].map(item =>
       [item.querySelector('.gallery-nav-label')?.textContent, item.querySelector('.gallery-nav-count')?.textContent]),
-    [['Catalog', '2'], ['Installed', '2'], ['Updates', '1'], ['Dependencies', '2']]);
+    [['Catalog', '2'], ['Installed', '2'], ['Updates', '1'], ['Dependencies', '2'], ['Marketplaces', '0']]);
     assert.equal(page.document.querySelector('#gallery-nav-catalog')!.getAttribute('aria-current'), 'page');
     assert.equal(page.document.querySelector('.gallery-header h1')!.textContent, 'Browse packages');
     assert.deepEqual([...page.document.querySelectorAll('.gallery-group-heading > span:first-child')].map(node => node.textContent), ['one', 'two']);
@@ -1016,9 +1099,9 @@ test('package browser groups cards by marketplace, filters in place and opens de
     press('ArrowDown');
     assert.equal(page.document.activeElement?.id, 'gallery-nav-installed');
     press('End');
-    assert.equal(page.document.activeElement?.id, 'gallery-nav-dependencies');
+    assert.equal(page.document.activeElement?.id, 'gallery-nav-marketplaces');
     press('ArrowUp');
-    assert.equal(page.document.activeElement?.id, 'gallery-nav-updates');
+    assert.equal(page.document.activeElement?.id, 'gallery-nav-dependencies');
     press('Home');
     assert.equal(page.document.activeElement?.id, 'gallery-nav-catalog');
 

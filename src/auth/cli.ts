@@ -1,6 +1,6 @@
 import { join } from 'node:path';
 import { record } from '../apm/adapters';
-import { marketplaceManifest, readMarketplaces } from '../apm/manifest';
+import { marketplaceManifest, mergeProjectMarketplaces, readMarketplaces, readProjectMarketplaces } from '../apm/manifest';
 import { marketplaceRepository, remoteSource } from '../apm/remoteMetadata';
 import type { Marketplace } from '../apm/types';
 import { repositoryFromSource, repositoryFromPackageSource, repositoryKey, type Repository, type RepositoryHost } from './repositories';
@@ -40,38 +40,45 @@ export async function cliEnvironment(authentication: CliAuthentication, args: re
     const repository = packageSource ? repositoryFromPackageSource(source, authentication.hosts()) : repositoryFromSource(source, authentication.hosts());
     if (repository) repositories.set(repositoryKey(repository), repository);
   };
-  const addMarketplace = async (marketplace: Marketplace, pluginName?: string) => {
+  const addMarketplace = async (marketplace: Marketplace, pluginNames: readonly string[]) => {
     if (!/^(?:file:|\/|\.\/|\.\.\/)/.test(marketplace.source)) {
       const repository = marketplaceRepository(marketplace, authentication.hosts());
       if (repository) repositories.set(repositoryKey(repository), repository);
     }
-    if (!pluginName) return;
+    if (!pluginNames.length) return;
     const snapshot = await marketplaceManifest(marketplace, home);
     const plugins = snapshot.manifest?.plugins;
     if (Array.isArray(plugins)) {
-      const plugin = plugins.find(candidate => record(candidate) && candidate.name === pluginName);
-      if (record(plugin)) {
-        const source = remoteSource(plugin.source, marketplace, authentication.hosts());
-        if (source) repositories.set(repositoryKey(source.repository), source.repository);
+      for (const pluginName of pluginNames) {
+        const plugin = plugins.find(candidate => record(candidate) && candidate.name === pluginName);
+        if (record(plugin)) {
+          const source = remoteSource(plugin.source, marketplace, authentication.hosts());
+          if (source) repositories.set(repositoryKey(source.repository), source.repository);
+        }
       }
     }
   };
-  const selectedMarketplaces = new Map<string, string | undefined>();
+  const selectedMarketplaces = new Map<string, Set<string>>();
   function expression(value: string) {
     const match = /^([^/@:#]+)@([^/#]+)(?:#.*)?$/.exec(value);
-    if (match) selectedMarketplaces.set(match[2], match[1]);
-    else add(value, true);
+    if (match) {
+      const name = match[2].toLowerCase(), plugins = selectedMarketplaces.get(name) ?? new Set<string>();
+      plugins.add(match[1]);
+      selectedMarketplaces.set(name, plugins);
+    } else add(value, true);
   }
   if (args[0] === 'marketplace') {
     if (args[1] === 'add') add(args[2]);
     else for (const marketplace of registered.filter(entry => !args[2] || entry.name === args[2])) add(marketplace.source);
   } else {
     for (const arg of args.slice(1).filter(value => !value.startsWith('-'))) expression(arg);
-    const root = args.includes('--global') ? join(home, '.apm') : cwd;
+    const global = args.includes('--global') || args.includes('-g');
+    const root = global ? join(home, '.apm') : cwd;
     for (const dependency of await dependencyExpressions(root)) expression(dependency);
-    for (const [name, plugin] of selectedMarketplaces) {
-      const marketplace = registered.find(entry => entry.name === name);
-      if (marketplace) await addMarketplace(marketplace, plugin);
+    const effective = global ? registered : mergeProjectMarketplaces(registered, await readProjectMarketplaces(root, home));
+    for (const [name, plugins] of selectedMarketplaces) {
+      const marketplace = effective.find(entry => entry.name.toLowerCase() === name);
+      if (marketplace) await addMarketplace(marketplace, [...plugins]);
     }
   }
   signal?.throwIfAborted();

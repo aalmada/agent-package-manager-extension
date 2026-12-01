@@ -23,6 +23,21 @@ function safePath(path: string, spaces = false): boolean {
     (spaces ? /^[\w .-]+$/ : /^[\w.-]+$/).test(part));
 }
 
+/** HTTPS origin of a remote Git source, whether or not its host is approved. */
+export function sourceOrigin(source: string): string | undefined {
+  const value = source.trim();
+  const ssh = /^git@([^/:\s]+):/.exec(value) ?? /^ssh:\/\/git@([^/:\s]+)[/:]/.exec(value);
+  if (ssh) return `https://${ssh[1].toLowerCase()}`;
+  if (/^https:\/\//i.test(value)) {
+    try {
+      const url = new URL(value);
+      return url.username || url.password ? undefined : url.origin;
+    } catch { return undefined; }
+  }
+  const qualified = /^([a-z0-9-]+(?:\.[a-z0-9-]+)+)\/[^/\s]+\/[^\s]+$/i.exec(value);
+  return qualified ? `https://${qualified[1].toLowerCase()}` : undefined;
+}
+
 export function repositoryFromSource(source: string, hosts: readonly RepositoryHost[] = []): Repository | undefined {
   if (!source || /[\\\t\r\n?]/.test(source)) return undefined;
   let value = source.split('#')[0].replace(/\/$/, '').replace(/\.git$/, '');

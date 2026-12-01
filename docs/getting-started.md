@@ -5,7 +5,7 @@ This page takes you from installing the extension to installing your first APM p
 ## Requirements
 
 - **VS Code 1.96 or later**, on the desktop or through Remote Development (SSH, WSL, or dev containers). Browser-only VS Code and virtual workspaces are not supported because they cannot run the APM CLI.
-- **The APM CLI** on the host where the extension runs. The extension does not bundle the CLI. It targets APM 0.35.0; see [APM version compatibility](troubleshooting.md#apm-version-compatibility).
+- **The APM CLI** on the host where the extension runs. The extension does not bundle the CLI. It targets APM 0.39.2; see [APM version compatibility](troubleshooting.md#apm-version-compatibility).
 - **A trusted workspace.** The extension does not run APM or read package sources until the workspace is trusted. See [Workspace Trust](security-and-trust.md#workspace-trust).
 
 ## Install the extension
@@ -36,15 +36,15 @@ The installer offers Homebrew (WinGet on Windows) or Python pip (Python 3.10 or 
 
 ## Add a marketplace
 
-The catalog lists packages from the marketplaces registered with APM. The extension starts with the `netfabric/intelligentium` marketplace.
+The catalog lists packages from your user marketplaces, registered with APM, and from the project marketplaces declared in the root `apm.yml`. If APM has no marketplaces yet, the extension registers the default `netfabric/intelligentium` marketplace once.
 
 | Where | What to do |
 | --- | --- |
-| APM view | Choose **Add marketplace** when the catalog has no marketplaces, or open the **...** menu and choose **Settings**. |
-| Command Palette | Run **APM: Open Marketplace Settings**. |
-| Settings | Edit `apm.marketplaces`. |
+| APM view | Choose **Add marketplace** when the catalog has no marketplaces. |
+| Package browser | Choose **Marketplaces** in the section list. |
+| Command Palette | Run **APM: Manage Marketplaces**. |
 
-Each change runs `apm marketplace add` or `apm marketplace remove`. See [Marketplaces](marketplaces.md) for the accepted source formats.
+Choose **Add marketplace**, pick **User** or **Project**, and enter the source. See [Marketplaces](marketplaces.md#manage-marketplaces) for the accepted source formats.
 
 ## Initialize a project
 

@@ -8,17 +8,19 @@ Packages and marketplaces can live in private repositories on GitHub.com, GitHub
 | --- | --- |
 | Command Palette | Run **APM: Sign in to GitHub** to authorize a GitHub account through VS Code Accounts. |
 | Command Palette | Run **APM: Manage Repository Accounts** to connect an account or token to a specific repository. |
+| Package browser | On the **Marketplaces** page, choose a marketplace's **Add authentication**, **Authentication**, or **Approve host** action, or **Repository accounts** in the header. See [Marketplace authentication](marketplaces.md#marketplace-authentication). |
 | Error notifications | When an operation fails because of authentication, choose **Sign in to GitHub**, **Manage Repository Accounts**, or **Authentication Help**. |
 
 Sign-in is requested only after an explicit action. Background refresh never prompts for sign-in or consent.
 
-**APM: Manage Repository Accounts** offers four actions:
+**APM: Manage Repository Accounts** offers these actions:
 
 | Action | What it does |
 | --- | --- |
 | **Connect GitHub account** | Binds a GitHub account from VS Code Accounts to a repository after verifying its access. |
 | **Add repository token** | Stores a repository-scoped personal access token after verifying its access. |
 | **Approve repository host** | Approves the HTTPS origin of a GitHub Enterprise, GitLab, or Azure DevOps host and chooses its provider type. |
+| **Manage approved hosts** | Lists built-in and custom hosts and lets you revoke a custom host's approval. |
 | **Remove repository authentication** | Disconnects a repository and deletes its owned token. |
 
 When connecting an account or token, choose a repository from the list or **Enter another repository...**. The list includes configured marketplaces, known repositories, and the remote dependencies in the selected scope; local lockfile entries are not included. It is built locally, without checking access, until you choose a credential.
@@ -47,6 +49,8 @@ Grant organization SSO access where your organization requires it.
 
 Approve a host before adding credentials for it: choose **Approve repository host**, enter its HTTPS origin without a path, and choose its provider (`github`, `gitlab`, or `azure`). Existing SSH aliases are not treated as HTTPS API hosts.
 
+Choose **Manage approved hosts** in **APM: Manage Repository Accounts** or under **Repository accounts** on the Marketplaces page to review hosts and revoke a custom approval. Built-in hosts cannot be revoked. Revoking prevents the extension from using credentials on that host but retains its saved bindings and tokens; approving the same host and provider again makes them available. Remove repository authentication before revoking if you also want to delete its saved token. This does not change APM's own Git or SSH authentication.
+
 Other Git hosts keep working through the CLI and SSH, but the extension cannot browse their remote contents.
 
 ## Rate limits
@@ -58,7 +62,7 @@ Other Git hosts keep working through the CLI and SSH, but the extension cannot b
 
 ## Switch or remove credentials
 
-Run **APM: Manage Repository Accounts** again to change a repository's account or token, or choose **Remove repository authentication**. Removing does not sign the account out of VS Code Accounts or revoke the token at its provider.
+Run **APM: Manage Repository Accounts** again to change a repository's account or token, or choose **Remove repository authentication**. For a marketplace, use its **Authentication** action on the **Marketplaces** page. Removing does not sign the account out of VS Code Accounts or revoke the token at its provider.
 
 Account changes clear cached authentication and reload open package pages. Running processes keep their existing environment.
 
@@ -68,9 +72,9 @@ Account bindings are kept per extension host. SecretStorage is managed by VS Cod
 
 ## CLI authentication compatibility
 
-Separate marketplace registrations and refreshes can use different credentials, even for two repositories in the same organization. Remote contents, descriptions, and READMEs use the actual plugin repository's credentials.
+Separate marketplace registrations and refreshes can use different credentials, even for two repositories in the same organization. Workspace operations use project marketplace declarations in preference to same-named user registrations; global operations use user registrations. Remote contents, descriptions, and READMEs use the actual plugin repository's credentials.
 
-APM 0.35.0 has no enforceable per-repository credential hook across its whole resolver. The extension therefore blocks operations that need conflicting credentials before starting the CLI, rather than retrying an install or update with another account after files may have changed.
+APM does not provide enforceable per-repository credential routing across its whole resolver. The extension therefore blocks operations that need conflicting credentials before starting the CLI, rather than retrying an install or update with another account after files may have changed.
 
 - One GitHub account can cover multiple declared repositories.
 - Resolver operations with saved bindings outside their known repository context, mixed origins, or unsupported credential types are blocked conservatively.
@@ -80,6 +84,6 @@ Sources without managed credentials keep APM's existing environment and CLI auth
 
 ## Credentials in URLs
 
-Do not put credentials in HTTP(S) URLs or passwords in other URLs. Use VS Code Accounts, **APM: Manage Repository Accounts**, or APM's own authentication. The extension rejects such URLs and does not copy an existing APM marketplace registration that contains credentials into its settings; remove or replace that registration in APM first.
+Do not put credentials in HTTP(S) URLs or passwords in other URLs. Use VS Code Accounts, **APM: Manage Repository Accounts**, or APM's own authentication. The extension rejects such URLs and does not copy an existing APM marketplace registration that contains credentials into a project's `apm.yml`; remove or replace that registration in APM first.
 
 For a misleading **No marketplace.json found** error on a private repository, see [Troubleshooting](troubleshooting.md#no-marketplacejson-found).

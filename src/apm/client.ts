@@ -157,15 +157,17 @@ export class ApmClient {
     // Keep requests bounded; CLI fetching also owns transport authentication.
     for (const marketplace of marketplaces) {
       try {
-        if (!options.cachedOnly && !isAbsolute(marketplace.source) && !marketplace.source.startsWith('file://')) {
+        if (!marketplace.projectDeclared && !options.cachedOnly && !isAbsolute(marketplace.source) && !marketplace.source.startsWith('file://')) {
           await this.checked(['marketplace', 'update', marketplace.name]);
         }
         let manifest: Record<string, unknown> | undefined;
+        let notice: string | undefined;
         try {
           const snapshot = await marketplaceManifest(marketplace, this.home);
           manifest = snapshot.manifest;
+          notice = snapshot.notice;
         } catch (error) {
-          if (options.cachedOnly) throw error;
+          if (options.cachedOnly || marketplace.projectDeclared) throw error;
           errors.push(`${marketplace.name}: Full manifest could not be read; using the CLI table. ${String(error)}`);
         }
         if (manifest && Array.isArray(manifest.plugins)) {
@@ -182,6 +184,11 @@ export class ApmClient {
               installed: false, metadata: { plugin, installExpression: `${plugin.name}@${marketplace.name}` }
             });
           }
+          continue;
+        }
+        if (marketplace.projectDeclared) {
+          if (notice) errors.push(`${marketplace.name}: ${notice}`);
+          else errors.push(`${marketplace.name}: The project-declared marketplace manifest has no plugins list.`);
           continue;
         }
         if (options.cachedOnly) throw new ApmError(`No cached plugin manifest is available for ${marketplace.name}.`);
@@ -299,7 +306,10 @@ export class ApmClient {
     let plugin = record(item.metadata?.plugin) ? item.metadata.plugin : undefined;
     let packageMetadata: PackageMetadata | undefined;
     if (item.marketplace) {
-      const marketplace = (await this.getMarketplaces()).find(m => m.name === item.marketplace);
+      const declared = item.metadata?.projectMarketplace;
+      const marketplace = record(declared) && typeof declared.name === 'string' && typeof declared.source === 'string'
+        ? { ...declared, name: declared.name, source: declared.source }
+        : (await this.getMarketplaces()).find(m => m.name === item.marketplace);
       if (marketplace) {
         try {
           const snapshot = await marketplaceManifest(marketplace, this.home);

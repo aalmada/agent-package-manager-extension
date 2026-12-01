@@ -1,4 +1,4 @@
-import type { BrowserSection, State, Message } from '../protocol';
+import type { BrowserSection, MarketplaceAction, MarketplaceRow, MarketplaceScope, State, Message } from '../protocol';
 import type { PackageAction } from '../apm/actions';
 import type { PackageItem, Scope } from '../apm/types';
 import { dependencyTreeItem, type DependencyTreeNode } from '../apm/dependencyTree';
@@ -19,8 +19,9 @@ tooltipNode.setAttribute('role', 'tooltip');
 tooltipNode.hidden = true;
 document.body.append(tooltipNode);
 let tooltipTarget: HTMLElement | undefined;
-type GallerySection = 'catalog' | 'installed' | 'updates' | 'dependencies';
-const gallerySections: GallerySection[] = ['catalog', 'installed', 'updates', 'dependencies'];
+type PackageSection = 'catalog' | 'installed' | 'updates' | 'dependencies';
+type GallerySection = PackageSection | 'marketplaces';
+const gallerySections: GallerySection[] = ['catalog', 'installed', 'updates', 'dependencies', 'marketplaces'];
 type DependencyView = 'list' | 'tree';
 type Saved = { search?: string; limit?: Record<string, number>; collapsed?: Partial<Record<BrowserSection, boolean>>; sizes?: Partial<Record<BrowserSection, number>>;
   gallerySection?: GallerySection; dependencyView?: DependencyView; dependencyScope?: string };
@@ -47,6 +48,15 @@ const codicons = {
   filter: '<svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" xmlns="http://www.w3.org/2000/svg" fill="currentColor"><path d="M9.5 14H6.5C6.224 14 6 13.776 6 13.5V9.329C6 8.928 5.844 8.552 5.561 8.268L1.561 4.268C1.205 3.911 1 3.418 1 2.914C1 1.858 1.858 1 2.914 1H13.086C14.142 1 15 1.858 15 2.914C15 3.417 14.796 3.911 14.439 4.267L10.439 8.267C10.156 8.551 10 8.927 10 9.328V13.499C10 13.775 9.776 13.999 9.5 13.999V14ZM7 13H9V9.329C9 8.661 9.26 8.033 9.732 7.561L13.732 3.561C13.902 3.391 14 3.155 14 2.915C14 2.411 13.59 2.001 13.086 2.001H2.914C2.41 2.001 2 2.411 2 2.915C2 3.155 2.098 3.391 2.268 3.562L6.268 7.562C6.741 8.034 7 8.662 7 9.33V13.001V13Z"/></svg>',
   back: '<svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" xmlns="http://www.w3.org/2000/svg" fill="currentColor"><path d="M13.5 7.5H3.707l4.147-4.146a.5.5 0 1 0-.708-.708l-5 5a.5.5 0 0 0 0 .708l5 5a.5.5 0 0 0 .708-.708L3.707 8.5H13.5a.5.5 0 0 0 0-1Z"/></svg>',
   refresh: '<svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" xmlns="http://www.w3.org/2000/svg" fill="currentColor"><path d="M3 8a5 5 0 0 1 9-3h-2a.5.5 0 0 0 0 1h3a.5.5 0 0 0 .5-.5v-3a.5.5 0 0 0-1 0v1.531A6 6 0 1 0 13.978 8.518a.5.5 0 1 0-.997-.085A5 5 0 0 1 3 8Z"/></svg>',
+  add: '<svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M8 3v10M3 8h10"/></svg>',
+  branch: '<svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"><circle cx="4" cy="3" r="1.5"/><circle cx="4" cy="13" r="1.5"/><circle cx="12" cy="3" r="1.5"/><path d="M4 4.5v7M12 4.5c0 3-2 4-8 4"/></svg>',
+  copy: '<svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M5 1.75h8.5v10.5H5zM2.5 4.25v10h8.5"/></svg>',
+  fileCode: '<svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 1.75h6L12.5 4.75v9.5h-9zM9.5 1.75v3h3M6.5 7l-1.25 1.5L6.5 10M9.5 7l1.25 1.5L9.5 10"/></svg>',
+  key: '<svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"><circle cx="5.25" cy="5.25" r="2.75"/><path d="m7.25 7.25 6 6m-2.5-2.5 1.5-1.5m.5 3.5 1.5-1.5"/></svg>',
+  shield: '<svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"><path d="M8 1.5 2.5 3.5v3.7c0 3 2 5.4 5.5 7.3 3.5-1.9 5.5-4.3 5.5-7.3V3.5zM8 5v5M5.5 7.5h5"/></svg>',
+  shieldCheck: '<svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"><path d="M8 1.5 2.5 3.5v3.7c0 3 2 5.4 5.5 7.3 3.5-1.9 5.5-4.3 5.5-7.3V3.5zM5.25 8l1.75 1.75 3.75-4"/></svg>',
+  trash: '<svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"><path d="M3 4h10M6 4V2.5h4V4M4.5 4l.5 9.5h6l.5-9.5M7 6.5v4.5M9 6.5v4.5"/></svg>',
+  account: '<svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="5" r="2.75"/><path d="M2.5 13.5c.5-2.5 2.5-4 5.5-4s5 1.5 5.5 4"/></svg>',
 };
 function button(text: string, action: (event: MouseEvent) => void, className = '') {
   const node = el('button', className, text); node.type = 'button'; node.addEventListener('click', action); return node;
@@ -480,13 +490,20 @@ const galleryHeadings: Record<GallerySection, [string, string, string]> = {
   catalog: ['Catalog', 'Browse packages', 'Discover agent packages from your registered marketplaces.'],
   installed: ['Installed', 'Installed packages', 'Packages installed globally and in the current workspace.'],
   updates: ['Updates', 'Package updates', 'Installed packages with a newer version available.'],
-  dependencies: ['Dependencies', 'Dependencies', 'Direct and transitive packages installed globally and in the current workspace.']
+  dependencies: ['Dependencies', 'Dependencies', 'Direct and transitive packages installed globally and in the current workspace.'],
+  marketplaces: ['Marketplaces', 'Marketplaces', 'Catalogs APM resolves plugin@marketplace references from, for you and for this project.']
 };
 function currentGallerySection(): GallerySection {
+  if (gallerySection === 'marketplaces') return gallerySection;
   const tokens = filterTokens(search);
   return tokens.dependencies ? 'dependencies' : tokens.installed ? 'installed' : tokens.updates ? 'updates' : gallerySection;
 }
-function galleryPackages(section: GallerySection) { return section === 'dependencies' ? state.installed : sectionPackages(section, state); }
+function galleryCount(section: GallerySection) {
+  if (section !== 'marketplaces') return filterPackages(galleryPackages(section), galleryFilters()).length;
+  const config = state.marketplaceConfig;
+  return (config?.user.length ?? 0) + (config?.project?.entries.length ?? 0);
+}
+function galleryPackages(section: PackageSection) { return section === 'dependencies' ? state.installed : sectionPackages(section, state); }
 function galleryFilters(): Filters { return { ...filters(), text: withStatus(search, '') }; }
 function selectGallerySection(section: GallerySection) {
   gallerySection = section; galleryScroll = 0; galleryFocus = `gallery-nav-${section}`;
@@ -508,7 +525,7 @@ function renderGallery() {
     item.classList.toggle('selected', section === current);
     if (section === current && state.mode !== 'details') item.setAttribute('aria-current', 'page');
     item.append(el('span', 'gallery-nav-label', galleryHeadings[section][0]));
-    if (ready) item.append(el('span', 'gallery-nav-count', String(filterPackages(galleryPackages(section), galleryFilters()).length)));
+    if (ready) item.append(el('span', 'gallery-nav-count', String(galleryCount(section))));
     item.disabled = !ready;
     item.addEventListener('keydown', event => {
       const index = gallerySections.indexOf(section);
@@ -520,13 +537,135 @@ function renderGallery() {
   const content = el('div', 'gallery-content');
   main.append(content);
   sidebar.append(nav);
-  if (ready && state.mode !== 'details') sidebar.append(galleryFilterPanel(current));
+  if (ready && state.mode !== 'details' && current !== 'marketplaces') sidebar.append(galleryFilterPanel(current));
   root.append(sidebar, main);
   if (!ready) content.append(welcome('gallery-welcome'));
   else if (state.mode === 'details') renderDetails(content);
+  else if (current === 'marketplaces') renderMarketplaces(content);
   else renderGalleryList(content, current);
 }
-function renderGalleryList(content: HTMLElement, section: GallerySection) {
+const marketplaceSend = (action: MarketplaceAction, scope?: MarketplaceScope, name?: string) =>
+  send({ type: 'marketplace', action, ...(scope ? { scope } : {}), ...(name ? { name } : {}) });
+function marketplaceRow(scope: MarketplaceScope, row: MarketplaceRow, projectAvailable: boolean) {
+  const node = el('li', 'marketplace-row');
+  node.id = `marketplace-${scope}-${row.name}`;
+  const info = el('div', 'marketplace-info');
+  const title = el('div', 'marketplace-title');
+  title.append(el('span', 'marketplace-name', row.name));
+  if (row.ref) title.append(badge(`ref: ${row.ref}`));
+  if (row.manifest) {
+    const tag = badge('From ~/.apm/apm.yml');
+    attachTooltip(tag, 'Registered by apm install -g from your user manifest.');
+    title.append(tag);
+  }
+  if (row.shadowed) {
+    const tag = badge('Overridden in this project');
+    attachTooltip(tag, 'The project apm.yml declares a marketplace with this name, so project commands use that one.');
+    title.append(tag);
+  }
+  const auth = row.auth;
+  if (auth && auth.status !== 'none') {
+    const [text, tip] = auth.status === 'account' ? [`Saved account: ${auth.account}`, `Saved VS Code account for ${auth.repository}; this is not proof of access.`]
+      : auth.status === 'host' ? ['Host not approved', `Approve ${auth.host} before the extension can authenticate to it.`]
+        : ['Saved token', `A repository token is saved in VS Code SecretStorage for ${auth.repository}; this is not proof of access.`];
+    const tag = badge(text);
+    attachTooltip(tag, tip);
+    title.append(tag);
+  }
+  info.append(title, el('span', 'marketplace-source', row.source));
+  if (auth && auth.status !== 'host') {
+    const provider = { github: 'GitHub', gitlab: 'GitLab', azure: 'Azure DevOps' }[auth.provider];
+    info.append(el('span', 'marketplace-source', `${provider} repository: ${auth.repository}`));
+    if (auth.checked) {
+      const checked = el('span', 'marketplace-source', `Last access check: ${auth.checked.via} (${auth.checked.at})`);
+      attachTooltip(checked, 'A past repository API check; it does not verify the catalog, ref, or current access.');
+      info.append(checked);
+    }
+  }
+  const actions = el('div', 'marketplace-actions');
+  const disabled = state.busy || !state.trusted;
+  const add = (text: string, icon: keyof typeof codicons, act: MarketplaceAction, label: string, blocked?: string) => {
+    const control = iconButton(text, icon, () => marketplaceSend(act, scope, row.name));
+    control.setAttribute('aria-label', label);
+    control.disabled = disabled || !!blocked;
+    if (blocked) control.title = `${text}: ${blocked}`;
+    attachTooltip(control, control.title);
+    actions.append(control);
+  };
+  if (!/^https?:\/\/.*\.json(?:[?#]|$)/i.test(row.source)) add('Change ref', 'branch', 'ref', `Change the ref of ${row.name}`);
+  if (scope === 'user') add('Copy to project', 'copy', 'copy', `Copy ${row.name} to project`, !projectAvailable ? 'Open a workspace folder with an apm.yml to copy marketplaces into it.' : row.copyBlocked);
+  else add('Copy to user', 'copy', 'copy', `Copy ${row.name} to user marketplaces`);
+  if (scope === 'project') add('Show in apm.yml', 'fileCode', 'reveal', `Show ${row.name} in apm.yml`);
+  if (auth) {
+    const text = auth.status === 'host' ? 'Approve host' : auth.status === 'none' ? 'Add authentication' : 'Authentication';
+    add(text, auth.status === 'host' ? 'shield' : 'key', 'auth', `${text} for ${row.name}`);
+    if (auth.status !== 'host') add('Check access', 'shieldCheck', 'checkAccess', `Check repository access for ${row.name}`);
+  }
+  add('Remove', 'trash', 'remove', `Remove ${row.name}`);
+  node.append(info, actions);
+  return node;
+}
+function marketplaceGroup(content: HTMLElement, id: string, title: string, description: string, rows: HTMLElement[], empty: HTMLElement[], addScope?: MarketplaceScope) {
+  const section = el('section', 'gallery-group marketplace-group');
+  const heading = countHeading('h2', title, rows.length, 'gallery-nav-count', 'gallery-group-heading');
+  heading.id = `marketplace-group-${id}`;
+  section.append(heading, el('p', 'muted marketplace-group-description', description));
+  if (addScope) {
+    const add = iconButton(`Add ${addScope} marketplace`, 'add', () => marketplaceSend('add', addScope), 'marketplace-add');
+    add.id = `marketplace-add-${addScope}`;
+    attachTooltip(add, add.title);
+    add.disabled = state.busy || !state.trusted;
+    heading.append(add);
+  }
+  if (rows.length) {
+    const list = el('ul', 'marketplace-list');
+    list.setAttribute('role', 'list'); list.setAttribute('aria-labelledby', heading.id);
+    list.append(...rows);
+    section.append(list);
+  } else section.append(...empty);
+  content.append(section);
+}
+function renderMarketplaces(content: HTMLElement) {
+  const [, title, subtitle] = galleryHeadings.marketplaces;
+  const head = el('header', 'gallery-header');
+  const titles = el('div', 'gallery-titles');
+  titles.append(el('h1', '', title), el('p', 'muted', subtitle));
+  const add = iconButton('Add marketplace', 'add', () => marketplaceSend('add'));
+  add.id = 'marketplace-add'; add.disabled = state.busy || !state.trusted;
+  attachTooltip(add, add.title);
+  const accounts = iconButton('Repository accounts', 'account', () => marketplaceSend('accounts'));
+  accounts.id = 'marketplace-accounts'; accounts.disabled = state.busy || !state.trusted;
+  attachTooltip(accounts, 'Repository accounts: connect GitHub accounts, add repository tokens, manage approved hosts, or remove saved authentication.');
+  const refresh = iconButton('Refresh marketplaces', 'refresh', () => send({ type: 'refresh' }));
+  refresh.id = 'gallery-refresh'; refresh.disabled = state.busy;
+  attachTooltip(refresh, refresh.title);
+  head.append(titles, add, accounts, refresh);
+  content.append(head);
+  if (state.busy) {
+    const progress = el('div', 'gallery-progress marketplace-progress');
+    setRoleLabel(progress, 'progressbar', 'Refreshing marketplaces');
+    content.append(progress);
+  }
+  const config = state.marketplaceConfig;
+  if (!config) { content.append(el('p', 'empty', 'Loading marketplaces…')); return; }
+  const project = config.project;
+  if (!project) {
+    marketplaceGroup(content, 'project', 'Project marketplaces', 'Declared in the root apm.yml of a workspace folder and shared with everyone who uses the project.', [],
+      [el('p', 'empty', 'Open a local workspace folder to declare project marketplaces.')]);
+  } else {
+    const description = `Declared in ${project.label}/apm.yml, shared with everyone who uses the project, and used instead of a user marketplace with the same name.`;
+    const empty = project.error ? [el('p', 'empty error', `Could not read apm.yml: ${project.error}`)]
+      : !project.manifest ? [el('p', 'empty', `${project.label} has no apm.yml yet.`), workflowButton('Initialize APM project', 'initialize')]
+        : [el('p', 'empty', 'This project declares no marketplaces.')];
+    marketplaceGroup(content, 'project', 'Project marketplaces', description,
+      project.error ? [] : project.entries.map(row => marketplaceRow('project', row, true)), empty, project.manifest && !project.error ? 'project' : undefined);
+  }
+  const projectAvailable = !!project?.manifest && !project.error;
+  marketplaceGroup(content, 'user', 'User marketplaces', 'Registered with APM on this machine and available in every project.',
+    config.userError ? [] : config.user.map(row => marketplaceRow('user', row, projectAvailable)),
+    [el('p', config.userError ? 'empty error' : 'empty', config.userError ? `Could not read registered marketplaces: ${config.userError}` : 'No user marketplaces registered.')], 'user');
+}
+function renderGalleryList(content: HTMLElement, section: PackageSection) {
   content.setAttribute('aria-busy', String(sectionLoading(section === 'dependencies' ? 'installed' : section)));
   const [, title, subtitle] = galleryHeadings[section];
   const head = el('header', 'gallery-header');
@@ -911,7 +1050,13 @@ root.addEventListener('click', event => {
 });
 let filtersReported = false;
 const sharesSearch = (value?: State) => value?.mode === 'browser' || !!value?.gallery;
-window.addEventListener('message', (event: MessageEvent<{ type: string; state?: State; search?: string }>) => {
+window.addEventListener('message', (event: MessageEvent<{ type: string; state?: State; search?: string; section?: string }>) => {
+  if (event.data?.type === 'showSection' && event.data.section === 'marketplaces') {
+    gallerySection = 'marketplaces'; galleryScroll = 0; galleryFocus = 'gallery-nav-marketplaces'; save();
+    if (state?.mode === 'details') send({ type: 'back' });
+    else if (state) render();
+    return;
+  }
   if (event.data?.type === 'setSearch' && typeof event.data.search === 'string' && sharesSearch(state)) { applySearch(event.data.search); return; }
   if (event.data?.type !== 'state' || !event.data.state) return;
   if (sharesSearch(event.data.state) && event.data.state.browserSearch !== undefined) {

@@ -14,6 +14,7 @@ Error notifications offer only the actions relevant to the error:
 | **Explain Policy** | Explains the package's effective executable policy. |
 | **Show Targets** | Lists the deployment targets APM resolves. See [Deployment targets](projects.md#deployment-targets). |
 | **Retry** | Repeats the original operation in its original scope. Changes ask for confirmation again. |
+| **Show catalog report** | Opens the marketplace's existing catalog error and suggested next steps in a read-only document. |
 
 ## Output and diagnostics
 
@@ -34,7 +35,7 @@ For Remote Development, install APM on the remote host, not on your local machin
 
 ## APM version compatibility
 
-The extension targets APM 0.35.0. Older versions get compatibility checks, and unsupported commands or options are reported instead of failing silently. A newer version is not assumed to be compatible just because its version number is higher.
+The extension targets APM 0.39.2. Older versions get compatibility checks, and unsupported commands or options are reported instead of failing silently. A newer version is not assumed to be compatible just because its version number is higher.
 
 When the extension recommends an upgrade, a notification offers **Update APM**, and the Activity Bar badge counts it. You can also run **APM: Install or Upgrade CLI**.
 
@@ -42,13 +43,16 @@ Package lists support the CLI's Unicode and ASCII tables. Malformed rows and tru
 
 ## No marketplace.json found
 
-A private repository can return this misleading error when access is missing.
+A private repository can return this misleading error when access is missing. **Show catalog report** groups recognizable errors as possible access problems, missing or malformed manifests, or invalid refs; an unrecognized error stays unclassified. The report does not perform new checks.
 
-1. Sign in or add a token for the repository. See [Private repositories](private-repositories.md).
-2. Grant organization SSO access if required, then retry.
-3. If the error persists, check that the repository contains one of APM's supported marketplace manifests.
+1. For a marketplace catalog error, use **Check access** or **Manage authentication** in the notification. Unknown hosts offer **Approve host** instead. The access check uses the repository API and does not verify the catalog or ref.
+2. Choose **Review marketplace** to open the Marketplaces page and inspect its source and ref, or change its ref. See [Marketplaces](marketplaces.md).
+3. Sign in or add a token if needed, and grant organization SSO access if required. See [Private repositories](private-repositories.md).
+4. If the error persists, check that the repository contains one of APM's supported marketplace manifests.
 
 A `#ref` pinning warning is a separate issue from authentication.
+
+For project marketplaces, recovery stays with the project that reported the error even if you select another workspace folder. **Review marketplace** switches back to that project; reopen the folder first if it was closed.
 
 ## Rate limits
 

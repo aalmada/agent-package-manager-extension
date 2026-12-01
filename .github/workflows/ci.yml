@@ -14,7 +14,7 @@ jobs:
         os: [ubuntu-latest, windows-latest, macos-latest]
     runs-on: ${{ matrix.os }}
     env:
-      APM_CI_VERSION: '0.35.0'
+      APM_CI_VERSION: '0.39.2'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - if: runner.os == 'Linux'
@@ -37,19 +37,19 @@ jobs:
           case "$RUNNER_OS/$RUNNER_ARCH" in
             Linux/X64)
               archive=apm-linux-x86_64.tar.gz
-              checksum=5aa23ce61eebae9411668f507772cdb5d87252c760078dc59b5acdc5188d785b ;;
+              checksum=52987cfb93bfccaedb41079572899eb56937c3526e61b8cc4e6c475e5c1114a0 ;;
             Linux/ARM64)
               archive=apm-linux-arm64.tar.gz
-              checksum=ada8901ce1b29e5d188629eeed64e8499853a8cb5f047630ebedbde24008508e ;;
+              checksum=98ad08992e958653480fec2eccb813b56b6282b218b424a63ec9a4b355f9c3f2 ;;
             macOS/X64)
               archive=apm-darwin-x86_64.tar.gz
-              checksum=ee17daf433c49ed481d9f2ddee31825cbced9390637cab9a5138815bbace327c ;;
+              checksum=062060ee1241b5fc220f97ddf0d181f907573a4aaf366ecd2d4b30ef29068fe0 ;;
             macOS/ARM64)
               archive=apm-darwin-arm64.tar.gz
-              checksum=cb2c54152e3bd39acfe2fbda4a2aa91d2af914e24859d3623423efd7b27e3dd0 ;;
+              checksum=a74d30d9c7c008fce1cf6cedd5ad486146e95b669a717e96a693f3d67a884f1d ;;
             Windows/X64|Windows/ARM64)
               archive=apm-windows-x86_64.zip
-              checksum=9a0a912b3ba68ac154b940e1931425c85f03edcfcc2339661d3aa32d8fa17c2f ;;
+              checksum=9cc6fc15bf8c3b0418bb088071f6c637b407282a8f7935c222282f709271e897 ;;
             *)
               echo "::error::Unsupported runner: $RUNNER_OS/$RUNNER_ARCH"
               exit 1 ;;

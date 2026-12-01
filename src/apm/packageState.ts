@@ -17,8 +17,12 @@ export function getUpdateBadge(state: { trusted: boolean; version?: string; warn
 }
 
 export function samePackage(a: PackageItem, b: PackageItem): boolean {
-  return a.id === b.id || (!!a.sourceIdentity && a.sourceIdentity === b.sourceIdentity) ||
-    (!!a.marketplace && a.marketplace === b.marketplace && a.name === b.name);
+  if (a.sourceIdentity && b.sourceIdentity) return a.sourceIdentity === b.sourceIdentity;
+  const differentCatalog = (entry: PackageItem, installed: PackageItem) => typeof entry.metadata?.catalogSource === 'string' &&
+    installed.metadata?.catalogContext !== undefined && entry.metadata.catalogSource !== installed.metadata.catalogContext;
+  if (differentCatalog(a, b) || differentCatalog(b, a)) return false;
+  return a.id === b.id ||
+    (!!a.marketplace && a.marketplace.toLowerCase() === b.marketplace.toLowerCase() && a.name === b.name);
 }
 
 /** Display name of a package's marketplace, preferring its current registered name. */
@@ -74,7 +78,7 @@ function revision(item: PackageItem): string {
 
 export function findInstalledPackage(item: PackageItem, installed: readonly PackageItem[]): PackageItem | undefined {
   const candidates = installed.filter(candidate => sameScope(item.scope, candidate.scope));
-  return candidates.find(candidate => candidate.id === item.id) ?? candidates.find(candidate => samePackage(item, candidate));
+  return candidates.find(candidate => candidate.id === item.id && samePackage(item, candidate)) ?? candidates.find(candidate => samePackage(item, candidate));
 }
 
 const catalogSource = 'marketplace catalog';
@@ -88,7 +92,8 @@ function catalogResult(item: PackageItem): boolean {
 export function applyCatalogVersions(installed: readonly PackageItem[], catalog: readonly PackageItem[]): PackageItem[] {
   return installed.map(item => {
     if (!item.marketplace || !versionParts(item.version)) return item;
-    const entry = catalog.find(candidate => !candidate.metadata?.stale && candidate.marketplace === item.marketplace && candidate.name === item.name);
+    const entry = catalog.find(candidate => !candidate.metadata?.stale && candidate.marketplace.toLowerCase() === item.marketplace.toLowerCase() &&
+      candidate.name === item.name && samePackage(candidate, item));
     if (!entry || !versionParts(entry.version)) return item;
     const row: UpdateRow = { package: String(item.metadata?.lockIdentity ?? item.metadata?.cliIdentity ?? item.name), current: item.version,
       latest: entry.version, status: compareVersions(item.version, entry.version) < 0 ? 'outdated' : 'current', source: `${catalogSource}: ${item.marketplace}` };
@@ -117,13 +122,21 @@ export function applyUpdateRows(installed: readonly PackageItem[], updates: read
 
 export function retainUpdateResults(installed: readonly PackageItem[], previous: readonly PackageItem[], stale = true): PackageItem[] {
   return installed.map(item => {
-    const prior = previous.find(candidate => sameScope(item.scope, candidate.scope) && samePackage(item, candidate) && candidate.version === item.version && revision(candidate) === revision(item));
+    const prior = previous.find(candidate => sameScope(item.scope, candidate.scope) && samePackage(item, candidate) &&
+      candidate.version === item.version && revision(candidate) === revision(item) &&
+      (!catalogResult(candidate) || candidate.metadata?.catalogContext === item.metadata?.catalogContext));
     // A fresh catalog comparison is newer than a saved catalog result and better than no result.
     if (catalogResult(item) && (!prior || catalogResult(prior) || !['current', 'outdated', 'not-comparable'].includes(prior.updateStatus ?? ''))) return item;
     const hasResult = prior?.updateStatus !== undefined && ['current', 'outdated', 'unknown', 'not-comparable'].includes(prior.updateStatus);
+    const metadata = { ...item.metadata };
+    if (hasResult) {
+      if (record(prior.metadata?.update)) metadata.update = prior.metadata.update;
+      else delete metadata.update;
+    }
     return {
       ...item, updateStatus: hasResult ? prior.updateStatus : stale ? 'failed' : item.updateStatus ?? 'unchecked',
-      latestVersion: hasResult ? prior.latestVersion : undefined, updateStale: hasResult ? stale || prior.updateStale : stale ? false : undefined
+      latestVersion: hasResult ? prior.latestVersion : undefined, updateStale: hasResult ? stale || prior.updateStale : stale ? false : undefined,
+      ...(item.metadata || metadata.update ? { metadata } : {})
     };
   });
 }
