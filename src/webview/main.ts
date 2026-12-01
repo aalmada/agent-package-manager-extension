@@ -580,6 +580,7 @@ function marketplaceRow(scope: MarketplaceScope, row: MarketplaceRow, projectAva
   if (auth) {
     const text = auth.status === 'host' ? 'Approve host' : auth.status === 'none' ? 'Add authentication' : 'Authentication';
     add(text, 'auth', `${text} for`);
+    if (auth.status !== 'host') add('Check access', 'checkAccess', 'Check repository access for');
   }
   add('Remove', 'remove', 'Remove');
   node.append(info, actions);

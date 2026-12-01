@@ -124,6 +124,12 @@ class ApmExtension implements vscode.Disposable {
       serialize: operation => this.serialize('apm-mutations', operation), log: text => this.output.append(redact(text)),
       changed: () => this.scheduleRefresh(),
       authenticate: async marketplace => { await this.authentication.manageMarketplace(marketplace); await this.refreshAll(); },
+      checkAccess: async marketplace => {
+        const result = await vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title: `Checking repository access for ${marketplace.name}…` },
+          () => this.authentication.checkMarketplaceAccess(marketplace));
+        void vscode.window.showInformationMessage(`${result} This does not check the marketplace catalog or ref.`);
+        await this.refreshAll();
+      },
       accounts: () => this.manageAccounts()
     });
     this.subscriptions.push(this.output, this.diagnostics);

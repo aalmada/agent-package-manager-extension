@@ -24,6 +24,8 @@ export interface MarketplaceHost {
   changed(): void;
   /** Repository authentication for one marketplace's source. */
   authenticate(marketplace: Marketplace): Promise<void>;
+  /** Explicit network check of a marketplace repository. */
+  checkAccess(marketplace: Marketplace): Promise<void>;
   /** The general repository accounts menu. */
   accounts(): Promise<void>;
 }
@@ -49,6 +51,11 @@ export class MarketplaceManager {
       case 'auth': {
         const marketplace: Marketplace = this.scope(scope) === 'user' ? await this.registration(this.required(name)) : { ...await this.declaration(this.required(name)) };
         await this.host.authenticate(marketplace);
+        break;
+      }
+      case 'checkAccess': {
+        const marketplace: Marketplace = this.scope(scope) === 'user' ? await this.registration(this.required(name)) : { ...await this.declaration(this.required(name)) };
+        await this.host.checkAccess(marketplace);
         break;
       }
       case 'accounts': await this.host.accounts(); break;

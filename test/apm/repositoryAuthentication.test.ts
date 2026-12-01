@@ -44,7 +44,7 @@ function harness() {
   };
   const module = { exports: {} };
   runInNewContext(source, {
-    module, exports: module.exports, URL, Headers, Buffer, Date,
+    module, exports: module.exports, URL, Headers, Buffer, Date, AbortSignal,
     require: (id: string) => id === 'vscode' ? {
       EventEmitter: class {
         listeners = new Set<() => void>();
@@ -284,6 +284,24 @@ test('marketplace authentication status reads local bindings without network or 
   same(await status('org/catalog'), { status: 'account', repository: 'https://github.com/org/catalog', account: 'One' });
   same(await status('https://github.com/org/tokened.git'), { status: 'token', repository: 'https://github.com/org/tokened', github: true });
   assert.equal(host.requests.length, requests);
+});
+
+test('explicit marketplace access checks probe fresh access without prompting or CLI fallback', async () => {
+  const host = harness();
+  const marketplace = { name: 'team', source: 'org/team' };
+  host.state.respond = () => new Response('', { status: 200 });
+  assert.match(await host.auth.checkMarketplaceAccess(marketplace), /anonymously/);
+  assert.match(await host.auth.checkMarketplaceAccess(marketplace), /anonymously/);
+  assert.equal(host.requests.length, 2);
+  host.state.respond = (_url, headers) => new Response('', { status: headers.get('Authorization') === 'Bearer token-two' ? 200 : 404 });
+  assert.match(await host.auth.checkMarketplaceAccess(marketplace), /VS Code account/);
+  assert.ok(host.calls.every(call => call.options.silent && !call.options.createIfNone));
+  host.state.tokens.clear();
+  await assert.rejects(host.auth.checkMarketplaceAccess(marketplace), /No authorized account/);
+  await assert.rejects(host.auth.checkMarketplaceAccess({ name: 'external', source: 'https://unknown.example/org/team' }), /Approve/);
+  await assert.rejects(host.auth.checkMarketplaceAccess({ name: 'local', source: '/tmp/catalog' }), /supported repository/);
+  host.state.trusted = false;
+  await assert.rejects(host.auth.checkMarketplaceAccess(marketplace), /Trust/);
 });
 
 test('marketplace authentication offers repository-specific actions and removes only its binding', async () => {

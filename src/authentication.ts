@@ -356,6 +356,18 @@ export class RepositoryAuthentication implements vscode.Disposable {
     return { status: 'account', repository: label, account };
   }
 
+  /** Verify repository API access without prompting or treating CLI credential fallback as success. */
+  async checkMarketplaceAccess(marketplace: Marketplace): Promise<string> {
+    trust();
+    const status = await this.marketplaceAuthentication(marketplace);
+    if (!status || status.status === 'host') throw new Error('Approve the repository host before checking access, or use a supported repository source.');
+    const repository = marketplaceRepository(marketplace, this.hosts());
+    if (!repository) throw new Error('The marketplace repository changed. Refresh and retry.');
+    const candidate = await this.select(repository, this.revision, AbortSignal.timeout(10_000));
+    return candidate ? `Repository access verified with ${candidate.secret ? 'a saved token' : 'a VS Code account'}.`
+      : 'Repository access verified anonymously.';
+  }
+
   /** Authentication choices for one marketplace's repository, or approval of its host. */
   async manageMarketplace(marketplace: Marketplace): Promise<void> {
     trust();

@@ -110,6 +110,9 @@ test('webview protocol accepts scoped marketplace actions and rejects removed pa
   assert.deepEqual(parseMessage({ type: 'marketplace', action: 'copy', scope: 'user', name: 'team.catalog' }),
     { type: 'marketplace', action: 'copy', scope: 'user', name: 'team.catalog' });
   assert.deepEqual(parseMessage({ type: 'marketplace', action: 'accounts' }), { type: 'marketplace', action: 'accounts' });
+  assert.deepEqual(parseMessage({ type: 'marketplace', action: 'checkAccess', scope: 'project', name: 'team' }),
+    { type: 'marketplace', action: 'checkAccess', scope: 'project', name: 'team' });
+  assert.throws(() => parseMessage({ type: 'marketplace', action: 'checkAccess', name: 'team' }));
   assert.throws(() => parseMessage({ type: 'marketplace', action: 'auth', scope: 'project' }));
   assert.throws(() => parseMessage({ type: 'marketplace', action: 'remove', scope: 'user' }));
   assert.throws(() => parseMessage({ type: 'marketplace', action: 'remove', scope: 'other', name: 'x' }));

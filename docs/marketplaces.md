@@ -40,6 +40,7 @@ Each row offers these actions:
 | **Copy to user** / **Copy to project** | Registers it with APM. | Adds it to the project's `apm.yml`. |
 | **Show in apm.yml** | Opens `apm.yml` at the declaration. | Not available. |
 | **Add authentication** / **Authentication** / **Approve host** | Manages the marketplace repository's credentials. See [Marketplace authentication](#marketplace-authentication). | Same as project. |
+| **Check access** | Checks repository access over the network. | Same as project. |
 | **Remove** | Removes the declaration from `apm.yml`. | Runs `apm marketplace remove`. |
 
 Removing, and copying over an existing marketplace with the same name, ask for confirmation first. `apm.yml` must have no unsaved changes before the extension edits it. A user marketplace registered with a custom catalog path cannot be copied to a project, because `apm.yml` cannot declare that path.
@@ -62,6 +63,8 @@ Credentials for a private marketplace are managed on the same page. Labels come 
 | **Approve host** | The source is on an unapproved host. | Choose the provider (`github`, `gitlab`, or `azure`) for that HTTPS origin, then add credentials. |
 
 Local paths and `marketplace.json` URLs have no row action: APM reads them without repository authentication. **Repository accounts** in the page header opens the general menu of **APM: Manage Repository Accounts** for repositories that are not marketplaces. See [Private repositories](private-repositories.md) for how accounts and tokens are verified and stored.
+
+Choose **Check access** on an approved repository to test access using anonymous access or available repository credentials, without prompting for sign-in. This network check verifies repository API access, not the catalog, ref, or APM's own credential fallback. Approve an unknown host first.
 
 ### Source formats
 

@@ -1026,8 +1026,12 @@ test('package browser manages project and user marketplaces in one section', () 
     assert.match(document.querySelector('#marketplace-user-custom')!.textContent!, /Token/);
     assert.match(document.querySelector('#marketplace-user-enterprise')!.textContent!, /Host not approved/);
     const actions = (id: string) => [...document.querySelectorAll<HTMLButtonElement>(`#${id} .marketplace-actions button`)];
-    assert.deepEqual(actions('marketplace-project-team').map(node => node.textContent), ['Change ref', 'Copy to user', 'Show in apm.yml', 'Add authentication', 'Remove']);
+    assert.deepEqual(actions('marketplace-project-team').map(node => node.textContent), ['Change ref', 'Copy to user', 'Show in apm.yml', 'Add authentication', 'Check access', 'Remove']);
     assert.ok(actions('marketplace-user-team').some(node => node.textContent === 'Authentication'));
+    actions('marketplace-project-team').find(node => node.textContent === 'Check access')!.click();
+    assert.equal(JSON.stringify(page.messages.at(-1)), JSON.stringify({ type: 'marketplace', action: 'checkAccess', scope: 'project', name: 'team' }));
+    assert.ok(!actions('marketplace-user-enterprise').some(node => node.textContent === 'Check access'));
+    assert.ok(!actions('marketplace-user-json').some(node => node.textContent === 'Check access'));
     assert.ok(!actions('marketplace-user-json').some(node => /auth/i.test(node.textContent!)), 'Direct JSON URLs have no repository authentication');
     actions('marketplace-user-enterprise').find(node => node.textContent === 'Approve host')!.click();
     assert.equal(JSON.stringify(page.messages.at(-1)), JSON.stringify({ type: 'marketplace', action: 'auth', scope: 'user', name: 'enterprise' }));

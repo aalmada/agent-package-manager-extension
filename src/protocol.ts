@@ -17,7 +17,7 @@ export interface DependencyTreeView {
   /** Installed packages in the scope changed after the tree was loaded. */
   stale?: boolean;
 }
-export const marketplaceActions = ['add', 'remove', 'ref', 'copy', 'reveal', 'auth', 'accounts'] as const;
+export const marketplaceActions = ['add', 'remove', 'ref', 'copy', 'reveal', 'auth', 'checkAccess', 'accounts'] as const;
 export type MarketplaceAction = typeof marketplaceActions[number];
 /** `user` is APM's marketplace registry; `project` is the selected workspace folder's root `apm.yml`. */
 export type MarketplaceScope = 'user' | 'project';
