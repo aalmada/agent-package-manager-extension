@@ -77,9 +77,13 @@ export interface VariablePrompt { name: string; description: string; secret: tru
 /** Recognizes APM's MCP environment-variable prompt, which is written without a trailing newline. */
 export function parseVariablePrompt(output: string, pending: string): VariablePrompt | undefined {
   if (!/(?:Environment|Registry runtime) variables needed:/.test(stripAnsi(output))) return;
-  const match = stripAnsi(pending).match(/^ {2}([A-Za-z_][A-Za-z0-9_]*)(?: \((.*)\))?: $/);
-  if (!match) return;
-  return { name: match[1], description: match[2] ?? '', secret: true };
+  const clean = stripAnsi(pending);
+  const start = clean.search(/(?:^|\n) {2}[^\r\n:()[\]]+(?: \(|: )/);
+  if (start < 0) return;
+  const candidate = clean.slice(start).replace(/^\n/, '');
+  const match = candidate.match(/^ {2}([^\r\n:()[\]]+?)(?: \(([\s\S]*)\))?(?: \[[^\]\r\n]*\])?: $/);
+  if (!match || !match[1].trim()) return;
+  return { name: match[1].trim(), description: match[2] ?? '', secret: true };
 }
 
 export function record(value: unknown): value is Record<string, unknown> {

@@ -52,7 +52,7 @@ export class ApmClient {
         .map(([, value]) => value);
       const protect = (text: string) => [...answers].sort((a, b) => b.length - a.length)
         .reduce((output, value) => output.split(value).join('[redacted]'), stripAnsi(text));
-      const answer = (prompt: VariablePrompt) => {
+      const answer = (prompt: VariablePrompt): void => {
         prompting = true;
         options.onPrompt!(prompt).then(value => {
           if (value === undefined) child.stdin?.end();
@@ -60,12 +60,16 @@ export class ApmClient {
             if (value) answers.push(value);
             child.stdin?.write(`${value}\n`);
           }
-        }, () => child.stdin?.end()).finally(() => { prompting = false; });
+        }, error => {
+          failure = protect(`APM prompt failed: ${error instanceof Error ? error.message : String(error)}`);
+          stop();
+        }).finally(() => { prompting = false; checkPrompt(); });
       };
       child.stdin?.on('error', () => undefined);
       if (options.inputLines) child.stdin?.end(`${options.inputLines.join('\n')}\n`);
       let stdout = '', stderr = '', failure: string | undefined;
       const pending = { stdout: '', stderr: '' };
+      let promptPending = '', promptHeaderSeen = false;
       const flushOutput = (stream: 'stdout' | 'stderr') => {
         if (pending[stream]) this.config.onOutput?.(protect(pending[stream]));
         pending[stream] = '';
@@ -79,6 +83,31 @@ export class ApmClient {
         child.kill('SIGTERM');
         force = setTimeout(() => { child.kill('SIGKILL'); }, 5000);
         force.unref();
+      };
+      const checkPrompt = (): void => {
+        if (!options.onPrompt || prompting || !promptHeaderSeen || failure) return;
+        const prompt = parseVariablePrompt('Environment variables needed:', promptPending);
+        if (prompt) {
+          promptPending = '';
+          flushOutput('stdout');
+          answer(prompt);
+        }
+      };
+      const collectPrompt = (text: string): void => {
+        if (!options.onPrompt) return;
+        promptPending += text;
+        if (!promptHeaderSeen) {
+          const clean = stripAnsi(promptPending);
+          const header = /(?:Environment|Registry runtime) variables needed:\r?\n/.exec(clean);
+          if (!header) { promptPending = promptPending.slice(-4096); return; }
+          promptHeaderSeen = true;
+          promptPending = clean.slice(header.index + header[0].length);
+        }
+        if (promptPending.length > 16 * 1024 * 1024) {
+          if (!failure) { failure = 'APM prompt output exceeded the 16 MB safety limit.'; stop(); }
+          return;
+        }
+        checkPrompt();
       };
       const collect = (stream: 'stdout' | 'stderr', text: string) => {
         if (stdout.length + stderr.length + (options.captureOutput === false ? pending[stream].length : 0) + text.length > 16 * 1024 * 1024) {
@@ -94,10 +123,7 @@ export class ApmClient {
           this.config.onOutput?.(protect(pending[stream].slice(0, end + 1)));
           pending[stream] = pending[stream].slice(end + 1);
         }
-        if (options.onPrompt && !prompting && stream === 'stdout') {
-          const prompt = parseVariablePrompt(stdout, pending.stdout);
-          if (prompt) { flushOutput('stdout'); answer(prompt); }
-        }
+        if (stream === 'stdout') collectPrompt(text);
       };
       child.stdout!.setEncoding('utf8');
       child.stderr!.setEncoding('utf8');

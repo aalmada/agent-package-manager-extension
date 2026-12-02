@@ -44,6 +44,38 @@ test('process runner answers APM variable prompts through the prompt handler', a
   assert.ok(!output.join('').includes('exam'));
   const skipped = await client.execute(['-e', script], { onPrompt: async () => undefined });
   assert.equal(skipped.exitCode, 5);
+  await assert.rejects(client.execute(['-e', script], { onPrompt: async () => { throw new Error('prompt unavailable'); } }),
+    /APM prompt failed: prompt unavailable/);
+});
+test('process runner handles split multiline and hyphenated MCP prompts without leaking answers', async () => {
+  const script = `
+    const rl = require('node:readline').createInterface({input: process.stdin});
+    process.stdout.write('Registry runtime variables needed:\\n  workspace-');
+    setTimeout(() => process.stdout.write('path (Choose a directory\\n'), 10);
+    setTimeout(() => process.stdout.write('for the server): '), 20);
+    let count = 0;
+    rl.on('line', value => {
+      process.stdout.write('received=' + value + '\\n');
+      if (++count === 1) process.stdout.write('  region.name (Choose a region) [default]: ');
+      else process.exit(0);
+    });
+  `;
+  for (const captureOutput of [true, false]) {
+    const output: string[] = [], prompts: string[] = [];
+    const client = new ApmClient({ executable: process.execPath, cwd: process.cwd(), onOutput: text => output.push(text) });
+    const result = await client.execute(['-e', script], {
+      captureOutput, timeoutMs: 2000, onPrompt: async prompt => {
+        prompts.push(`${prompt.name}:${prompt.description}`);
+        return prompts.length === 1 ? 'first-secret' : 'second-secret';
+      }
+    });
+    assert.deepEqual(prompts, ['workspace-path:Choose a directory\nfor the server', 'region.name:Choose a region']);
+    assert.equal(result.exitCode, 0);
+    for (const value of ['first-secret', 'second-secret']) {
+      assert.ok(!result.stdout.includes(value));
+      assert.ok(!output.join('').includes(value));
+    }
+  }
 });
 test('process runner refuses URL credentials without starting the executable', async () => {
   const client = new ApmClient({ executable: process.execPath, cwd: process.cwd() });
