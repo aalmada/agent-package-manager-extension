@@ -32,18 +32,26 @@ export function remoteSource(source: unknown, marketplace: Marketplace, hosts?: 
     return repository ? { repository, path: repositoryPath(source), ref: repositoryRef(marketplace.ref || fragmentRef(marketplace.source) || 'HEAD') } : undefined;
   }
   if (!record(source)) return undefined;
-  const kind = source.source ?? source.type ?? source.kind;
-  if (typeof kind !== 'string' || !['github', 'git', 'git-subdir', 'gitlab', 'azure', 'azure-devops'].includes(kind.toLowerCase())) return undefined;
-  const locationValue = [source.url, source.repo, source.repository].find(value => typeof value === 'string') as string | undefined;
+  const explicitKind = [source.type, source.source, source.kind]
+    .find((value): value is string => typeof value === 'string' && !!value.trim());
+  const kind = explicitKind?.trim().toLowerCase() ??
+    (typeof source.repo === 'string' && source.repo.includes('/') ?
+      typeof source.subdir === 'string' && source.subdir.trim() ? 'git-subdir' : 'github' : '');
+  if (!['github', 'git', 'git-subdir', 'gitlab', 'azure', 'azure-devops', 'url'].includes(kind)) return undefined;
+  const locations = kind === 'url' ? [source.url] :
+    kind === 'github' ? [source.repo, source.repository, source.url] :
+      kind === 'git-subdir' || kind === 'gitlab' ? [source.repo, source.url, source.repository] :
+        [source.url, source.repo, source.repository];
+  const locationValue = locations.find((value): value is string => typeof value === 'string' && !!value.trim());
   if (!locationValue) return undefined;
-  const provider = kind.toLowerCase().startsWith('azure') ? 'azure' : kind.toLowerCase();
+  const provider = kind.startsWith('azure') ? 'azure' : kind;
   const hint = typeof source.host === 'string' ? source.host :
     parent?.provider === provider ? new URL(parent.origin).host : provider === 'gitlab' ? 'gitlab.com' : undefined;
-  const location = repositoryLocation(locationValue, hint, hosts);
+  const location = repositoryLocation(locationValue.trim(), hint, hosts);
   const repository = repositoryFromSource(location, hosts);
   if (!repository) return undefined;
-  if (['github', 'gitlab', 'azure', 'azure-devops'].includes(kind.toLowerCase()) &&
-      repository.provider !== (kind.toLowerCase().startsWith('azure') ? 'azure' : kind.toLowerCase())) return undefined;
+  if (['github', 'gitlab', 'azure', 'azure-devops'].includes(kind) &&
+      repository.provider !== (kind.startsWith('azure') ? 'azure' : kind)) return undefined;
   const path = typeof source.path === 'string' ? source.path : typeof source.subdir === 'string' ? source.subdir : '';
   const ref = typeof source.sha === 'string' && /^[a-f0-9]{40}$/i.test(source.sha) ? source.sha :
     typeof source.ref === 'string' && source.ref ? source.ref : fragmentRef(location) || 'HEAD';

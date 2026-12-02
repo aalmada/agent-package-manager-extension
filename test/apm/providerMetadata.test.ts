@@ -118,6 +118,19 @@ test('relative plugin paths inherit repository and marketplace refs, while exter
     'https://code.example.com');
 });
 
+test('packed URL and inferred marketplace sources resolve their actual repositories', () => {
+  const url = remoteSource({ type: 'url', url: 'https://github.com/other/plugin', path: 'plugins/tool' }, marketplace);
+  assert.equal(url?.repository.path, 'other/plugin');
+  assert.equal(url?.path, 'plugins/tool');
+  const inferred = remoteSource({ repo: 'other/plugin', subdir: 'plugins/tool' }, marketplace);
+  assert.equal(inferred?.repository.path, 'other/plugin');
+  assert.equal(inferred?.path, 'plugins/tool');
+  const conflicting = remoteSource({
+    type: 'GitHub', source: 'url', repo: 'other/plugin', url: 'https://github.com/other/wrong'
+  }, marketplace);
+  assert.equal(conflicting?.repository.path, 'other/plugin');
+});
+
 test('unknown enterprise hosts, provider mismatches and escaping package paths never produce requests', () => {
   assert.equal(remoteSource({ source: 'github', repo: 'org/project', host: 'unapproved.example' }, marketplace), undefined);
   assert.equal(remoteSource('./plugin', { ...marketplace, source: 'https://unapproved.example/org/project' }), undefined);
