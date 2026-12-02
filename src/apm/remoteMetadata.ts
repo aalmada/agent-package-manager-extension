@@ -1,4 +1,4 @@
-import { repositoryFromSource, type Repository, type RepositoryHost } from '../auth/repositories';
+import { githubApiBase, repositoryFromSource, type Repository, type RepositoryHost } from '../auth/repositories';
 import { hasControlCharacters, record } from './adapters';
 import type { Marketplace } from './types';
 
@@ -114,7 +114,7 @@ function fragmentRef(source: string): string | undefined {
 
 function apiRoot(repository: Repository): string {
   if (repository.provider === 'github') {
-    return `${repository.origin === 'https://github.com' ? 'https://api.github.com' : `${repository.origin}/api/v3`}/repos/${repository.path.split('/').map(encodeURIComponent).join('/')}`;
+    return `${githubApiBase(repository.origin)}/repos/${repository.path.split('/').map(encodeURIComponent).join('/')}`;
   }
   if (repository.provider === 'gitlab') return `${repository.origin}/api/v4/projects/${encodeURIComponent(repository.path)}/repository`;
   const parts = repository.path.split('/');
@@ -145,10 +145,10 @@ function fileUrl(source: RemoteSource, file: string): URL {
   return url;
 }
 
-async function request(url: URL, name: string, fetcher: typeof fetch, raw = false): Promise<Response> {
+async function request(url: URL, name: string, fetcher: typeof fetch, raw = false, github = false): Promise<Response> {
   const response = await fetcher(url.toString(), {
     signal: AbortSignal.timeout(10_000), redirect: 'error', credentials: 'omit',
-    headers: { Accept: raw && (url.hostname === 'api.github.com' || url.pathname.startsWith('/api/v3/')) ?
+    headers: { Accept: raw && github ?
       'application/vnd.github.raw+json' : raw ? 'application/octet-stream' : 'application/json' }
   });
   if (response.status !== 404 && !response.ok) {
@@ -241,7 +241,7 @@ export function remoteReader(source: RemoteSource, fetcher: typeof fetch): {
         const path = repositoryPath([repositoryPath(source.path), repositoryPath(file)].filter(Boolean).join('/'));
         if (!files.paths.includes(path)) return undefined;
       }
-      return responseText(await request(fileUrl(source, file), file, fetcher, true),
+      return responseText(await request(fileUrl(source, file), file, fetcher, true, source.repository.provider === 'github'),
         file, frontmatter ? maxFrontmatterBytes : limit, frontmatter);
     },
     tree

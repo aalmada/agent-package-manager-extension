@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { isAlias, isNode, parseDocument, visit } from 'yaml';
+import { defaultGithubOrigin } from '../auth/repositories';
 import { gitPortSuffix, record } from './adapters';
 import type { Marketplace } from './types';
 
@@ -110,7 +111,7 @@ export function parseProjectMarketplaces(text: string, home: string): Marketplac
     if (local && !isAbsolute(source)) throw new Error(`Project marketplace "${name}" has an invalid local source.`);
     if (!local && !/^[a-z][a-z0-9+.-]*:\/\//i.test(source) && !/^[^@/:\s]+@[^:/]+:/.test(source)) {
       const segments = source.split('/');
-      if (segments.length === 2) source = `https://${process.env.GITHUB_HOST || 'github.com'}/${source}`;
+      if (segments.length === 2) source = `${defaultGithubOrigin()}/${source}`;
       else if (segments.length >= 3 && segments[0].includes('.')) source = `https://${source}`;
     }
     return {

@@ -6,6 +6,7 @@ import type { RepositoryHost } from '../../src/auth/repositories';
 
 const hosts: readonly RepositoryHost[] = [
   { origin: 'https://code.example.com', provider: 'github' },
+  { origin: 'https://company.ghe.com', provider: 'github' },
   { origin: 'https://git.example.com', provider: 'gitlab' },
   { origin: 'https://team.visualstudio.com', provider: 'azure' }
 ];
@@ -31,6 +32,7 @@ function listing(provider: RemoteSource['repository']['provider'], paths: string
 
 for (const [label, location, origin, provider] of [
   ['GitHub.com', 'https://github.com/org/project', 'https://api.github.com', 'github'],
+  ['GitHub Enterprise Cloud', 'https://company.ghe.com/org/project', 'https://api.company.ghe.com', 'github'],
   ['GitHub Enterprise', 'https://code.example.com/org/project', 'https://code.example.com', 'github'],
   ['GitLab', 'https://gitlab.com/group/subgroup/project', 'https://gitlab.com', 'gitlab'],
   ['Azure DevOps', 'https://dev.azure.com/org/project/_git/repo', 'https://dev.azure.com', 'azure']
@@ -51,7 +53,7 @@ for (const [label, location, origin, provider] of [
       assert.equal(new Headers(init?.headers).get('authorization'), null);
       const file = filePath(url, provider);
       if (provider === 'github') {
-        assert.ok(url.pathname.startsWith(label === 'GitHub.com' ? '/repos/' : '/api/v3/repos/'));
+        assert.ok(url.pathname.startsWith(label === 'GitHub Enterprise' ? '/api/v3/repos/' : '/repos/'));
         if (file) {
           assert.equal(url.searchParams.get('ref'), 'a'.repeat(40));
           assert.equal(new Headers(init?.headers).get('accept'), 'application/vnd.github.raw+json');
