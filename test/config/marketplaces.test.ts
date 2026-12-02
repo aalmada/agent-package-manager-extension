@@ -243,9 +243,10 @@ test('marketplace edits support empty and flow lists without rewriting surroundi
     assert.equal(declaredMarketplaces(removed, home).length, 0);
     if (text.includes('other')) assert.match(removed, /other : \[x, {2}y\]/);
   }
-  const flowComments = '{ first: 1, marketplaces: [\n  # team note\n  {name: team, source: acme/catalog}\n], last: [x,  y] }\n';
+  const flowComments = '{ first: 1, marketplaces: [\n  # team note\n  {name: team, source: acme/catalog} # source note\n], last: [x,  y] }\n';
   const removed = removeDeclaredMarketplace(flowComments, 'team', home);
   assert.match(removed, /# team note/);
+  assert.match(removed, /# source note/);
   assert.match(removed, /last: \[x, {2}y\]/);
   assert.equal(declaredMarketplaces(removed, home).length, 0);
 });

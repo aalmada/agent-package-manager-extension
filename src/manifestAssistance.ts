@@ -22,7 +22,7 @@ function manifestTargets(yaml: ReturnType<typeof parseDocument>) {
   if (!isMap(yaml.contents)) return;
   const target = yaml.contents.items.find(pair => isScalar(pair.key) && pair.key.value === 'targets');
   if (!target || !isScalar(target.key) || !target.key.range || !isSeq(target.value)) return;
-  return { key: target.key, value: target.value };
+  return { key: target.key, value: target.value, pair: target };
 }
 export function registerManifestAssistance(callbacks: { details(dependency: string, uri: vscode.Uri): Promise<void> }): vscode.Disposable {
   const selector: vscode.DocumentSelector = { scheme: 'file', language: 'yaml', pattern: '**/apm.yml' };
@@ -115,7 +115,7 @@ export function registerManifestAssistance(callbacks: { details(dependency: stri
     const document = await vscode.workspace.openTextDocument(uri);
     if (!safe(document)) throw new Error('Target selection requires a trusted workspace apm.yml file.');
     const text = document.getText(), version = document.version;
-    const { document: yaml, errors } = manifestContext(text);
+    const yaml = parseDocument(text, { keepSourceTokens: true }), errors = yaml.errors;
     if (errors.length || !isMap(yaml.contents)) throw new Error('Cannot select targets from an invalid apm.yml file.');
     const target = manifestTargets(yaml);
     if (!target?.key.range || !target.value.range) {
@@ -149,10 +149,44 @@ export function registerManifestAssistance(callbacks: { details(dependency: stri
       const index = remaining.findIndex(node => isScalar(node) && node.value === item.label);
       return index < 0 ? yaml.createNode(item.label) : remaining.splice(index, 1)[0];
     });
-    if (target.key.anchor || remaining.some(node => isNode(node) && node.anchor) || (!items.length && target.value.anchor)) {
-      throw new Error('Cannot remove anchored targets with the picker. Edit the array manually.');
+    if (target.key.anchor || target.value.anchor || remaining.some(node => isNode(node) && node.anchor)) {
+      throw new Error('Cannot change anchored targets with the picker. Edit the array manually.');
     }
     const displacedComments = remaining.flatMap(node => isNode(node) ? [node.commentBefore, node.comment].filter((comment): comment is string => !!comment) : []);
+    if (yaml.contents.flow) {
+      let startOffset = target.value.range[0], endOffset = target.value.range[1], replacement: string;
+      if (items.length) {
+        target.value.items = items;
+        const first = items[0];
+        if (isNode(first) && displacedComments.length) first.commentBefore = [...displacedComments, first.commentBefore].filter(Boolean).join('\n');
+        const sequence = target.value.clone();
+        sequence.commentBefore = undefined; sequence.comment = undefined; sequence.anchor = undefined; sequence.tag = undefined;
+        const value = new Document(sequence).toString({ lineWidth: 0, verifyAliasOrder: false }).replace(/\n$/, '');
+        const column = startOffset - (text.lastIndexOf('\n', startOffset - 1) + 1);
+        replacement = value.replace(/\n/g, `${eol}${' '.repeat(column)}`);
+      } else {
+        startOffset = target.key.range[0];
+        const index = yaml.contents.items.findIndex(pair => pair.key === target.key);
+        const other = index > 0 ? target.pair : yaml.contents.items[index + 1];
+        const token = yaml.contents.srcToken;
+        const trailing = token?.type === 'flow-collection' ? token.items.at(-1) : undefined;
+        const comma = other?.srcToken?.start.find(part => part.type === 'comma')?.offset ??
+          (trailing && !trailing.key && !trailing.value ? trailing.start.find(part => part.type === 'comma')?.offset : undefined);
+        if (yaml.contents.items.length > 1 && comma === undefined) throw new Error('Cannot safely remove targets from this flow mapping.');
+        const comments = [target.key.comment, target.value.commentBefore, ...displacedComments].filter((comment): comment is string => !!comment);
+        replacement = comments.length ? ` ${comments.flatMap(comment => comment.split('\n').map(part => `#${part}`)).join(`${eol} `)}${eol} ` : '';
+        if (comma !== undefined) {
+          if (comma < startOffset) { replacement = text.slice(comma + 1, startOffset) + replacement; startOffset = comma; }
+          else { replacement += text.slice(endOffset, comma); endOffset = comma + 1; }
+        }
+      }
+      const updated = text.slice(0, startOffset) + replacement + text.slice(endOffset);
+      if (parseDocument(updated).errors.length) throw new Error('Cannot safely update targets in this flow mapping. Edit it manually.');
+      const edit = new vscode.WorkspaceEdit();
+      edit.replace(uri, new vscode.Range(document.positionAt(startOffset), document.positionAt(endOffset)), replacement);
+      if (!await vscode.workspace.applyEdit(edit)) throw new Error('Could not update the apm.yml targets array.');
+      return;
+    }
     let replacement: string;
     if (items.length) {
       target.value.items = items;

@@ -139,7 +139,7 @@ function save(document: Document, original: string, home: string): string {
       const comma = other?.srcToken?.start.find(token => token.type === 'comma')?.offset ?? trailingFlowComma(oldRoot);
       if (oldRoot.items.length > 1 && comma === undefined) throw new Error('Cannot safely remove the marketplaces field from this flow mapping.');
       const displaced = comments(old, false);
-      const replacement = displaced.length ? ` ${formatComments(displaced, '')}` : '';
+      const replacement = displaced.length ? `${formatComments(displaced, ' ')} ` : '';
       text = original.slice(0, start) + replacement + original.slice(end);
       if (comma !== undefined) {
         const offset = comma < start ? comma : comma - (end - start) + replacement.length;

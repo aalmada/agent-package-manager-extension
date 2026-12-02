@@ -429,6 +429,51 @@ test('target selection preserves comments and refuses edits made while the picke
   registration.dispose();
 });
 
+test('target selection preserves flow mappings and refuses changes to anchored lists', async () => {
+  const host = harness('/project');
+  const registration = host.api.registerManifestAssistance({ async details() {} });
+  const commands = host.providers.commands as Record<string, (uri: Uri) => Promise<void>>;
+  const edit = async (original: string, selected: string) => {
+    const manifest = yamlDocument(original);
+    host.providers.manifest = manifest;
+    host.providers.selectedTarget = selected;
+    await commands['apm.selectManifestTargets'](manifest.uri);
+    const result = host.providers.edit as { range: Range; text: string };
+    const start = manifest.offsetAt({ line: result.range.startLine, character: result.range.startCharacter });
+    const end = manifest.offsetAt({ line: result.range.endLine, character: result.range.endCharacter });
+    return original.slice(0, start) + result.text + original.slice(end);
+  };
+  const flow = '{ name : "demo", targets: [copilot, claude], other : [x,  y] }\n';
+  const changed = await edit(flow, 'claude');
+  assert.ok(changed.startsWith('{ name : "demo", targets: '));
+  assert.ok(changed.endsWith(', other : [x,  y] }\n'));
+  assert.deepEqual(parseDocument(changed).toJS().targets, ['claude']);
+  for (const original of [
+    flow, '{ targets: [copilot], other : [x,  y] }\n',
+    '{ other : [x,  y], targets: [copilot] }\n', '{ targets: [copilot], }\n'
+  ]) {
+    const cleared = await edit(original, '');
+    const yaml = parseDocument(cleared);
+    assert.deepEqual(yaml.errors, []);
+    assert.equal(yaml.get('targets'), undefined);
+    if (original.includes('other')) assert.match(cleared, /other : \[x, {2}y\]/);
+  }
+  const commented = '{ name: demo, targets: [\n  # original target\n  copilot, # old\n  claude\n], other: 2 }\n';
+  const retained = await edit(commented, 'claude');
+  assert.match(retained, /# original target/);
+  assert.match(retained, /# old/);
+  assert.deepEqual(parseDocument(retained).toJS().targets, ['claude']);
+  const cleared = await edit(commented, '');
+  assert.match(cleared, /# original target/);
+  assert.match(cleared, /# old/);
+  assert.equal(parseDocument(cleared).toJS().other, 2);
+  const anchored = yamlDocument('targets: &deployment [copilot, claude]\nother: *deployment\n');
+  host.providers.manifest = anchored;
+  host.providers.selectedTarget = 'claude';
+  await assert.rejects(commands['apm.selectManifestTargets'](anchored.uri), /anchored targets/);
+  registration.dispose();
+});
+
 test('YAML completion follows nested mappings, object dependencies and scalar values in both formats', () => {
   const manifest = yamlDefinition(false, ['copilot', 'claude']);
   const completion = (text: string, lock = false) => yamlCompletion(text, text.length, lock ? yamlDefinition(true) : manifest);
