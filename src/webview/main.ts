@@ -824,6 +824,7 @@ function renderGalleryList(content: HTMLElement, section: PackageSection) {
     const toolbar = el('div', 'toolbar'); toolbar.append(workflowButton('Initialize APM project', 'initialize')); content.append(toolbar);
   }
   if (section === 'dependencies') { renderDependencies(content); return; }
+  if (state.actionResult && section !== 'catalog') content.append(renderActionResult(state.actionResult, () => send({ type: 'cancel' }), id => send({ type: 'navigate', id })));
   const items = filterPackages(sectionPackages(section, state), galleryFilters());
   if (section !== 'catalog') { renderScopeGroups(content, section, items); return; }
   renderGalleryGroups(content, section, marketplaceGroups(items).map(([label, items]) => ({ key: section, title: label, items })),
@@ -838,9 +839,9 @@ function marketplaceGroups(items: PackageItem[]): [string, PackageItem[]][] {
   return [...groups].sort(([a], [b]) => !a ? 1 : !b ? -1 : a.localeCompare(b)).map(([label, items]) => [label || 'Other sources', items]);
 }
 /** Mirrors emptyContent's update uncertainty for one scope's installed rows. */
-function updatesEmptyText(installed: PackageItem[]) {
+function updatesEmptyText(installed: PackageItem[], scope: Scope) {
   if (!installed.length) return 'No installed packages to check for updates.';
-  if (state.errors.some(error => error.startsWith('Updates:'))) return 'Could not check for updates. See APM Output for details.';
+  if (state.errors.some(error => error.startsWith(`Updates: ${scope.label}:`))) return 'Could not check for updates. See APM Output for details.';
   if (installed.some(item => ['unchecked', 'unknown', 'failed'].includes(item.updateStatus ?? '') || item.updateStale)) return 'No updates found, but some packages could not be checked.';
   if (installed.some(item => item.updateStatus === 'not-comparable')) return 'No updates found, but some package versions could not be compared.';
   return 'All installed packages are up to date.';
@@ -885,7 +886,7 @@ function renderScopeGroups(content: HTMLElement, section: 'installed' | 'updates
       const installed = state.installed.filter(item => (item.scope ?? selected)?.kind === scope.kind);
       node.append(el('p', 'empty', sectionLoading(section) ? section === 'updates' ? 'Checking for updates…' : 'Loading installed packages…'
         : narrowed ? 'No packages match your filters.'
-          : section === 'updates' ? updatesEmptyText(installed)
+          : section === 'updates' ? updatesEmptyText(installed, scope)
             : kind === 'project' && state.projectPresent === false ? `${scope.label} has no apm.yml yet.` : 'No packages installed.'));
     }
     for (const [label, group] of marketplaceGroups(scoped)) {

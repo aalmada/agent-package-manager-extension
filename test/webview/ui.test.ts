@@ -1198,7 +1198,16 @@ test('package browser groups cards by marketplace, filters in place and opens de
     const globalItem = page.state.installed.find(item => item.scope?.kind === 'global')!;
     globalItem.updateStatus = 'failed'; page.update();
     assert.match(globalUpdates(), /some packages could not be checked/, 'A failed check is not reported as up to date');
-    globalItem.updateStatus = undefined; page.update();
+    globalItem.updateStatus = undefined; page.state.errors = ['Updates: project: offline']; page.update();
+    assert.match(globalUpdates(), /All installed packages are up to date/, 'Another scope\'s update error does not affect this group');
+    page.state.errors = ['Updates: Global (user): offline']; page.update();
+    assert.match(globalUpdates(), /Could not check for updates/);
+    page.state.errors = [];
+    page.state.actionResult = { action: 'update', title: 'Update all packages — project', status: 'running', command: 'apm update' }; page.update();
+    assert.match(page.document.querySelector('.gallery .action-result, .action-result')!.textContent!, /Update all packages — project.*Running/);
+    page.document.querySelector<HTMLButtonElement>('.action-result button')!.click();
+    assert.equal(JSON.stringify(page.messages.at(-1)), '{"type":"cancel"}');
+    page.state.actionResult = undefined; page.update();
     assert.ok(page.document.querySelector<HTMLButtonElement>('#gallery-update-global')!.disabled, 'Nothing to update globally');
     page.document.querySelector<HTMLButtonElement>('#gallery-update-project')!.click();
     assert.equal(JSON.stringify(page.messages.at(-1)), '{"type":"updateAll","scopeKey":"workspace:/project"}');
