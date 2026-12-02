@@ -97,6 +97,7 @@ export function registerApmTaskProvider(report: (message: string) => void,
                 if (answer !== 'Run') { close.fire(130); return; }
               }
               if (controller.signal.aborted) { close.fire(130); return; }
+              if (!vscode.workspace.isTrusted) throw new Error('Workspace Trust changed before task execution.');
               const client = new ApmClient({ executable: settings.get<string>('executablePath', 'apm'), cwd: folder.uri.fsPath,
                 environment,
                 signal: controller.signal, onOutput: text => write.fire(redact(text).replace(/\r?\n/g, '\r\n')) });

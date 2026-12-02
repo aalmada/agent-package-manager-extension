@@ -136,7 +136,7 @@ function harness(root: string, trusted = true, includeScripts = false) {
   const module = { exports: {} };
   runInNewContext(source, { module, exports: module.exports, require: (id: string) => id === 'vscode' ? vscode : nodeRequire(id),
     process, Buffer, console, setTimeout, clearTimeout, AbortController, URL });
-  return { api: module.exports as Native, providers, diagnostics, folder };
+  return { api: module.exports as Native, providers, diagnostics, folder, workspace: vscode.workspace };
 }
 
 test('target and recovery adapters reflect null sources and reject malformed rows/messages', () => {
@@ -347,6 +347,24 @@ test('compile and watch tasks require scoped confirmation before launching APM',
     await new Promise(resolve => setImmediate(resolve));
     assert.equal(probes, 0, 'Closing a task while confirmation is open must not start even a CLI probe');
     cancelledRegistration.dispose();
+
+    const revoked = harness(root);
+    revoked.providers.executable = process.execPath;
+    let confirm!: (answer: string) => void, revokedProbes = 0;
+    const errors: string[] = [];
+    revoked.providers.warningWait = new Promise<string>(resolve => { confirm = resolve; });
+    const revokedRegistration = revoked.api.registerApmTaskProvider(message => errors.push(message), operation => operation(),
+      async () => { revokedProbes++; return {}; });
+    const revokedProvider = revoked.providers.tasks as typeof provider;
+    const revokedTerminal = await (await revokedProvider.provideTasks()).find(task => task.definition.workflow === 'compile')!.execution.callback();
+    const finished = new Promise<number>(resolve => revokedTerminal.onDidClose(resolve));
+    revokedTerminal.open();
+    revoked.workspace.isTrusted = false;
+    confirm('Run');
+    assert.equal(await finished, 1);
+    assert.equal(revokedProbes, 0, 'Revoking trust while confirmation is open must not start a CLI probe');
+    assert.match(errors[0], /Workspace Trust changed/);
+    revokedRegistration.dispose();
   } finally { await rm(root, { recursive: true, force: true }); }
 });
 
