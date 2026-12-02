@@ -36,7 +36,10 @@ function marketplaceSourcePath(source: Record<string, unknown>, kind: string): s
         if (next === decoded) break;
         decoded = next;
       }
-      if (decoded === '.' || decoded === '..') throw new Error('The plugin source contains an unsafe repository path.');
+      if (decoded === '.' || decoded === '..' || /[/\\]/.test(decoded) ||
+          /%[0-9a-f]{2}/i.test(decoded) || hasControlCharacters(decoded)) {
+        throw new Error('The plugin source contains an unsafe repository path.');
+      }
     }
     return repositoryPath(path);
   }

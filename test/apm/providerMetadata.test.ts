@@ -134,13 +134,16 @@ test('packed URL and inferred marketplace sources resolve their actual repositor
 });
 
 test('marketplace subdirectories follow APM precedence and normalize safely', () => {
+  let deeplyEncodedTraversal = '%2e%2e';
+  for (let depth = 0; depth < 8; depth++) deeplyEncodedTraversal = deeplyEncodedTraversal.replace(/%/g, '%25');
   for (const kind of ['github', 'git-subdir', 'gitlab']) {
     const repo = kind === 'gitlab' ? 'https://gitlab.com/group/plugin' : 'other/plugin';
     const remote = (fields: Record<string, unknown>) => remoteSource({ type: kind, repo, ...fields }, marketplace);
     assert.equal(remote({ subdir: ' /plugins//tool/ ', path: 'wrong' })?.path, 'plugins/tool');
     assert.equal(remote({ subdir: '  ', path: 'plugins\\tool' })?.path, 'plugins/tool');
     assert.equal(remote({ subdir: null, path: null })?.path, '');
-    for (const path of ['plugins/../private', 'plugins/%2e%2e/private', 'plugins/%252e%252e/private', 'plugins/\0private', '.']) {
+    for (const path of ['plugins/../private', 'plugins/%2e%2e/private', 'plugins/%252e%252e/private', 'plugins%2f..%2fprivate',
+      'plugins/%255c..%255cprivate', 'plugins/%2500private', `plugins/${deeplyEncodedTraversal}/private`, 'plugins/\0private', '.']) {
       assert.throws(() => remote({ subdir: path, path: 'valid' }), /unsafe repository path/);
     }
     assert.throws(() => remote({ subdir: false, path: 'valid' }), /unsafe repository path/);
