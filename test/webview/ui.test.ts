@@ -996,6 +996,58 @@ test('plugin page buttons run package actions and show results in place', async 
   assert.equal(labels.includes('Audit'), false);
 });
 
+test('package detail actions show descriptive tooltips on hover and keyboard focus', () => {
+  const page = browser();
+  try {
+    const tooltip = page.document.querySelector<HTMLElement>('#apm-webview-tooltip')!;
+    const check = (button: HTMLButtonElement, description: RegExp) => {
+      button.dispatchEvent(new page.dom.window.MouseEvent('mouseenter'));
+      assert.equal(tooltip.hidden, false);
+      assert.match(tooltip.textContent ?? '', description);
+      assert.equal(button.getAttribute('aria-describedby'), tooltip.id);
+      button.dispatchEvent(new page.dom.window.MouseEvent('mouseleave'));
+      assert.equal(tooltip.hidden, true);
+      assert.equal(button.hasAttribute('aria-describedby'), false);
+    };
+    for (const gallery of [false, true]) {
+      Object.assign(page.state, { mode: 'details', gallery, item: page.state.catalog[1], actionResult: undefined });
+      page.update();
+      for (const [action, description] of [
+        ['install', /destination.*confirm/i], ['installWithOptions', /version or ref/i],
+        ['previewInstall', /without changing files/i], ['previewWithOptions', /version or ref.*preview/i],
+        ['installDev', /preview or install.*development dependency/i]
+      ] as const) {
+        check(page.document.querySelector<HTMLButtonElement>(`#package-action-${action}`)!, description);
+      }
+      const dev = page.document.querySelector<HTMLButtonElement>('#package-action-installDev')!;
+      dev.focus();
+      assert.equal(tooltip.hidden, false);
+      assert.equal(dev.getAttribute('aria-describedby'), tooltip.id);
+      dev.blur();
+      assert.equal(tooltip.hidden, true);
+    }
+
+    const installed = { ...page.state.installed[0], scope: page.state.scopes[0] };
+    Object.assign(page.state, { item: installed, installed: [installed], actionResult: {
+      action: 'previewInstall', title: 'Preview install', status: 'success', command: 'apm install --dry-run', preview: true
+    } });
+    page.update();
+    for (const [action, description] of [
+      ['update', /current scope.*confirmation/i], ['previewUpdate', /without changing files/i],
+      ['uninstall', /current scope.*confirmation/i], ['audit', /security findings/i], ['applyPreview', /confirm.*preview/i]
+    ] as const) {
+      check(page.document.querySelector<HTMLButtonElement>(`#package-action-${action}`)!, description);
+    }
+    for (const [label, description] of [
+      ['Explain dependency', /why this package is required/i],
+      ['View workspace dependencies', /all installed dependencies in this scope/i]
+    ] as const) {
+      const button = [...page.document.querySelectorAll<HTMLButtonElement>('.toolbar button')].find(node => node.textContent === label)!;
+      check(button, description);
+    }
+  } finally { page.dom.window.close(); }
+});
+
 test('package browser manages project and user marketplaces in one section', () => {
   const page = browser();
   try {

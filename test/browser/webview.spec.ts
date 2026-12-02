@@ -535,7 +535,17 @@ for (const theme of ['dark', 'light', 'high-contrast']) {
     await page.screenshot({ path: testInfo.outputPath(`plugin-details-${theme}.png`), fullPage: true });
     const devInstall = page.getByRole('button', { name: 'Install as dev…' });
     await expect(devInstall).toBeVisible();
+    await devInstall.hover();
+    const tooltip = page.locator('#apm-webview-tooltip');
+    await expect(tooltip).toBeVisible();
+    await expect(tooltip).toHaveText('Choose a destination, then preview or install as a development dependency.');
+    await expect(devInstall).toHaveAttribute('aria-describedby', 'apm-webview-tooltip');
+    const bounds = await tooltip.boundingBox();
+    expect(bounds!.x).toBeGreaterThanOrEqual(0);
+    expect(bounds!.x + bounds!.width).toBeLessThanOrEqual(420);
     await devInstall.focus();
+    await page.mouse.move(0, 0);
+    await expect(tooltip).toBeVisible();
     await page.keyboard.press('Enter');
     await expect(page.locator('html')).toHaveAttribute('data-last-message', '{"type":"packageAction","action":"installDev"}');
     await page.getByRole('link', { name: 'Example author' }).click();

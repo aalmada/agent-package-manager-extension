@@ -101,10 +101,23 @@ function installationTag(section: BrowserSection | 'details', installation: Pack
   }
   return tag;
 }
+const packageActionTips: Record<PackageAction, string> = {
+  install: 'Choose a destination and confirm installation.',
+  installWithOptions: 'Choose a destination and a version or ref, then confirm installation.',
+  installDev: 'Choose a destination, then preview or install as a development dependency.',
+  uninstall: 'Remove this package from the current scope after confirmation.',
+  update: 'Update this package in the current scope after confirmation.',
+  audit: 'Scan this installed package for security findings in the workspace.',
+  previewInstall: 'Preview an installation without changing files.',
+  previewUpdate: 'Preview an update in the current scope without changing files.',
+  previewWithOptions: 'Choose a destination and a version or ref, then preview without changing files.',
+  applyPreview: 'Review and confirm the previously previewed options.'
+};
 function packageAction(text: string, name: PackageAction, className = '') {
   const node = button(text, () => send({ type: 'packageAction', action: name }), className);
   node.id = `package-action-${name}`;
   node.disabled = state.actionResult?.status === 'running' || !state.trusted || !state.version;
+  attachTooltip(node, packageActionTips[name]);
   return node;
 }
 function packageListActionsDisabled() {
@@ -1203,8 +1216,12 @@ function renderDetails(container: HTMLElement) {
     if (item.updateStatus === 'outdated') toolbar.append(packageAction('Update', 'update'), packageAction('Preview update', 'previewUpdate', 'secondary'));
     toolbar.append(packageAction('Uninstall', 'uninstall', 'secondary'), packageAction('Change version…', 'installWithOptions', 'secondary'));
     if (!global) toolbar.append(packageAction('Audit', 'audit', 'secondary'));
-    if (item.scope) toolbar.append(button('Explain dependency', () =>
-      send({ type: 'dependencyWhy', id: item.id, scopeKey: scopeKey(item.scope!) }), 'secondary'));
+    if (item.scope) {
+      const explain = button('Explain dependency', () =>
+        send({ type: 'dependencyWhy', id: item.id, scopeKey: scopeKey(item.scope!) }), 'secondary');
+      attachTooltip(explain, 'Show why this package is required in its installation scope.');
+      toolbar.append(explain);
+    }
     const scope = state.scopes.find(scope => `${scope.kind}:${scope.path}` === state.scopeKey);
     const dependencies = button(scope?.kind === 'global' ? 'View global dependencies' : 'View workspace dependencies', () => {
       // The package browser window shows dependencies on its own page instead of the sidebar.
@@ -1212,6 +1229,7 @@ function renderDetails(container: HTMLElement) {
       else send({ type: 'dependencies' });
     }, 'secondary');
     dependencies.title = 'Shows all installed dependencies in this scope.';
+    attachTooltip(dependencies, dependencies.title);
     toolbar.append(dependencies);
     toolbar.append(packageAction('Install in…', 'install', 'secondary'));
   } else toolbar.append(packageAction('Install', 'install'), packageAction('Install version…', 'installWithOptions', 'secondary'));
