@@ -19,6 +19,30 @@ export function repositoryPath(path: string): string {
   return normalized;
 }
 
+function marketplaceSourcePath(source: Record<string, unknown>, kind: string): string {
+  for (const key of kind === 'url' ? ['path'] : ['subdir', 'path']) {
+    const raw = source[key];
+    if (raw === undefined || raw === null || raw === '') continue;
+    if (typeof raw !== 'string') throw new Error('The plugin source contains an unsafe repository path.');
+    if (!raw.trim()) continue;
+    if (hasControlCharacters(raw)) throw new Error('The plugin source contains an unsafe repository path.');
+    const path = raw.trim().replace(/\\/g, '/').split('/').filter(Boolean).join('/');
+    if (!path || (kind === 'url' && path === '.')) return '';
+    for (const part of path.split('/')) {
+      let decoded = part;
+      for (let depth = 0; depth < 8; depth++) {
+        let next: string;
+        try { next = decodeURIComponent(decoded); } catch { break; }
+        if (next === decoded) break;
+        decoded = next;
+      }
+      if (decoded === '.' || decoded === '..') throw new Error('The plugin source contains an unsafe repository path.');
+    }
+    return repositoryPath(path);
+  }
+  return '';
+}
+
 export function marketplaceRepository(marketplace: Marketplace, hosts?: readonly RepositoryHost[]): Repository | undefined {
   return repositoryFromSource(repositoryLocation(marketplace.source, marketplace.host, hosts), hosts);
 }
@@ -52,10 +76,11 @@ export function remoteSource(source: unknown, marketplace: Marketplace, hosts?: 
   if (!repository) return undefined;
   if (['github', 'gitlab', 'azure', 'azure-devops'].includes(kind) &&
       repository.provider !== (kind.startsWith('azure') ? 'azure' : kind)) return undefined;
-  const path = typeof source.path === 'string' ? source.path : typeof source.subdir === 'string' ? source.subdir : '';
+  const path = ['github', 'git-subdir', 'gitlab', 'url'].includes(kind) ? marketplaceSourcePath(source, kind) :
+    repositoryPath(typeof source.path === 'string' ? source.path : typeof source.subdir === 'string' ? source.subdir : '');
   const ref = typeof source.sha === 'string' && /^[a-f0-9]{40}$/i.test(source.sha) ? source.sha :
     typeof source.ref === 'string' && source.ref ? source.ref : fragmentRef(location) || 'HEAD';
-  return { repository, path: repositoryPath(path), ref: repositoryRef(ref) };
+  return { repository, path, ref: repositoryRef(ref) };
 }
 
 /** Refs select versions of a package; its repository and subdirectory identify the package itself. */

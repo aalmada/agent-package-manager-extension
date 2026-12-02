@@ -131,6 +131,27 @@ test('packed URL and inferred marketplace sources resolve their actual repositor
   assert.equal(conflicting?.repository.path, 'other/plugin');
 });
 
+test('marketplace subdirectories follow APM precedence and normalize safely', () => {
+  for (const kind of ['github', 'git-subdir', 'gitlab']) {
+    const repo = kind === 'gitlab' ? 'https://gitlab.com/group/plugin' : 'other/plugin';
+    const remote = (fields: Record<string, unknown>) => remoteSource({ type: kind, repo, ...fields }, marketplace);
+    assert.equal(remote({ subdir: ' /plugins//tool/ ', path: 'wrong' })?.path, 'plugins/tool');
+    assert.equal(remote({ subdir: '  ', path: 'plugins\\tool' })?.path, 'plugins/tool');
+    assert.equal(remote({ subdir: null, path: null })?.path, '');
+    for (const path of ['plugins/../private', 'plugins/%2e%2e/private', 'plugins/%252e%252e/private', 'plugins/\0private', '.']) {
+      assert.throws(() => remote({ subdir: path, path: 'valid' }), /unsafe repository path/);
+    }
+    assert.throws(() => remote({ subdir: false, path: 'valid' }), /unsafe repository path/);
+  }
+  const url = (fields: Record<string, unknown>) => remoteSource({
+    type: 'url', url: 'https://github.com/other/plugin', ...fields
+  }, marketplace);
+  assert.equal(url({ subdir: 'wrong', path: 'plugins//tool' })?.path, 'plugins/tool');
+  assert.equal(url({ subdir: 'wrong', path: '.' })?.path, '');
+  assert.equal(url({ subdir: 'wrong', path: '  ' })?.path, '');
+  assert.throws(() => url({ path: '%252e%252e/private' }), /unsafe repository path/);
+});
+
 test('unknown enterprise hosts, provider mismatches and escaping package paths never produce requests', () => {
   assert.equal(remoteSource({ source: 'github', repo: 'org/project', host: 'unapproved.example' }, marketplace), undefined);
   assert.equal(remoteSource('./plugin', { ...marketplace, source: 'https://unapproved.example/org/project' }), undefined);

@@ -234,6 +234,8 @@ test('direct repository installations match their catalog source without marketp
     await writeFile(join(home, '.apm/cache/marketplace/catalog.json'), JSON.stringify({ plugins: [
       { name: 'authoring', source: './plugins/authoring', version: '1.2.0' },
       { name: 'same-source', source: { source: 'github', repo: 'team/catalog', path: 'plugins/authoring', ref: 'other' } },
+      { name: 'normalized-path', source: { type: 'github', repo: 'team/catalog', subdir: '/plugins//authoring/', path: 'wrong' } },
+      { name: 'url-path', source: { type: 'url', url: 'https://github.com/team/catalog', path: 'plugins//authoring', subdir: 'wrong' } },
       { name: 'other-path', source: './plugins/other' },
       { name: 'other-repository', source: { source: 'github', repo: 'other/catalog', path: 'plugins/authoring' } },
       { name: 'other-host', source: { source: 'git', url: 'https://gitlab.com/team/catalog', path: 'plugins/authoring' } }
@@ -255,7 +257,7 @@ test('direct repository installations match their catalog source without marketp
     assert.equal(installed[0].marketplace, '');
     assert.notEqual(installed[0].id, catalog.items[0].id);
     const matched = withInstallations(catalog.items, installed);
-    assert.deepEqual(matched.map(item => item.installed), [true, true, false, false, false]);
+    assert.deepEqual(matched.map(item => item.installed), [true, true, true, true, false, false, false]);
     assert.equal(matched[0].installations?.[0], installed[0]);
     assert.equal(findInstalledPackage(catalog.items[0], installed), installed[0]);
     assert.equal(packageIdentity(catalog.items[0], installed[0], false), identity);
