@@ -2277,11 +2277,12 @@ class ApmExtension implements vscode.Disposable {
     if (!confirm) return;
     const task = new vscode.Task({ type: 'apm-install' }, vscode.TaskScope.Global, choice.label, 'APM', new vscode.ProcessExecution(command[0], command.slice(1)), []);
     task.presentationOptions = { reveal: vscode.TaskRevealKind.Always, focus: true, panel: vscode.TaskPanelKind.Dedicated };
-    const execution = await vscode.tasks.executeTask(task);
-    const listener = vscode.tasks.onDidEndTaskProcess(event => {
-      if (event.execution !== execution) return;
-      listener.dispose();
-      if (event.exitCode === 0) {
+    let completed = false;
+    const tracker = trackTaskCompletion(exitCode => {
+      if (completed) return;
+      completed = true;
+      tracker.dispose();
+      if (exitCode === 0) {
         const previous = this.state.version;
         this.epoch++; this.state.version = undefined; this.state.warning = undefined;
         this.probeSnapshots.clear();
@@ -2292,9 +2293,13 @@ class ApmExtension implements vscode.Disposable {
             this.report(new Error(`The ${verb.toLowerCase()} finished, but the APM that VS Code runs (${installation.path ?? executable}) is still ${current}. Check the terminal output, or set apm.executablePath to the new APM.`));
           } else void vscode.window.showInformationMessage(`APM ${current} is ready.`);
         }).catch(error => this.report(error));
-      } else this.report(new Error(`APM ${verb.toLowerCase()} exited with code ${event.exitCode}. Review the terminal.`));
+      } else this.report(new Error(exitCode === undefined
+        ? `APM ${verb.toLowerCase()} ended without an exit code. Review the terminal.`
+        : `APM ${verb.toLowerCase()} exited with code ${exitCode}. Review the terminal.`));
     });
-    this.subscriptions.push(listener);
+    this.subscriptions.push(tracker);
+    try { tracker.setExecution(await vscode.tasks.executeTask(task)); }
+    catch (error) { tracker.dispose(); throw error; }
   }
 }
 

@@ -70,7 +70,7 @@ interface Harness {
   setup(): Promise<void>;
 }
 
-function harness(options: { failStart?: boolean; finishDuringStart?: boolean; trusted?: boolean; root?: string;
+function harness(options: { failStart?: boolean; finishDuringStart?: boolean; finishExitCode?: number; trusted?: boolean; root?: string;
   cancelConfirmation?: boolean; confirmInformation?: boolean; onConfirmation?: () => Promise<void>;
   errorChoice?: string; errorWait?: Promise<void>;
   inputs?: (string | undefined)[]; picks?: (number | number[] | undefined)[]; scriptsEnabled?: boolean; token?: string;
@@ -183,7 +183,7 @@ function harness(options: { failStart?: boolean; finishDuringStart?: boolean; tr
         if (options.failStart) throw new Error('Task launch failed');
         const execution = { task, terminate: () => { terminations++; } };
         executions.push(execution);
-        if (options.finishDuringStart) finish(execution, 0);
+        if (options.finishDuringStart) finish(execution, options.finishExitCode ?? 0);
         return execution;
       }
     }
@@ -378,6 +378,45 @@ test('explicit refresh and successful CLI setup retry default marketplace regist
   host.finish(host.executions[0], 0);
   await new Promise(resolve => setImmediate(resolve));
   assert.deepEqual(operations, ['retry', 'refresh']);
+});
+
+test('CLI setup observes immediate completion exactly once and disposes task listeners', async () => {
+  const host = harness({ picks: [0], confirmInformation: true, finishDuringStart: true });
+  let retries = 0;
+  Reflect.set(host.extension, 'settingsSync', { retry: async () => { retries++; } });
+  await host.extension.setup();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(retries, 1);
+  assert.equal(host.counts().refreshes, 1);
+  assert.equal(host.counts().processListeners, 0);
+  assert.equal(host.counts().endListeners, 0);
+});
+
+test('CLI setup reports task failures and cleans up on launch failure or disposal', async () => {
+  const failed = harness({ picks: [0], confirmInformation: true, finishDuringStart: true, finishExitCode: 17 });
+  await failed.extension.setup();
+  assert.match(failed.errors[0], /exited with code 17/);
+  assert.equal(failed.counts().refreshes, 0);
+  assert.equal(failed.counts().processListeners, 0);
+  assert.equal(failed.counts().endListeners, 0);
+
+  const noExit = harness({ picks: [0], confirmInformation: true });
+  await noExit.extension.setup();
+  noExit.finish(noExit.executions[0]);
+  assert.match(noExit.errors[0], /ended without an exit code/);
+  assert.equal(noExit.counts().processListeners, 0);
+  assert.equal(noExit.counts().endListeners, 0);
+
+  const launch = harness({ picks: [0], confirmInformation: true, failStart: true });
+  await assert.rejects(launch.extension.setup(), /Task launch failed/);
+  assert.equal(launch.counts().processListeners, 0);
+  assert.equal(launch.counts().endListeners, 0);
+
+  const disposed = harness({ picks: [0], confirmInformation: true });
+  await disposed.extension.setup();
+  disposed.extension.dispose();
+  assert.equal(disposed.counts().processListeners, 0);
+  assert.equal(disposed.counts().endListeners, 0);
 });
 
 test('automatic catalog refreshes reuse remote successes and failures for five minutes', async t => {
