@@ -31,6 +31,11 @@ export interface McpHost {
 type Kind = 'registry' | 'stdio' | 'remote';
 
 const output = (result: ExecutionResult) => redact(`Exit code: ${result.exitCode}\n${result.stdout}\n${result.stderr}`);
+const registryVersionError = (value: string) => {
+  const version = value.trim();
+  return version && !/^[A-Za-z0-9][A-Za-z0-9._+-]{0,255}$/.test(version)
+    ? 'Enter a registry version without spaces, leading flags, or path characters.' : undefined;
+};
 
 function capturedResult(error: unknown): ExecutionResult | undefined {
   if (!error || typeof error !== 'object' || !('result' in error)) return undefined;
@@ -107,7 +112,7 @@ export class McpManager {
       { label: 'Remote server (HTTP)', detail: 'Connect to a server URL.', server: 'remote' }
     ], { title: `Add MCP server to ${where}`, placeHolder: 'Choose the kind of server' });
     if (!kind) return;
-    const step = (index: number) => `Add MCP server to ${where} (${index}/${kind.server === 'registry' ? 1 : kind.server === 'stdio' ? 2 : 3})`;
+    const step = (index: number) => `Add MCP server to ${where} (${index}/${kind.server === 'remote' ? 3 : 2})`;
     const name = await vscode.window.showInputBox({
       title: step(1), ignoreFocusOut: true,
       prompt: kind.server === 'registry' ? 'Exact MCP registry name. Use Browse registry to find it.' : 'Server name used in agent configurations',
@@ -119,25 +124,30 @@ export class McpManager {
     const args = ['install', '--mcp', server];
     const serverInput = (prompt: string, placeHolder: string, validateInput: (value: string) => string | undefined) =>
       vscode.window.showInputBox({ title: step(2), ignoreFocusOut: true, prompt, placeHolder, validateInput });
-    if (kind.server === 'stdio') {
+    if (kind.server === 'registry') {
+      const version = await serverInput('Registry version (optional). Leave empty for the latest version.', '1.2.3', registryVersionError);
+      if (version === undefined) return;
+      const error = registryVersionError(version);
+      if (error) throw new Error(error);
+      if (version.trim()) args.push('--mcp-version', version.trim());
+      if (scope.kind === 'global') args.push('--global');
+    } else if (kind.server === 'stdio') {
       const line = await serverInput('Command that starts the server. APM saves it in apm.yml; do not include secrets.',
         'npx -y @modelcontextprotocol/server-fetch', validateCommandLine);
       if (line === undefined) return;
       args.push('--transport', 'stdio', ...(scope.kind === 'global' ? ['--global'] : []), '--', ...parseCommandLine(line));
     } else {
-      if (kind.server === 'remote') {
-        const url = await serverInput('Server URL. Add authentication headers to apm.yml, not the URL.',
-          'https://example.com/mcp', validateServerUrl);
-        if (url === undefined) return;
-        const transport = await vscode.window.showQuickPick([
-          { label: 'Detect automatically', transport: '' },
-          { label: 'Streamable HTTP', description: 'streamable-http', transport: 'streamable-http' },
-          { label: 'HTTP', description: 'http', transport: 'http' },
-          { label: 'Server-sent events', description: 'sse', transport: 'sse' }
-        ], { title: step(3), placeHolder: 'Choose the transport' });
-        if (!transport) return;
-        args.push('--url', url.trim(), ...(transport.transport ? ['--transport', transport.transport] : []));
-      }
+      const url = await serverInput('Server URL. Add authentication headers to apm.yml, not the URL.',
+        'https://example.com/mcp', validateServerUrl);
+      if (url === undefined) return;
+      const transport = await vscode.window.showQuickPick([
+        { label: 'Detect automatically', transport: '' },
+        { label: 'Streamable HTTP', description: 'streamable-http', transport: 'streamable-http' },
+        { label: 'HTTP', description: 'http', transport: 'http' },
+        { label: 'Server-sent events', description: 'sse', transport: 'sse' }
+      ], { title: step(3), placeHolder: 'Choose the transport' });
+      if (!transport) return;
+      args.push('--url', url.trim(), ...(transport.transport ? ['--transport', transport.transport] : []));
       if (scope.kind === 'global') args.push('--global');
     }
     const separator = args.indexOf('--');

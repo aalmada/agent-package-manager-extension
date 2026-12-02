@@ -52,13 +52,13 @@ Below the name, a row can show the command or URL, the agents it is configured f
 
    | Kind | Details | APM command |
    | --- | --- | --- |
-   | **From the MCP registry** | The exact registry name. Use **Browse MCP registry** to find it. | `apm install --mcp <name>` |
+   | **From the MCP registry** | The exact registry name and an optional version. Use **Browse MCP registry** to find the name. | `apm install --mcp <name> [--mcp-version <version>]` |
    | **Local command (stdio)** | A server name and the command that starts it | `apm install --mcp <name> --transport stdio -- <command>` |
    | **Remote server (HTTP)** | A server name, the URL, and the transport | `apm install --mcp <name> --url <url> [--transport <transport>]` |
 
 3. Review the command in the notification and choose **Add**.
 
-Global servers add `--global`. The result opens in a read-only document. Only add servers you trust: a local command runs on your computer whenever an agent starts it. Do not put secrets in commands or URLs; APM saves them in `apm.yml`. To limit accidental exposure, the confirmation, APM Output, and server rows show local commands with option values masked (for example `--port [redacted]`), except after flags such as `-y` that take no value.
+Leave the registry version empty to use APM's latest version. Global servers add `--global`. The result opens in a read-only document. Only add servers you trust: a local command runs on your computer whenever an agent starts it. Do not put secrets in commands or URLs; APM saves them in `apm.yml`. To limit accidental exposure, the confirmation, APM Output, and server rows show local commands with option values masked (for example `--port [redacted]`), except after flags such as `-y` that take no value.
 
 If an MCP server needs a value such as an API key, VS Code asks for it in a hidden input box. Values already set as environment variables are used without asking. See [MCP server values](managing-packages.md#mcp-server-values).
 

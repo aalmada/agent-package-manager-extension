@@ -18,9 +18,10 @@ const plain = <T>(value: T): T => JSON.parse(JSON.stringify(value));
 
 interface Input { title: string; validateInput?: (value: string) => string | undefined }
 
-function harness(project: Scope | undefined, global: Scope, options: { picks?: string[]; inputs?: string[]; confirm?: boolean; exitCode?: number; rejectWithResult?: boolean } = {}) {
+function harness(project: Scope | undefined, global: Scope, options: { picks?: string[]; inputs?: string[]; confirm?: boolean; exitCode?: number; rejectWithResult?: boolean; supported?: boolean } = {}) {
   const picks = [...options.picks ?? []], inputs = [...options.inputs ?? []];
   const choices: string[][] = [], warnings: string[] = [], commands: { scope: Scope; args: string[] }[] = [], results: string[] = [], restored: Scope[] = [];
+  const probes: string[][] = [];
   let changed = 0;
   const vscode = {
     Uri: { file: (fsPath: string) => ({ scheme: 'file', fsPath }) },
@@ -50,7 +51,8 @@ function harness(project: Scope | undefined, global: Scope, options: { picks?: s
       },
       showInputBox: async (input: Input) => {
         const value = inputs.shift();
-        if (value !== undefined) assert.equal(input.validateInput?.(value), undefined, input.title);
+        const error = value === undefined ? undefined : input.validateInput?.(value);
+        if (error) throw new Error(error);
         return value;
       },
       showWarningMessage: async (message: string, action: string) => { warnings.push(message); return options.confirm === false ? undefined : action; },
@@ -60,7 +62,7 @@ function harness(project: Scope | undefined, global: Scope, options: { picks?: s
   };
   const host = {
     project: () => project, workspaces: () => project ? [project] : [], global: () => global, hostLabel: () => 'Local',
-    supports: async () => true,
+    supports: async (_scope: Scope, flags: string[]) => { probes.push(flags); return options.supported !== false; },
     restore: async (scope: Scope) => { restored.push(scope); },
     execute: async (scope: Scope, _title: string, args: string[]) => {
       commands.push({ scope, args });
@@ -86,7 +88,7 @@ function harness(project: Scope | undefined, global: Scope, options: { picks?: s
   const constructor = module.exports.McpManager;
   if (typeof constructor !== 'function') throw new Error('McpManager was not exported.');
   const manager = Reflect.construct(constructor, [host]) as McpManager;
-  return { manager, choices, warnings, commands, results, restored, changes: () => changed };
+  return { manager, choices, warnings, commands, results, restored, probes, changes: () => changed };
 }
 
 async function fixture(manifest = 'name: demo\n') {
@@ -101,7 +103,7 @@ async function fixture(manifest = 'name: demo\n') {
 test('adding builds the canonical install command for each server kind and destination', async () => {
   const { root, project, global } = await fixture();
   try {
-    const registry = harness(project, global, { picks: ['Project: demo', 'From the MCP registry'], inputs: ['io.github.example/server'] });
+    const registry = harness(project, global, { picks: ['Project: demo', 'From the MCP registry'], inputs: ['io.github.example/server', ''] });
     await registry.manager.run('add');
     assert.deepEqual(plain(registry.choices[0]), ['Project: demo', 'Global (user)']);
     assert.deepEqual(plain(registry.commands[0]), { scope: project, args: ['install', '--mcp', 'io.github.example/server'] });
@@ -124,18 +126,43 @@ test('adding offers only initialized projects, honors a dismissed confirmation, 
   const { root, project, global } = await fixture();
   try {
     await rm(join(project.path, 'apm.yml'));
-    const declined = harness(project, global, { picks: ['Global (user)', 'From the MCP registry'], inputs: ['server'], confirm: false });
+    const declined = harness(project, global, { picks: ['Global (user)', 'From the MCP registry'], inputs: ['server', ''], confirm: false });
     await declined.manager.run('add');
     assert.deepEqual(plain(declined.choices[0]), ['Global (user)']);
     assert.equal(declined.commands.length, 0, 'Dismissing the confirmation does not run APM');
 
-    const failed = harness(project, global, { picks: ['From the MCP registry'], inputs: ['server'], exitCode: 1 });
+    const failed = harness(project, global, { picks: ['From the MCP registry'], inputs: ['server', ''], exitCode: 1 });
     await assert.rejects(failed.manager.run('add', 'global'), /could not add MCP server "server"/);
     assert.match(failed.results[0], /Exit code: 1/);
 
-    const cancelled = harness(project, global, { picks: ['From the MCP registry'], inputs: ['server'], rejectWithResult: true });
+    const cancelled = harness(project, global, { picks: ['From the MCP registry'], inputs: ['server', ''], rejectWithResult: true });
     await assert.rejects(cancelled.manager.run('add', 'global'), /cancelled/);
     assert.match(cancelled.results[0], /Partial APM output/);
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+test('registry server installs can pin a version without bypassing scope or capability checks', async () => {
+  const { root, project, global } = await fixture();
+  try {
+    const pinned = harness(project, global, { picks: ['From the MCP registry'], inputs: ['server', 'v1.2.3-rc.1+build'] });
+    await pinned.manager.run('add', 'global');
+    assert.deepEqual(plain(pinned.commands[0]), { scope: global, args: ['install', '--mcp', 'server', '--mcp-version', 'v1.2.3-rc.1+build', '--global'] });
+    assert.deepEqual(plain(pinned.probes[0]), ['--mcp', '--mcp-version', '--global']);
+    assert.match(pinned.warnings[0], /--mcp-version v1\.2\.3-rc\.1\+build/);
+
+    const unsupported = harness(project, global, { picks: ['From the MCP registry'], inputs: ['server', '1.0.0'], supported: false });
+    await assert.rejects(unsupported.manager.run('add', 'project'), /Upgrade APM/);
+    assert.equal(unsupported.commands.length, 0);
+    assert.equal(unsupported.warnings.length, 0);
+
+    for (const version of ['--global', '../other', '1.0  --global', 'a\nb']) {
+      const invalid = harness(project, global, { picks: ['From the MCP registry'], inputs: ['server', version] });
+      await assert.rejects(invalid.manager.run('add', 'project'), /Enter a registry version/);
+      assert.equal(invalid.commands.length, 0);
+    }
+    const dismissed = harness(project, global, { picks: ['From the MCP registry'], inputs: ['server'] });
+    await dismissed.manager.run('add', 'project');
+    assert.equal(dismissed.commands.length, 0);
   } finally { await rm(root, { recursive: true, force: true }); }
 });
 
