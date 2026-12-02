@@ -82,6 +82,8 @@ Each supported repository row shows its provider and repository. Choose **Check 
 - Project marketplaces must use an absolute or `~/` local path; APM rejects relative paths in `apm.yml`. For user marketplaces, a relative path is resolved against the project's workspace folder.
 - Do not put credentials in URLs; SSH usernames are allowed. Use [private repository authentication](private-repositories.md) instead.
 
+Package details follow APM's routing for hostless plugin sources in a catalog: `owner/repo` naming the catalog's own repository uses the catalog's host, and any other `owner/repo` uses `GITHUB_HOST` (GitHub.com when unset). Explicit hosts are kept. Approve a custom host before its details can load.
+
 For Remote Development, Git credentials and local marketplace paths must be available on the remote host.
 
 For remote project catalogs, the extension reads APM's identity-scoped cache and never substitutes a same-named user catalog. Packages can appear after APM loads the project catalog during an install or update. Global installations use the user marketplace even when a project overrides its name.

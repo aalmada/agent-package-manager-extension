@@ -1,4 +1,4 @@
-import { githubApiBase, repositoryFromSource, type Repository, type RepositoryHost } from '../auth/repositories';
+import { defaultGithubOrigin, githubApiBase, repositoryFromSource, type Repository, type RepositoryHost } from '../auth/repositories';
 import { hasControlCharacters, record } from './adapters';
 import type { Marketplace } from './types';
 
@@ -74,10 +74,15 @@ export function remoteSource(source: unknown, marketplace: Marketplace, hosts?: 
   const provider = kind.startsWith('azure') ? 'azure' : kind;
   const shorthandRepository = locationValue.trim().split('#', 1)[0].replace(/\/+$/, '').replace(/\.git$/i, '');
   const sameRepository = parent?.provider === 'github' && shorthandRepository.toLowerCase() === parent.path.toLowerCase();
+  let githubDefault: string | undefined;
+  if (typeof source.host !== 'string' && !sameRepository && ['github', 'git-subdir', 'url'].includes(kind)) {
+    // APM resolves bare owner/repo against GITHUB_HOST, not the marketplace host.
+    try { githubDefault = new URL(defaultGithubOrigin()).host; } catch { return undefined; }
+  }
   const hint = typeof source.host === 'string' ? source.host :
     sameRepository ? new URL(parent.origin).host :
       parent?.provider === provider && provider !== 'github' ? new URL(parent.origin).host :
-        provider === 'gitlab' ? 'gitlab.com' : undefined;
+        provider === 'gitlab' ? 'gitlab.com' : githubDefault;
   const location = repositoryLocation(locationValue.trim(), hint, hosts);
   const repository = repositoryFromSource(location, hosts);
   if (!repository) return undefined;
