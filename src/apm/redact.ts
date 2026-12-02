@@ -1,6 +1,6 @@
-const sensitiveName = /token|password|secret|authorization|private.?key|credential|(?:api|access)[_-]?key|(?:^|[-_])pat$/i;
+const sensitiveName = /token|password|secret|authorization|(?:^|[-_])auth(?:entication)?(?:$|[-_])|private.?key|credential|(?:api|access)[_-]?key|(?:^|[-_])pat$/i;
 const sensitiveQueryName = new RegExp(`${sensitiveName.source}|(?:^|[-_])sig(?:nature)?$`, 'i');
-const assignment = /(?:token|password|secret|_PAT|(?:api|access)[_-]?key|private[_-]?key|credential)\s*[:=]\s*/.source;
+const assignment = /(?:token|password|secret|_PAT|(?:^|[-_])auth(?:entication)?(?:$|[-_])|(?:api|access)[_-]?key|private[_-]?key|credential)\s*[:=]\s*/.source;
 const urlOrAssignment = new RegExp(`\\b[a-z][a-z0-9+.-]*:\\/\\/[^\\s"'<>]+|(${assignment})[^\\s,;]+`, 'gi');
 const plainAssignment = new RegExp(`(${assignment})[^\\s,;]+`, 'gi');
 const queryAssignment = new RegExp(`(${assignment})[^\\s,;&#]+`, 'gi');
@@ -50,13 +50,51 @@ export function redact(text: string): string {
   return result;
 }
 
-const embeddedValue = /(^|\s)(--?([^=\s"']+))(=|\s+)("[^"]*"?|'[^']*'?|\S+)/g;
-
-/** Masks sensitive option values in a command line passed as one argument, such as `sh -c "server --token value"`. */
-function redactEmbedded(arg: string): string {
-  return arg.replace(embeddedValue, (match, lead: string, flag: string, name: string, separator: string) =>
-    sensitiveName.test(name) ? `${lead}${flag}${separator}[redacted]` : match);
+function commandTokenEnd(text: string, start: number): number {
+  const quote = text[start];
+  if (quote === '"' || quote === '\'') {
+    let end = start + 1;
+    while (end < text.length && text[end] !== quote) {
+      if (text[end] === '\\' && end + 1 < text.length) end++;
+      end++;
+    }
+    return end < text.length ? end + 1 : text.length;
+  }
+  let end = start;
+  while (end < text.length && !/\s/.test(text[end])) end++;
+  return end;
 }
+
+/** Masks option values in a command line passed as one argument, including unknown option names. */
+function redactEmbedded(arg: string): string {
+  const ranges: Array<{ start: number; end: number }> = [];
+  const options = /(^|\s)--?[^=\s"'`]+/g;
+  for (const match of arg.matchAll(options)) {
+    const optionEnd = match.index! + match[0].length;
+    let valueStart = optionEnd;
+    const assigned = arg[valueStart] === '=';
+    const name = match[0].trim().replace(/^-+/, '');
+    if (assigned) valueStart++;
+    else {
+      while (/\s/.test(arg[valueStart] ?? '') && valueStart < arg.length) valueStart++;
+    }
+    if (valueStart >= arg.length) continue;
+    if (!assigned && arg[valueStart] === '-' && !sensitiveName.test(name)) continue;
+
+    const tokenEnd = commandTokenEnd(arg, valueStart);
+    const quoted = arg[valueStart] === '"' || arg[valueStart] === '\'';
+    const start = valueStart + (quoted ? 1 : 0);
+    const end = tokenEnd - (quoted && arg[tokenEnd - 1] === arg[valueStart] ? 1 : 0);
+    if (start < end) ranges.push({ start, end });
+  }
+  let result = arg;
+  for (const { start, end } of ranges.sort((left, right) => right.start - left.start)) {
+    result = `${result.slice(0, start)}[redacted]${result.slice(end)}`;
+  }
+  return result;
+}
+
+const commandStringSwitch = /^(?:-c|-lc|-ec|-e|--eval|--command|--encodedcommand|\/c)$/i;
 
 /** Masks values of sensitive options in an argument vector, as `--api-key value`, `--api-key=value`, or within a wrapped command. */
 export function redactArgs(args: readonly string[]): string[] {
@@ -66,7 +104,7 @@ export function redactArgs(args: readonly string[]): string[] {
     if (assigned && sensitiveName.test(assigned[1])) return `${assigned[1]}=[redacted]`;
     const previous = index ? option.exec(args[index - 1]) : null;
     if (previous && sensitiveName.test(previous[1])) return '[redacted]';
-    return /\s/.test(arg) ? redactEmbedded(arg) : arg;
+    return index > 0 && commandStringSwitch.test(args[index - 1]) ? redactEmbedded(arg) : arg;
   });
 }
 

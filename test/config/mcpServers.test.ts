@@ -81,10 +81,12 @@ test('removing an MCP server preserves comments and the rest of the manifest', (
   assert.throws(() => removeDeclaredMcpServer(shared, 'a'), /Cannot safely change/);
 });
 
-test('wrapped stdio commands redact sensitive option values', () => {
+test('wrapped stdio commands redact all option values', () => {
   const describe = (args: string) => describeMcpServers('demo', `dependencies:\n  mcp:\n    - name: wrapped\n      command: sh\n      args: ${args}\n`, undefined).servers[0].detail;
   assert.equal(describe(`[-c, 'server --token opaque-a --api-key="opaque b" --verbose']`), 'sh -c server --token [redacted] --api-key=[redacted] --verbose');
-  assert.equal(describe(`[/c, "srv --password 'opaque c' --port 3"]`), 'sh /c srv --password [redacted] --port 3');
+  assert.equal(describe(`[/c, "srv --password 'opaque c' --port 3"]`), "sh /c srv --password '[redacted]' --port [redacted]");
+  assert.equal(describe(`[-c, 'srv --verbose --auth -opaque-d -k "opaque e" --x=opaque-f']`), 'sh -c srv --verbose --auth [redacted] -k "[redacted]" --x=[redacted]');
+  assert.equal(describe(`['npx -y @scope/server']`), 'sh npx -y @scope/server');
 });
 
 test('MCP server offsets point at the declaration', () => {
