@@ -1,10 +1,83 @@
 # MCP servers
 
-APM can install [Model Context Protocol](https://modelcontextprotocol.io/) (MCP) servers from an MCP registry. The extension lets you look up servers in the registry and install them by name.
+APM can install [Model Context Protocol](https://modelcontextprotocol.io/) (MCP) servers from an MCP registry or from definitions in `apm.yml`. The extension lets you see, add, and remove the MCP servers of your project and user manifests, and look up servers in the registry.
+
+## Manage MCP servers
+
+APM declares MCP servers in the `dependencies.mcp` list of an `apm.yml` and configures them for your agents when it installs. The **MCP servers** section of the [package browser](package-browser.md#package-browser-window) shows two groups:
+
+| Group | Declared in | Applies to |
+| --- | --- | --- |
+| **Project MCP servers** | The root `apm.yml` of the selected workspace folder | Everyone who uses the project |
+| **Global MCP servers** | Your user manifest, `~/.apm/apm.yml` | Your agents in every project |
+
+Open the **MCP servers** section from any of these places:
+
+| Where | What to do |
+| --- | --- |
+| Package browser | Choose **MCP servers** in the section list. |
+| Command Palette | Run **APM: Manage MCP Servers**. |
+| More APM Actions | Choose **Manage MCP Servers**. |
+
+The project group uses the selected workspace folder, or the first workspace folder while the global scope is selected. The page reads only local `apm.yml` and `apm.lock.yaml` files; it does not run APM or contact the registry. Changes require a trusted workspace.
+
+![Project and global MCP servers with compact action buttons](images/mcp-servers.png)
+
+Each row shows the server name and badges:
+
+| Badge | Meaning |
+| --- | --- |
+| **Registry** | Resolved from the configured MCP registry. |
+| **Custom registry** | Resolved from a registry declared in `apm.yml`. |
+| **Self-defined** | Defined in `apm.yml` with `registry: false`. |
+| **From a dependency** | Declared by an installed package, not by this `apm.yml`. |
+| **No longer declared** | Still recorded by the last install. Choose **Install declared servers** to remove it from agent configurations. |
+| **stdio**, **http**, **sse**, **streamable-http** | The transport. |
+| **Dev** | Declared in `devDependencies`. |
+| **Not installed** | Declared but not recorded by the last install. Choose **Install declared servers** to configure it. |
+
+Below the name, a row can show the command or URL, the agents it is configured for, the packages that require it, and the names of its environment variables and headers. Their values are never shown.
+
+### Add an MCP server
+
+| Where | What to do |
+| --- | --- |
+| **MCP servers** section | Choose **Add MCP server** in the header, or the **+** button of a group. |
+| Command Palette | Run **APM: Add MCP Server**. |
+| More APM Actions | Choose **Add MCP Server**. |
+
+1. Choose a destination when you did not use a group's **+** button: the selected project, another initialized workspace folder, or **Global (user)**. The view's scope filter does not affect this choice.
+2. Choose the kind of server and enter its details:
+
+   | Kind | Details | APM command |
+   | --- | --- | --- |
+   | **From the MCP registry** | The exact registry name. Use **Browse MCP registry** to find it. | `apm install --mcp <name>` |
+   | **Local command (stdio)** | A server name and the command that starts it | `apm install --mcp <name> --transport stdio -- <command>` |
+   | **Remote server (HTTP)** | A server name, the URL, and the transport | `apm install --mcp <name> --url <url> [--transport <transport>]` |
+
+3. Review the command in the notification and choose **Add**.
+
+Global servers add `--global`. The result opens in a read-only document. Only add servers you trust: a local command runs on your computer whenever an agent starts it. Do not put secrets in commands or URLs; APM saves them in `apm.yml`.
+
+If an MCP server needs a value such as an API key, VS Code asks for it in a hidden input box. Values already set as environment variables are used without asking. See [MCP server values](managing-packages.md#mcp-server-values).
+
+### Row actions
+
+Each row offers icon buttons. Hover over or focus a button to see its tooltip.
+
+| Action | Available for | What it does |
+| --- | --- | --- |
+| **Registry details** | Registry servers | Runs `apm mcp show <name>` and opens the report. Uses the network. |
+| **Show in apm.yml** | Declared servers | Opens `apm.yml` at the server entry. |
+| **Remove** | Declared servers | After confirmation, removes the entry from `apm.yml`, keeping comments and other fields, then runs `apm install` (or `apm install --global`) so APM removes the server from your agent configurations. The install may also install other declared dependencies. |
+
+When a group has **Not installed** or **No longer declared** servers, its heading shows **Install declared servers**. After confirmation, it runs `apm install` (or `apm install --global`) so your agent configurations match `apm.yml`; this may also install other declared dependencies.
+
+Servers from a dependency are managed by that package; remove or update the package instead. If `apm.yml` has unsaved changes, save or revert it before removing a server.
 
 ## Discover MCP servers
 
-Run **APM: Discover MCP Servers** from the Command Palette or **More APM Actions**, then choose a query:
+Choose **Browse MCP registry** in the **MCP servers** section, or run **APM: Discover MCP Servers** from the Command Palette or **More APM Actions**, then choose a query:
 
 | Query | Input | APM command |
 | --- | --- | --- |
@@ -14,23 +87,8 @@ Run **APM: Discover MCP Servers** from the Command Palette or **More APM Actions
 
 Every query contacts the registry and runs only when you ask. Results open in read-only documents. A query that exits with a nonzero code still opens its report, together with a warning notification.
 
-## Install an MCP server
-
-| Where | What to do |
-| --- | --- |
-| Command Palette | Run **APM: Install MCP Server**. |
-| More APM Actions | Choose **Install MCP Server**. |
-
-1. Choose a destination: an initialized workspace folder or **Global (user)**. The view's scope filter does not affect this choice.
-2. Enter the exact registry name. Use **Show MCP server details** to confirm it first.
-3. Confirm the installation.
-
-The extension runs `apm install --mcp <name>`, then opens the result in a read-only document.
-
-If an MCP server needs a value such as an API key, VS Code asks for it in a hidden input box. Values already set as environment variables are used without asking. See [MCP server values](managing-packages.md#mcp-server-values).
-
 ## Use a private registry
 
-By default, APM uses the public MCP registry. To use another registry, set `apm.config.mcpRegistryUrl` in Settings; leave it empty for the public registry. The setting mirrors APM's `mcp-registry-url` configuration key, and the `MCP_REGISTRY_URL` environment variable overrides it.
+By default, APM uses the public MCP registry. To use another registry, choose **MCP registry settings** in the **MCP servers** section or set `apm.config.mcpRegistryUrl` in Settings; leave it empty for the public registry. The setting mirrors APM's `mcp-registry-url` configuration key, and the `MCP_REGISTRY_URL` environment variable overrides it.
 
 Do not put credentials in the registry URL. The extension rejects URLs that contain them; use APM authentication instead.
