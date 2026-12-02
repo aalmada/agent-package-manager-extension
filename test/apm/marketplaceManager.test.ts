@@ -32,6 +32,7 @@ function harness(projects: Scope[], registrations: Marketplace[] = []) {
     dropPath: false
   };
   const prompts: Input[] = [], warnings: string[] = [], commands: string[][] = [];
+  const authenticated: Marketplace[] = [], checked: Marketplace[] = [];
   const documents = new Map<string, { setText(text: string): void }>();
   const vscode = {
     Uri: { file: (fsPath: string) => ({ scheme: 'file', fsPath }) },
@@ -91,7 +92,9 @@ function harness(projects: Scope[], registrations: Marketplace[] = []) {
   const host = {
     home: projects[0].path, project: () => state.selected, client: () => client,
     serialize: async (operation: () => Promise<void>) => operation(),
-    log() {}, changed() {}, authenticate: async () => {}, checkAccess: async () => {}, accounts: async () => {}
+    log() {}, changed() {},
+    authenticate: async (marketplace: Marketplace) => { authenticated.push(marketplace); },
+    checkAccess: async (marketplace: Marketplace) => { checked.push(marketplace); }, accounts: async () => {}
   };
   const module: { exports: Record<string, unknown> } = { exports: {} };
   runInNewContext(source, {
@@ -101,8 +104,27 @@ function harness(projects: Scope[], registrations: Marketplace[] = []) {
   const constructor = module.exports.MarketplaceManager;
   if (typeof constructor !== 'function') throw new Error('MarketplaceManager was not exported.');
   const manager = Reflect.construct(constructor, [host]) as MarketplaceManager;
-  return { manager, state, prompts, warnings, commands };
+  return { manager, state, prompts, warnings, commands, authenticated, checked };
 }
+
+test('project authentication and access checks use the effective marketplace source', async () => {
+  const { root, first, second } = await projects();
+  const previous = process.env.GITHUB_HOST;
+  process.env.GITHUB_HOST = 'git.enterprise.test';
+  try {
+    const h = harness([first, second]);
+    await h.manager.run('auth', 'project', 'team');
+    await h.manager.run('checkAccess', 'project', 'team');
+    for (const marketplace of [h.authenticated[0], h.checked[0]]) {
+      assert.equal(marketplace.source, 'https://git.enterprise.test/acme/catalog');
+      assert.equal(marketplace.host, 'git.enterprise.test');
+      assert.equal(marketplace.ref, 'v1');
+    }
+  } finally {
+    if (previous === undefined) delete process.env.GITHUB_HOST; else process.env.GITHUB_HOST = previous;
+    await rm(root, { recursive: true, force: true });
+  }
+});
 
 async function projects() {
   const root = await mkdtemp(join(tmpdir(), 'apm-marketplace-manager-'));

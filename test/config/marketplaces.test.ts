@@ -316,6 +316,7 @@ test('marketplace rows mark manifest origins, project overrides, and copy restri
         if (marketplace.name === 'broken') throw new Error('unavailable');
         return { status: 'none', repository: `https://github.com/${marketplace.source.replace(/^https:\/\/github\.com\//, '')}`, provider: 'github', github: true };
       });
+
     assert.deepEqual(withAuth.project?.entries[0].auth, { status: 'none', repository: 'https://github.com/acme/catalog', provider: 'github', github: true });
     assert.deepEqual(withAuth.user.map(row => row.auth?.status), ['none', undefined]);
     await writeFile(join(root, 'apm.yml'), 'marketplaces: [\n');
@@ -326,4 +327,22 @@ test('marketplace rows mark manifest origins, project overrides, and copy restri
       { label: 'demo', manifest: false, entries: [] });
     assert.equal((await describeMarketplaces([], undefined, home)).project, undefined);
   } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+test('project marketplace rows display declarations but authenticate the effective host', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'apm-marketplace-auth-rows-'));
+  const previous = process.env.GITHUB_HOST;
+  process.env.GITHUB_HOST = 'git.enterprise.test';
+  try {
+    await writeFile(join(root, 'apm.yml'), 'marketplaces:\n  - name: team\n    source: acme/catalog\n');
+    const config = await describeMarketplaces([], { kind: 'workspace', label: 'demo', path: root }, home,
+      async marketplace => ({ status: 'none', repository: marketplace.source, provider: 'github', github: true }));
+    assert.equal(config.project?.entries[0].source, 'acme/catalog');
+    assert.deepEqual(config.project?.entries[0].auth, {
+      status: 'none', repository: 'https://git.enterprise.test/acme/catalog', provider: 'github', github: true
+    });
+  } finally {
+    if (previous === undefined) delete process.env.GITHUB_HOST; else process.env.GITHUB_HOST = previous;
+    await rm(root, { recursive: true, force: true });
+  }
 });
