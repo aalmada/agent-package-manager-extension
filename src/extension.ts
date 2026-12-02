@@ -6,7 +6,7 @@ import { ApmClient } from './apm/client';
 import { record, type VariablePrompt } from './apm/adapters';
 import { descriptors, buildCommandArguments, requiresTerminal } from './apm/commands';
 import type { ExecutionResult, Marketplace, PackageItem, Probe, Scope } from './apm/types';
-import type { DependencyTreeView, McpConfig, Message, Mode, PackageSection, State } from './protocol';
+import type { DependencyTreeView, McpConfig, McpServerGroup, Message, Mode, PackageSection, State } from './protocol';
 import { inScope, isSameScope, parseMessage, scopeKey, scopeLabel } from './protocol';
 import { SettingsSync } from './config/sync';
 import { describeMarketplaces } from './config/marketplaceRows';
@@ -239,13 +239,15 @@ class ApmExtension implements vscode.Disposable {
   }
   /** Reads MCP declarations and lockfile records locally; it never runs APM. */
   private async describeMcpConfig(): Promise<McpConfig> {
-    const group = async (scope: Scope) => {
-      const read = async (file: string) => {
-        try { return await readOptional(join(scope.path, file)); } catch { return undefined; }
-      };
-      const [manifest, lockfile] = await Promise.all([read('apm.yml'), read('apm.lock.yaml')]);
-      try { return describeMcpServers(scope.label, manifest, lockfile); }
-      catch (error) { return { label: scope.label, manifest: manifest !== undefined, servers: [], error: redact(error instanceof Error ? error.message : String(error)) }; }
+    const group = async (scope: Scope): Promise<McpServerGroup> => {
+      let manifest: string | undefined;
+      try {
+        manifest = await readOptional(join(scope.path, 'apm.yml'));
+        const lockfile = await readOptional(join(scope.path, 'apm.lock.yaml'));
+        return describeMcpServers(scope.label, manifest, lockfile);
+      } catch (error) {
+        return { label: scope.label, manifest: manifest !== undefined, servers: [], error: redact(error instanceof Error ? error.message : String(error)) };
+      }
     };
     const project = this.marketplaceProject();
     return { global: await group(this.globalScope()), ...(project ? { project: await group(project) } : {}) };
@@ -1418,6 +1420,8 @@ class ApmExtension implements vscode.Disposable {
   private async executeMutation(scope: Scope, title: string, args: string[]): Promise<ExecutionResult> {
     this.requireTrust();
     const client = this.client(scope), controller = new AbortController();
+    const operation: PanelContext = { mode: 'native', scope, extra: {}, controller };
+    this.nativeOperations.add(operation);
     try {
       return await this.serialize('apm-mutations', async () => {
         this.requireTrust();
@@ -1430,6 +1434,7 @@ class ApmExtension implements vscode.Disposable {
         });
       });
     } finally {
+      this.nativeOperations.delete(operation);
       this.diagnostics.clear();
       if (this.refreshing) await this.refreshing;
       this.updateSnapshots.delete(scopeKey(scope));
