@@ -3,8 +3,9 @@ import { record } from '../apm/adapters';
 import { marketplaceManifest, mergeProjectMarketplaces, readMarketplaces, readProjectMarketplaces } from '../apm/manifest';
 import { marketplaceRepository, remoteSource } from '../apm/remoteMetadata';
 import type { Marketplace } from '../apm/types';
-import { repositoryFromSource, repositoryFromPackageSource, repositoryKey, type Repository, type RepositoryHost } from './repositories';
-import { dependencyExpressions } from './dependencies';
+import { compareVersions, versionParts } from '../apm/versions';
+import { defaultGithubOrigin, qualifyHostlessSource, repositoryFromSource, repositoryFromPackageSource, repositoryKey, type Repository, type RepositoryHost } from './repositories';
+import { dependencyContext } from './dependencies';
 import type { AccessPass } from '../authentication';
 
 export interface CliCredential {
@@ -21,23 +22,28 @@ export interface CliAuthentication {
 }
 
 const localCommands = new Set(['config', 'compile', 'deps', 'view', 'init', 'target', 'runtime', 'uninstall', 'cache']);
+const strictHostVersion = '0.39.2';
 const compatibilityError = 'This APM CLI cannot safely route different repository credentials within one operation. ' +
   'Package contents and README support separate accounts, but this operation requires upstream APM repository-credential routing. ' +
   'Use APM with repository-aware Git/SSH authentication outside the extension, or an account with access to all dependencies.';
 
 /** Read-only context collection; APM remains responsible for dependency resolution. */
 export async function cliEnvironment(authentication: CliAuthentication, args: readonly string[],
-  cwd: string, home: string, signal?: AbortSignal, pass?: AccessPass): Promise<Record<string, string>> {
+  cwd: string, home: string, signal?: AbortSignal, pass?: AccessPass, cliVersion?: () => Promise<string>): Promise<Record<string, string>> {
   signal?.throwIfAborted();
-  if (!args.length || args.includes('--help') || args.includes('--version') || localCommands.has(args[0])) return {};
+  const field = args[0] === 'view' ? args.indexOf('versions', 1) : -1;
+  const remoteVersions = field > 1 && args.slice(1, field).some(value => !value.startsWith('-')) &&
+    !args.some(value => value === '--file' || value.startsWith('--file='));
+  if (!args.length || args.includes('--help') || args.includes('--version') || (localCommands.has(args[0]) && !remoteVersions)) return {};
   // Scripts are project code, not repository authentication clients.
   if (args[0] === 'run') return {};
   if (args[0] === 'marketplace' && !['add', 'update', 'check'].includes(args[1])) return {};
   const registered = await readMarketplaces(home);
   const repositories = new Map<string, Repository>();
-  const add = (source: unknown, packageSource = false) => {
+  const add = (source: unknown, origin: string, packageSource = false) => {
     if (typeof source !== 'string' || /^(?:file:|\/|\.\/|\.\.\/)/.test(source)) return;
-    const repository = packageSource ? repositoryFromPackageSource(source, authentication.hosts()) : repositoryFromSource(source, authentication.hosts());
+    const qualified = qualifyHostlessSource(source, origin);
+    const repository = packageSource ? repositoryFromPackageSource(qualified, authentication.hosts()) : repositoryFromSource(qualified, authentication.hosts());
     if (repository) repositories.set(repositoryKey(repository), repository);
   };
   const addMarketplace = async (marketplace: Marketplace, pluginNames: readonly string[]) => {
@@ -59,22 +65,23 @@ export async function cliEnvironment(authentication: CliAuthentication, args: re
     }
   };
   const selectedMarketplaces = new Map<string, Set<string>>();
-  function expression(value: string) {
+  function expression(value: string, origin: string) {
     const match = /^([^/@:#]+)@([^/#]+)(?:#.*)?$/.exec(value);
     if (match) {
       const name = match[2].toLowerCase(), plugins = selectedMarketplaces.get(name) ?? new Set<string>();
       plugins.add(match[1]);
       selectedMarketplaces.set(name, plugins);
-    } else add(value, true);
+    } else add(value, origin, true);
   }
   if (args[0] === 'marketplace') {
-    if (args[1] === 'add') add(args[2]);
-    else for (const marketplace of registered.filter(entry => !args[2] || entry.name === args[2])) add(marketplace.source);
+    if (args[1] === 'add') add(args[2], defaultGithubOrigin());
+    else for (const marketplace of registered.filter(entry => !args[2] || entry.name === args[2])) await addMarketplace(marketplace, []);
   } else {
-    for (const arg of args.slice(1).filter(value => !value.startsWith('-'))) expression(arg);
     const global = args.includes('--global') || args.includes('-g');
     const root = global ? join(home, '.apm') : cwd;
-    for (const dependency of await dependencyExpressions(root)) expression(dependency);
+    const { expressions, defaultOrigin } = await dependencyContext(root);
+    for (const arg of args.slice(1).filter(value => !value.startsWith('-'))) expression(arg, defaultOrigin);
+    for (const dependency of expressions) expression(dependency, defaultOrigin);
     const effective = global ? registered : mergeProjectMarketplaces(registered, await readProjectMarketplaces(root, home));
     for (const [name, plugins] of selectedMarketplaces) {
       const marketplace = effective.find(entry => entry.name.toLowerCase() === name);
@@ -104,9 +111,19 @@ export async function cliEnvironment(authentication: CliAuthentication, args: re
   }
   const credential = selected[0];
   if (credential.repository.provider === 'github') {
+    if (credential.repository.origin !== defaultGithubOrigin()) {
+      throw new Error(`${compatibilityError} The selected GitHub repository does not match GITHUB_HOST. ` +
+        'Use a matching GITHUB_HOST or repository-aware Git/SSH authentication.');
+    }
+    if (!cliVersion) throw new Error('Cannot verify APM supports strict host credentials. Upgrade APM and retry.');
+    const version = await cliVersion();
+    signal?.throwIfAborted();
+    if (!versionParts(version) || compareVersions(version, strictHostVersion) < 0) {
+      throw new Error(`APM ${strictHostVersion} or newer is required to safely use extension-managed GitHub credentials.`);
+    }
     const environment: Record<string, string> = {};
     for (const name of Object.keys(process.env)) if (name.startsWith('GITHUB_APM_PAT_')) environment[name] = '';
-    return { ...environment, GITHUB_APM_PAT: credential.token };
+    return { ...environment, APM_STRICT_HOST_CREDENTIALS: '1', GITHUB_APM_PAT: credential.token };
   }
   if (credential.repository.provider === 'gitlab') return { GITLAB_APM_PAT: credential.token };
   return { ADO_APM_PAT: credential.token };

@@ -1,6 +1,6 @@
 import * as vscode from 'vscode';
 import type { ApmClient } from './apm/client';
-import { projectManifestPath, readProjectManifest } from './apm/manifest';
+import { parseProjectMarketplaces, projectManifestPath, readProjectManifest } from './apm/manifest';
 import { copyBlocked } from './config/marketplaceRows';
 import { redact } from './apm/redact';
 import type { ExecutionResult, Marketplace, Scope } from './apm/types';
@@ -49,12 +49,12 @@ export class MarketplaceManager {
       case 'ref': await this.changeRef(this.scope(scope), this.required(name)); break;
       case 'copy': await this.copy(this.scope(scope), this.required(name)); break;
       case 'auth': {
-        const marketplace: Marketplace = this.scope(scope) === 'user' ? await this.registration(this.required(name)) : { ...await this.declaration(this.project(), this.required(name)) };
+        const marketplace = this.scope(scope) === 'user' ? await this.registration(this.required(name)) : await this.projectMarketplace(this.project(), this.required(name));
         await this.host.authenticate(marketplace);
         break;
       }
       case 'checkAccess': {
-        const marketplace: Marketplace = this.scope(scope) === 'user' ? await this.registration(this.required(name)) : { ...await this.declaration(this.project(), this.required(name)) };
+        const marketplace = this.scope(scope) === 'user' ? await this.registration(this.required(name)) : await this.projectMarketplace(this.project(), this.required(name));
         await this.host.checkAccess(marketplace);
         break;
       }
@@ -86,15 +86,24 @@ export class MarketplaceManager {
     if (!registration) throw new Error(`Marketplace "${name}" is no longer registered. Refresh and retry.`);
     return registration;
   }
-  private async declarations(project: Scope) {
+  private async projectManifest(project: Scope) {
     this.assertProjectOpen(project);
     const text = await readProjectManifest(project.path);
     this.assertProjectOpen(project);
     if (text === undefined) throw new Error(`${project.label} has no apm.yml. Initialize an APM project first.`);
-    return declaredMarketplaces(text, this.host.home);
+    return text;
+  }
+  private async declarations(project: Scope) {
+    return declaredMarketplaces(await this.projectManifest(project), this.host.home);
   }
   private async declaration(project: Scope, name: string) {
     const entry = (await this.declarations(project)).find(candidate => candidate.name.toLowerCase() === name.toLowerCase());
+    if (!entry) throw new Error(`apm.yml no longer declares marketplace "${name}". Refresh and retry.`);
+    return entry;
+  }
+  private async projectMarketplace(project: Scope, name: string) {
+    const entry = parseProjectMarketplaces(await this.projectManifest(project), this.host.home)
+      .find(candidate => candidate.name.toLowerCase() === name.toLowerCase());
     if (!entry) throw new Error(`apm.yml no longer declares marketplace "${name}". Refresh and retry.`);
     return entry;
   }

@@ -1,4 +1,4 @@
-import { readProjectManifest } from '../apm/manifest';
+import { parseProjectMarketplaces, readProjectManifest } from '../apm/manifest';
 import { containsUrlCredentials, redact } from '../apm/redact';
 import type { Marketplace, Scope } from '../apm/types';
 import type { MarketplaceAuth, MarketplaceConfig, MarketplaceRow } from '../protocol';
@@ -32,8 +32,9 @@ export async function describeMarketplaces(registered: readonly Marketplace[], p
       const text = await readProjectManifest(project.path);
       projectConfig.manifest = text !== undefined;
       if (text !== undefined) {
-        projectConfig.entries = await Promise.all(declaredMarketplaces(text, home).map(entry =>
-          withAuth({ name: entry.name, source: redact(entry.source), ...(entry.ref ? { ref: entry.ref } : {}) }, { ...entry })));
+        const effective = parseProjectMarketplaces(text, home);
+        projectConfig.entries = await Promise.all(declaredMarketplaces(text, home).map((entry, index) =>
+          withAuth({ name: entry.name, source: redact(entry.source), ...(entry.ref ? { ref: entry.ref } : {}) }, effective[index])));
         for (const entry of projectConfig.entries) declaredNames.add(entry.name.toLowerCase());
       }
     } catch (error) {

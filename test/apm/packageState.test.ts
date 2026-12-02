@@ -154,6 +154,7 @@ test('catalog versions give immediate update results that APM refines only with 
   assert.equal(outdated.updateStatus, 'outdated');
   assert.equal(outdated.latestVersion, '6.0.7');
   assert.equal(applyCatalogVersions([item('6.0.7')], [entry('6.0.7')])[0].updateStatus, 'current');
+  assert.equal(applyCatalogVersions([item('1.0.0-Z')], [entry('1.0.0-a')])[0].updateStatus, 'outdated');
   assert.equal(applyCatalogVersions([item('6.0.6')], [entry('6.0.7', true)])[0].updateStatus, 'unchecked');
   assert.equal(applyCatalogVersions([item('Not specified')], [entry('6.0.7')])[0].updateStatus, 'unchecked');
   const row = (status: UpdateRow['status']): UpdateRow => ({ package: lockIdentity.toLowerCase(), current: '(none)', latest: '-', status, source: 'apm outdated' });

@@ -34,6 +34,8 @@ Press **Ctrl+Space** to request suggestions at the cursor, including inside quot
 
 For `apm.yml`, dependency entries also link to their sources, the `targets` list has a **Select deployment targets** picker, and the editor title bar offers **APM: Validate Manifest and Primitives** and **APM: Preview Compilation**.
 
+The target picker preserves comments and other manifest content. If the file changes while the picker is open, reopen it to apply your selection. APM 0.39.2 rejects YAML anchors and aliases in `apm.yml`; expand them into ordinary values before using APM.
+
 These features work locally on unsaved edits: they never run APM, execute scripts, or make network requests. No additional language server is required. If the Red Hat YAML extension is active, it supplies syntax diagnostics while APM continues its local structural checks.
 
 Manifests without a `$schema` use APM's working-draft format. The extension does not assign a published OpenAPM subset schema, change a project's contract, or claim complete schema validation. An explicit `$schema` stays authoritative; the CLI and the selected schema must agree.
@@ -98,7 +100,7 @@ To save a task in `.vscode/tasks.json`, use the `apm` task type:
 }
 ```
 
-Supported `workflow` values are `compile`, `watch`, `validate`, `audit`, and `script`. Built-in workflows stream through a managed task terminal that redacts output. Tasks check CLI capabilities when they run. Watch has no time limit and does not block package actions or settings synchronization.
+Supported `workflow` values are `compile`, `watch`, `validate`, `audit`, and `script`. Built-in workflows stream through a managed task terminal that redacts output. Running `compile` or `watch` asks for confirmation naming the workspace and host; `validate` and `audit` do not. Tasks check CLI capabilities when they run. Watch has no time limit and does not block package actions or settings synchronization.
 
 ### Manifest scripts
 

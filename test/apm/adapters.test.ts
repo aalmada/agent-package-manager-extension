@@ -61,6 +61,11 @@ test('recognizes APM MCP variable prompts', () => {
   assert.deepEqual(parseVariablePrompt(header, '  DB_PASS (Database password): '),
     { name: 'DB_PASS', description: 'Database password', secret: true });
   assert.deepEqual(parseVariablePrompt(header, '  CREDENTIALS: '), { name: 'CREDENTIALS', description: '', secret: true });
+  assert.deepEqual(parseVariablePrompt(header, '  workspace-path (Select a directory\nfor the server): '),
+    { name: 'workspace-path', description: 'Select a directory\nfor the server', secret: true });
+  assert.deepEqual(parseVariablePrompt(header, '  region.name (Select region) [default]: '),
+    { name: 'region.name', description: 'Select region', secret: true });
   assert.equal(parseVariablePrompt('no header\n', '  CONTEXT7_API_KEY: '), undefined);
   assert.equal(parseVariablePrompt(header, '  [+] TOKEN: using existing value'), undefined);
+  assert.equal(parseVariablePrompt(header, '  FIRST (Description\n  OTHER: '), undefined);
 });

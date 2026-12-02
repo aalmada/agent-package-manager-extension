@@ -89,7 +89,15 @@ export function registerApmTaskProvider(report: (message: string) => void,
                 const answer = await vscode.window.showWarningMessage(
                   `Run APM script "${definition.script}" in ${folder.name}? ${redact(scripts[definition.script!] as string)}\nScripts execute project-defined commands. APM must also have its scripts experimental feature enabled.`, 'Run');
                 if (answer !== 'Run') { close.fire(0); return; }
+              } else if (definition.workflow === 'compile' || definition.workflow === 'watch') {
+                const host = vscode.env.remoteName ? `Remote: ${vscode.env.remoteName}` : 'Local';
+                const action = definition.workflow === 'watch' ? 'Watch and recompile' : 'Compile';
+                const answer = await vscode.window.showWarningMessage(
+                  `${action} the APM project in ${folder.name} (${folder.uri.fsPath})? Host: ${host}. APM may write generated files${definition.workflow === 'watch' ? ' until the task is stopped' : ''}. Preview compilation first.`, 'Run');
+                if (answer !== 'Run') { close.fire(130); return; }
               }
+              if (controller.signal.aborted) { close.fire(130); return; }
+              if (!vscode.workspace.isTrusted) throw new Error('Workspace Trust changed before task execution.');
               const client = new ApmClient({ executable: settings.get<string>('executablePath', 'apm'), cwd: folder.uri.fsPath,
                 environment,
                 signal: controller.signal, onOutput: text => write.fire(redact(text).replace(/\r?\n/g, '\r\n')) });

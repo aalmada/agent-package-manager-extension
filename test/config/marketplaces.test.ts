@@ -46,12 +46,15 @@ test('marketplace entries accept the chat marketplace syntax plus APM name and m
 });
 
 test('marketplace sources and MCP settings reject URL credentials and unsafe registrations cannot be copied', () => {
-  for (const source of ['https://example-user@host.test/org/repo', 'named=HTTP://example-user@host.test/repo', 'ssh://git:example-value@host.test/repo']) {
+  for (const source of ['https://example-user@host.test/org/repo', 'named=HTTP://example-user@host.test/repo',
+    'ssh://git:example-value@host.test/repo', 'https://host.test/marketplace.json?api_key=synthetic-value']) {
     assert.throws(() => parseEntry(source), /passwords or access tokens/);
   }
   assert.equal(copyBlocked({ name: 'unsafe', source: 'https://example-user@host.test/org/repo' }), 'Its source contains credentials.');
+  assert.match(validateDeclaredSource('https://host.test/marketplace.json?api_key=synthetic-value') ?? '', /passwords or access tokens/);
   const registry = cliSettings.find(setting => setting.key === 'mcp-registry-url')!;
   assert.throws(() => normalize(registry, 'https://example-user@host.test/registry'), /Do not put credentials/);
+  assert.throws(() => normalize(registry, 'https://host.test/registry?api_key=synthetic-value'), /Do not put credentials/);
   assert.equal(normalize(registry, 'https://host.test/registry'), 'https://host.test/registry');
 });
 
@@ -82,6 +85,20 @@ test('marketplace replacement preserves and verifies the registered catalog path
   assert.equal(matches(entry, gh('acme', 'catalog', { ref: 'v2', path: 'catalogs/custom.json' })), true);
   assert.equal(matches(entry, gh('acme', 'catalog', { ref: 'v2', path: 'marketplace.json' })), false);
   assert.equal(matches(entry, gh('acme', 'catalog', { ref: 'v2' })), false);
+});
+
+test('marketplace registration verification uses the effective and recorded hosts', () => {
+  const previous = process.env.GITHUB_HOST;
+  process.env.GITHUB_HOST = 'git.enterprise.test';
+  try {
+    const entry = parseEntry('catalog=acme/catalog');
+    assert.equal(matches(entry, { name: 'catalog', source: 'https://git.enterprise.test/acme/catalog', host: 'git.enterprise.test' }), true);
+    assert.equal(matches(entry, { name: 'catalog', source: 'acme/catalog', host: 'git.enterprise.test' }), true);
+    assert.equal(matches(entry, gh('acme', 'catalog')), false);
+    assert.equal(matches(parseEntry('https://github.com/acme/catalog'), gh('acme', 'catalog')), true);
+  } finally {
+    if (previous === undefined) delete process.env.GITHUB_HOST; else process.env.GITHUB_HOST = previous;
+  }
 });
 
 test('CLI configuration keys exclude self-update and map values in both directions', () => {
@@ -179,6 +196,110 @@ test('project marketplace edits keep CRLF line endings and create the list when 
   assert.equal(declaredMarketplaces('', home).length, 0);
 });
 
+test('marketplace mutations leave unrelated YAML byte-for-byte unchanged and retain comments', () => {
+  const prefix = '---\r\n# Project header\r\nname :   "demo"\r\ndescription: >-\r\n    preserve  spaces\r\n# Marketplaces heading\r\n';
+  const section = 'marketplaces: # field comment\r\n  # first entry\r\n  - name: team # team name\r\n    source: acme/catalog # source note\r\n    # ref note\r\n    ref: v1 # pinned\r\n  - name: docs\r\n    source: acme/docs\r\n';
+  const suffix = '# Dependency heading\r\ndependencies : { apm : [one,   two] }\r\n...\r\n';
+  const text = prefix + section + suffix;
+  const changes = [
+    addDeclaredMarketplace(text, { name: 'third', source: 'acme/third' }, home),
+    addDeclaredMarketplace(text, { name: 'team', source: 'acme/replacement' }, home, true),
+    setDeclaredMarketplaceRef(text, 'team', 'v2', home),
+    setDeclaredMarketplaceRef(text, 'team', '', home),
+    removeDeclaredMarketplace(text, 'team', home)
+  ];
+  for (const changed of changes) {
+    assert.ok(changed.startsWith(prefix), 'Content before the marketplace value is untouched');
+    assert.ok(changed.endsWith(suffix), 'Content after the marketplace value is untouched');
+    assert.ok(!/[^\r]\n/.test(changed), 'Every line ending remains CRLF');
+    for (const comment of ['# field comment', '# first entry', '# team name', '# source note', '# ref note', '# pinned']) {
+      assert.equal(changed.split(comment).length - 1, 1, `${comment} must survive exactly once`);
+    }
+  }
+  assert.deepEqual(declaredMarketplaces(changes[0], home).map(item => item.name), ['team', 'docs', 'third']);
+  assert.equal(declaredMarketplaces(changes[1], home)[0].source, 'acme/replacement');
+  assert.equal(declaredMarketplaces(changes[2], home)[0].ref, 'v2');
+  assert.equal(declaredMarketplaces(changes[3], home)[0].ref, undefined);
+  assert.deepEqual(declaredMarketplaces(changes[4], home).map(item => item.name), ['docs']);
+  const emptied = removeDeclaredMarketplace(changes[4], 'docs', home);
+  assert.ok(emptied.startsWith(prefix));
+  assert.ok(emptied.endsWith(suffix));
+  assert.doesNotMatch(emptied, /marketplaces:/);
+  for (const comment of ['# field comment', '# first entry', '# team name', '# source note', '# ref note', '# pinned']) {
+    assert.equal(emptied.split(comment).length - 1, 1);
+  }
+});
+
+test('marketplace edits support empty and flow lists without rewriting surrounding YAML', () => {
+  const empty = 'name : "demo"\r\nmarketplaces: [] # inline\r\nother : {nested: [a,  b]}\r\n';
+  const filled = addDeclaredMarketplace(empty, { name: 'team', source: 'acme/catalog' }, home);
+  assert.ok(filled.startsWith('name : "demo"\r\nmarketplaces: '));
+  assert.ok(filled.endsWith(' # inline\r\nother : {nested: [a,  b]}\r\n'));
+  assert.deepEqual(declaredMarketplaces(filled, home).map(item => item.name), ['team']);
+  const nullValue = 'marketplaces: # field comment\nother : [ a,  b ]\n';
+  const addedNull = addDeclaredMarketplace(nullValue, { name: 'team', source: 'acme/catalog' }, home);
+  assert.ok(addedNull.endsWith(' # field comment\nother : [ a,  b ]\n'));
+  assert.equal(declaredMarketplaces(addedNull, home)[0].name, 'team');
+  const flow = '{ name : "demo", marketplaces: [{name: team, source: acme/catalog}], other : [x,  y] }\n';
+  const addedFlow = addDeclaredMarketplace(flow, { name: 'docs', source: 'acme/docs' }, home);
+  assert.ok(addedFlow.startsWith('{ name : "demo", marketplaces: '));
+  assert.ok(addedFlow.endsWith(', other : [x,  y] }\n'));
+  assert.deepEqual(declaredMarketplaces(addedFlow, home).map(item => item.name), ['team', 'docs']);
+  for (const text of [
+    flow,
+    '{ marketplaces: [{name: team, source: acme/catalog}], other : [x,  y] }\n',
+    '{ other : [x,  y], marketplaces: [{name: team, source: acme/catalog}] }\n',
+    '{ marketplaces: [{name: team, source: acme/catalog}] }\n',
+    '{ marketplaces: [{name: team, source: acme/catalog}], }\n'
+  ]) {
+    const removed = removeDeclaredMarketplace(text, 'team', home);
+    assert.doesNotMatch(removed, /marketplaces/);
+    assert.equal(declaredMarketplaces(removed, home).length, 0);
+    if (text.includes('other')) assert.match(removed, /other : \[x, {2}y\]/);
+  }
+  const flowComments = '{ first: 1, marketplaces: [\n  # team note\n  {name: team, source: acme/catalog} # source note\n], last: [x,  y] }\n';
+  const removed = removeDeclaredMarketplace(flowComments, 'team', home);
+  assert.match(removed, /# team note/);
+  assert.match(removed, /# source note/);
+  assert.match(removed, /last: \[x, {2}y\]/);
+  assert.equal(declaredMarketplaces(removed, home).length, 0);
+});
+
+test('adding marketplace lists preserves document boundaries and flow mappings', () => {
+  for (const text of [
+    '---\nname : "demo"\n# trailing note\n...\n',
+    '---\n# empty document\n...\n',
+    '{ name : "demo", other : [x,  y] }\n',
+    '{ name : "demo" # keep with name\n}\n',
+    '{ name : "demo", # keep with name\n}\n'
+  ]) {
+    const added = addDeclaredMarketplace(text, { name: 'team', source: 'acme/catalog' }, home);
+    assert.equal(declaredMarketplaces(added, home)[0].name, 'team');
+    if (text.includes('# trailing')) assert.ok(added.endsWith('# trailing note\n...\n'));
+    if (text.includes('# empty')) assert.ok(added.startsWith('---\n# empty document\n'));
+    if (text.includes('other')) assert.match(added, /name : "demo", other : \[x, {2}y\]/);
+    if (text.includes('# keep')) assert.match(added, /name : "demo", # keep with name\n/);
+  }
+});
+
+test('marketplace edits refuse changes that could alter YAML aliases', () => {
+  const sequenceAnchor = 'marketplaces: &catalogs\n  - name: team\n    source: acme/catalog\nother: *catalogs\n';
+  assert.throws(() => addDeclaredMarketplace(sequenceAnchor, { name: 'other', source: 'acme/other' }, home), /anchored/);
+  assert.throws(() => removeDeclaredMarketplace(sequenceAnchor, 'team', home), /anchored/);
+  assert.throws(() => setDeclaredMarketplaceRef(sequenceAnchor, 'team', 'v2', home), /anchored/);
+  const entryAnchor = 'marketplaces:\n  - &team\n    name: team\n    source: acme/catalog\nother: *team\n';
+  assert.throws(() => removeDeclaredMarketplace(entryAnchor, 'team', home), /anchored/);
+  assert.throws(() => addDeclaredMarketplace(entryAnchor, { name: 'team', source: 'acme/new' }, home, true), /anchored/);
+  assert.throws(() => setDeclaredMarketplaceRef(entryAnchor, 'team', 'v2', home), /anchored/);
+  const refAnchor = 'marketplaces:\n  - name: team\n    source: acme/catalog\n    ref: &pin v1\nother: *pin\n';
+  assert.throws(() => setDeclaredMarketplaceRef(refAnchor, 'team', '', home), /anchored/);
+  const externalAnchor = 'source: &repo acme/catalog\nmarketplaces:\n  - name: team\n    source: *repo\nother: { preserve : [a,  b] }\n';
+  assert.throws(() => addDeclaredMarketplace(externalAnchor, { name: 'docs', source: 'acme/docs' }, home), /anchors or aliases.*expand/i);
+  const aliasEntry = 'shared: &team {name: team, source: acme/catalog}\nmarketplaces:\n  - *team\n';
+  assert.throws(() => declaredMarketplaces(aliasEntry, home), /anchors or aliases.*expand/i);
+  assert.deepEqual(declaredMarketplaces('description: "literal &name and *alias"\nmarketplaces: []\n', home), []);
+});
+
 test('project marketplace input follows APM declaration rules', () => {
   assert.match(validateDeclaredSource('./vendor') ?? '', /absolute path or a ~\/ path/);
   assert.match(validateDeclaredSource('https://user:secret@host.test/org/repo') ?? '', /passwords or access tokens/);
@@ -209,6 +330,7 @@ test('marketplace rows mark manifest origins, project overrides, and copy restri
         if (marketplace.name === 'broken') throw new Error('unavailable');
         return { status: 'none', repository: `https://github.com/${marketplace.source.replace(/^https:\/\/github\.com\//, '')}`, provider: 'github', github: true };
       });
+
     assert.deepEqual(withAuth.project?.entries[0].auth, { status: 'none', repository: 'https://github.com/acme/catalog', provider: 'github', github: true });
     assert.deepEqual(withAuth.user.map(row => row.auth?.status), ['none', undefined]);
     await writeFile(join(root, 'apm.yml'), 'marketplaces: [\n');
@@ -219,4 +341,22 @@ test('marketplace rows mark manifest origins, project overrides, and copy restri
       { label: 'demo', manifest: false, entries: [] });
     assert.equal((await describeMarketplaces([], undefined, home)).project, undefined);
   } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+test('project marketplace rows display declarations but authenticate the effective host', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'apm-marketplace-auth-rows-'));
+  const previous = process.env.GITHUB_HOST;
+  process.env.GITHUB_HOST = 'git.enterprise.test';
+  try {
+    await writeFile(join(root, 'apm.yml'), 'marketplaces:\n  - name: team\n    source: acme/catalog\n');
+    const config = await describeMarketplaces([], { kind: 'workspace', label: 'demo', path: root }, home,
+      async marketplace => ({ status: 'none', repository: marketplace.source, provider: 'github', github: true }));
+    assert.equal(config.project?.entries[0].source, 'acme/catalog');
+    assert.deepEqual(config.project?.entries[0].auth, {
+      status: 'none', repository: 'https://git.enterprise.test/acme/catalog', provider: 'github', github: true
+    });
+  } finally {
+    if (previous === undefined) delete process.env.GITHUB_HOST; else process.env.GITHUB_HOST = previous;
+    await rm(root, { recursive: true, force: true });
+  }
 });

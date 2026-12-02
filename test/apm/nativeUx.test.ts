@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, writeFile, rm, symlink, unlink } from 'node:fs/promises';
+import { mkdtemp, mkdir, readFile, writeFile, rm, symlink, unlink } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { createRequire } from 'node:module';
@@ -44,8 +44,9 @@ class Diagnostic {
 const disposable = () => ({ dispose() {} });
 function yamlDocument(text: string, name = 'apm.yml') {
   return {
-    uri: Uri.file(`/project/${name}`), eol: 1, getText: () => text,
-    lineAt: (line: number) => ({ lineNumber: line, text: text.split('\n')[line] }),
+    uri: Uri.file(`/project/${name}`), eol: text.includes('\r\n') ? 2 : 1, version: 1, getText: () => text,
+    update(value: string) { text = value; this.version++; },
+    lineAt: (line: number) => ({ lineNumber: line, text: text.split('\n')[line].replace(/\r$/, '') }),
     offsetAt: (position: { line: number; character: number }) => text.split('\n').slice(0, position.line).reduce((offset, line) => offset + line.length + 1, 0) + position.character,
     positionAt: (offset: number) => {
       const lines = text.slice(0, offset).split('\n');
@@ -62,15 +63,21 @@ function harness(root: string, trusted = true, includeScripts = false) {
     constructor(readonly definition: object, readonly scope: object, readonly name: string, readonly source: string, readonly execution: object) {}
   }
   const vscode = {
-    authentication: { getSession: async () => undefined },
+    authentication: { getSession: async () => undefined }, env: { remoteName: undefined },
     Uri, Range, CodeLens, Diagnostic, DiagnosticSeverity: { Error: 0, Warning: 1, Information: 2 }, EndOfLine: { LF: 1, CRLF: 2 },
     RelativePattern: class { constructor(readonly root: Uri, readonly pattern: string) {} },
-    EventEmitter: class { event = () => disposable(); fire() {} dispose() {} },
+    EventEmitter: class {
+      private listeners = new Set<(value: unknown) => void>();
+      event = (listener: (value: unknown) => void) => { this.listeners.add(listener); return { dispose: () => this.listeners.delete(listener) }; };
+      fire(value: unknown) { for (const listener of this.listeners) listener(value); }
+      dispose() { this.listeners.clear(); }
+    },
     Task, CustomExecution: class { constructor(readonly callback: () => Promise<object>) {} },
     TaskRevealKind: { Always: 1 }, TaskPanelKind: { Dedicated: 2 },
     workspace: {
       isTrusted: trusted, workspaceFolders: [folder], textDocuments: [],
-      getConfiguration: () => ({ get: (_name: string, fallback: unknown) => _name === 'tasks.includeScripts' ? includeScripts : fallback }),
+      getConfiguration: () => ({ get: (name: string, fallback: unknown) => name === 'tasks.includeScripts' ? includeScripts :
+        name === 'executablePath' ? providers.executable ?? fallback : fallback }),
       openTextDocument: async () => providers.manifest,
       applyEdit: async (edit: object) => { providers.appliedEdit = edit; return true; },
       registerTextDocumentContentProvider: (_scheme: string, provider: object) => { providers.decoded = provider; return disposable(); },
@@ -106,10 +113,19 @@ function harness(root: string, trusted = true, includeScripts = false) {
       commands[id] = callback;
       return disposable();
     } },
-    window: { showQuickPick: async (items: { label: string }[], options: { canPickMany?: boolean }) => {
-      providers.quickPick = { items, options };
-      return options.canPickMany ? items.filter(item => item.label === providers.selectedTarget) : undefined;
-    } },
+    window: {
+      showQuickPick: async (items: { label: string }[], options: { canPickMany?: boolean }) => {
+        providers.quickPick = { items, options };
+        (providers.beforeQuickPick as (() => void) | undefined)?.();
+        return options.canPickMany ? items.filter(item => item.label === providers.selectedTarget) : undefined;
+      },
+      showWarningMessage: async (message: string, ...actions: unknown[]) => {
+        assert.ok(actions.every(action => typeof action === 'string'));
+        const warnings = (providers.warnings ??= []) as string[];
+        warnings.push(message);
+        return providers.warningWait ? await providers.warningWait : providers.warningAnswer;
+      }
+    },
     WorkspaceEdit: class { replace(uri: Uri, range: Range, text: string) { providers.edit = { uri, range, text }; } },
     Disposable: { from: (...items: { dispose(): void }[]) => ({ dispose() { for (const item of items) item.dispose(); } }) },
     CompletionItemKind: { Property: 1, EnumMember: 2 }, CodeActionKind: { Source: 'source', QuickFix: 'quickfix' },
@@ -120,7 +136,7 @@ function harness(root: string, trusted = true, includeScripts = false) {
   const module = { exports: {} };
   runInNewContext(source, { module, exports: module.exports, require: (id: string) => id === 'vscode' ? vscode : nodeRequire(id),
     process, Buffer, console, setTimeout, clearTimeout, AbortController, URL });
-  return { api: module.exports as Native, providers, diagnostics, folder };
+  return { api: module.exports as Native, providers, diagnostics, folder, workspace: vscode.workspace };
 }
 
 test('target and recovery adapters reflect null sources and reject malformed rows/messages', () => {
@@ -274,6 +290,84 @@ test('task discovery refreshes cached manifests and retries failures', async () 
   } finally { registration.dispose(); await rm(root, { recursive: true, force: true }); }
 });
 
+test('compile and watch tasks require scoped confirmation before launching APM', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'apm-task-confirm-'));
+  try {
+    await writeFile(join(root, 'apm.yml'), 'name: test\n');
+    await writeFile(join(root, 'compile'), [
+      'const fs = require("node:fs");',
+      'fs.appendFileSync("calls.log", JSON.stringify(process.argv.slice(2)) + "\\n");',
+      'if (process.argv.includes("--help")) console.log("  --watch\\n  --validate");'
+    ].join('\n'));
+    const host = harness(root);
+    host.providers.executable = process.execPath;
+    const registration = host.api.registerApmTaskProvider(message => assert.fail(message));
+    const provider = host.providers.tasks as { provideTasks(): Promise<{
+      definition: { workflow: string }; execution: { callback(): Promise<{
+        open(): void; close(): void; onDidClose(listener: (code: number) => void): void;
+      }> };
+    }[]> };
+    const tasks = await provider.provideTasks();
+    const run = async (workflow: string) => {
+      const terminal = await tasks.find(task => task.definition.workflow === workflow)!.execution.callback();
+      const finished = new Promise<number>(resolve => terminal.onDidClose(resolve));
+      terminal.open();
+      return finished;
+    };
+    for (const workflow of ['compile', 'watch']) {
+      host.providers.warningAnswer = undefined;
+      assert.equal(await run(workflow), 130);
+      await assert.rejects(readFile(join(root, 'calls.log')), { code: 'ENOENT' });
+      const warning = (host.providers.warnings as string[]).at(-1)!;
+      assert.match(warning, /project/);
+      assert.ok(warning.includes(root));
+      assert.match(warning, /Host: Local/);
+    }
+    host.providers.warningAnswer = 'Run';
+    assert.equal(await run('compile'), 0);
+    assert.equal(await run('watch'), 0);
+    const calls = (await readFile(join(root, 'calls.log'), 'utf8')).trim().split('\n').map(line => JSON.parse(line));
+    assert.deepEqual(calls, [['--help'], [], ['--help'], ['--watch']]);
+    const warnings = (host.providers.warnings as string[]).length;
+    assert.equal(await run('validate'), 0);
+    assert.equal((host.providers.warnings as string[]).length, warnings);
+    registration.dispose();
+
+    const cancelled = harness(root);
+    cancelled.providers.executable = process.execPath;
+    let release!: (answer: string) => void, probes = 0;
+    cancelled.providers.warningWait = new Promise<string>(resolve => { release = resolve; });
+    const cancelledRegistration = cancelled.api.registerApmTaskProvider(message => assert.fail(message), operation => operation(),
+      async () => { probes++; return {}; });
+    const cancelledProvider = cancelled.providers.tasks as typeof provider;
+    const terminal = await (await cancelledProvider.provideTasks()).find(task => task.definition.workflow === 'compile')!.execution.callback();
+    terminal.open();
+    terminal.close();
+    release('Run');
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(probes, 0, 'Closing a task while confirmation is open must not start even a CLI probe');
+    cancelledRegistration.dispose();
+
+    const revoked = harness(root);
+    revoked.providers.executable = process.execPath;
+    let confirm!: (answer: string) => void, revokedProbes = 0;
+    const errors: string[] = [];
+    revoked.providers.warningWait = new Promise<string>(resolve => { confirm = resolve; });
+    const revokedRegistration = revoked.api.registerApmTaskProvider(message => errors.push(message), operation => operation(),
+      async () => { revokedProbes++; return {}; });
+    const revokedProvider = revoked.providers.tasks as typeof provider;
+    const revokedTerminal = await (await revokedProvider.provideTasks()).find(task => task.definition.workflow === 'compile')!.execution.callback();
+    const finished = new Promise<number>(resolve => revokedTerminal.onDidClose(resolve));
+    revokedTerminal.open();
+    revoked.workspace.isTrusted = false;
+    confirm('Run');
+    assert.equal(await finished, 1);
+    assert.equal(revokedProbes, 0, 'Revoking trust while confirmation is open must not start a CLI probe');
+    assert.match(errors[0], /Workspace Trust changed/);
+    revokedRegistration.dispose();
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
 test('manifest assistance uses YAML ranges and does not select a contract', async () => {
   const host = harness('/project');
   const working = host.api.manifestContext('name: test\nversion: 1.0.0\n# preserve this\nx-custom: value\n');
@@ -307,6 +401,94 @@ test('manifest assistance uses YAML ranges and does not select a contract', asyn
   host.providers.selectedTarget = '';
   await commands['apm.selectManifestTargets'](manifest.uri);
   assert.equal((host.providers.edit as { text: string }).text, '', 'Clearing the selection removes the explicit targets field');
+  registration.dispose();
+});
+
+test('target selection preserves comments and refuses edits made while the picker is open', async () => {
+  const host = harness('/project');
+  const registration = host.api.registerManifestAssistance({ async details() {} });
+  const commands = host.providers.commands as Record<string, (uri: Uri) => Promise<void>>;
+  const original = 'name:  demo\r\ntargets: # header\r\n  - copilot # previous target\r\n  - claude # retained target\r\nother:    value\r\n';
+  const manifest = yamlDocument(original);
+  host.providers.manifest = manifest;
+  host.providers.selectedTarget = 'claude';
+  await commands['apm.selectManifestTargets'](manifest.uri);
+  const edit = host.providers.edit as { range: Range; text: string };
+  const start = manifest.offsetAt({ line: edit.range.startLine, character: edit.range.startCharacter });
+  const end = manifest.offsetAt({ line: edit.range.endLine, character: edit.range.endCharacter });
+  const updated = original.slice(0, start) + edit.text + original.slice(end);
+  assert.ok(updated.startsWith('name:  demo\r\n'));
+  assert.ok(updated.endsWith('other:    value\r\n'));
+  assert.match(updated, /# header/);
+  assert.match(updated, /# previous target/);
+  assert.match(updated, /- claude # retained target/);
+  assert.ok(!/[^\r]\n/.test(updated));
+  assert.ok(!/\r\r\n/.test(updated));
+  assert.deepEqual(parseDocument(updated).toJS().targets, ['claude']);
+
+  const inline = yamlDocument('targets: [copilot, claude] # inline comment\nname: demo\n');
+  host.providers.manifest = inline;
+  host.providers.selectedTarget = 'copilot';
+  await commands['apm.selectManifestTargets'](inline.uri);
+  assert.match((host.providers.edit as { text: string }).text, /# inline comment/);
+
+  const empty = yamlDocument('targets: # header\n  - copilot # previous target\nname: demo\n');
+  host.providers.manifest = empty;
+  host.providers.selectedTarget = '';
+  await commands['apm.selectManifestTargets'](empty.uri);
+  assert.match((host.providers.edit as { text: string }).text, /# header/);
+  assert.match((host.providers.edit as { text: string }).text, /# previous target/);
+
+  host.providers.manifest = manifest;
+  host.providers.appliedEdit = undefined;
+  host.providers.beforeQuickPick = () => manifest.update(`description: changed\n${original}`);
+  await assert.rejects(commands['apm.selectManifestTargets'](manifest.uri), /changed while the target picker was open/);
+  assert.equal(host.providers.appliedEdit, undefined);
+  registration.dispose();
+});
+
+test('target selection preserves flow mappings and refuses changes to anchored lists', async () => {
+  const host = harness('/project');
+  const registration = host.api.registerManifestAssistance({ async details() {} });
+  const commands = host.providers.commands as Record<string, (uri: Uri) => Promise<void>>;
+  const edit = async (original: string, selected: string) => {
+    const manifest = yamlDocument(original);
+    host.providers.manifest = manifest;
+    host.providers.selectedTarget = selected;
+    await commands['apm.selectManifestTargets'](manifest.uri);
+    const result = host.providers.edit as { range: Range; text: string };
+    const start = manifest.offsetAt({ line: result.range.startLine, character: result.range.startCharacter });
+    const end = manifest.offsetAt({ line: result.range.endLine, character: result.range.endCharacter });
+    return original.slice(0, start) + result.text + original.slice(end);
+  };
+  const flow = '{ name : "demo", targets: [copilot, claude], other : [x,  y] }\n';
+  const changed = await edit(flow, 'claude');
+  assert.ok(changed.startsWith('{ name : "demo", targets: '));
+  assert.ok(changed.endsWith(', other : [x,  y] }\n'));
+  assert.deepEqual(parseDocument(changed).toJS().targets, ['claude']);
+  for (const original of [
+    flow, '{ targets: [copilot], other : [x,  y] }\n',
+    '{ other : [x,  y], targets: [copilot] }\n', '{ targets: [copilot], }\n'
+  ]) {
+    const cleared = await edit(original, '');
+    const yaml = parseDocument(cleared);
+    assert.deepEqual(yaml.errors, []);
+    assert.equal(yaml.get('targets'), undefined);
+    if (original.includes('other')) assert.match(cleared, /other : \[x, {2}y\]/);
+  }
+  const commented = '{ name: demo, targets: [\n  # original target\n  copilot, # old\n  claude\n], other: 2 }\n';
+  const retained = await edit(commented, 'claude');
+  assert.match(retained, /# original target/);
+  assert.match(retained, /# old/);
+  assert.deepEqual(parseDocument(retained).toJS().targets, ['claude']);
+  const cleared = await edit(commented, '');
+  assert.match(cleared, /# original target/);
+  assert.match(cleared, /# old/);
+  assert.equal(parseDocument(cleared).toJS().other, 2);
+  const anchored = yamlDocument('targets: &deployment [copilot, claude]\nother: *deployment\n');
+  host.providers.manifest = anchored;
+  host.providers.selectedTarget = 'claude';
+  await assert.rejects(commands['apm.selectManifestTargets'](anchored.uri), /anchored targets/);
   registration.dispose();
 });
 

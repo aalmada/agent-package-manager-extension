@@ -4,17 +4,18 @@ import { createHash } from 'node:crypto';
 import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { cliEnvironment, type CliAuthentication, type CliCredential } from '../../src/auth/cli';
-import type { Repository } from '../../src/auth/repositories';
+import { cliEnvironment as buildCliEnvironment, type CliAuthentication, type CliCredential } from '../../src/auth/cli';
+import type { Repository, RepositoryHost } from '../../src/auth/repositories';
 import { ApmClient } from '../../src/apm/client';
 
 const repository = (path: string, origin = 'https://github.com', provider: Repository['provider'] = 'github'): Repository =>
   ({ path, origin, provider });
 
-function authentication(entries: readonly CliCredential[] = [], bindings = entries.map(entry => entry.repository)) {
+function authentication(entries: readonly CliCredential[] = [], bindings = entries.map(entry => entry.repository),
+  hosts: readonly RepositoryHost[] = []) {
   const calls: Repository[][] = [];
   const auth: CliAuthentication = {
-    hosts: () => [{ origin: 'https://git.example.test', provider: 'gitlab' }],
+    hosts: () => [{ origin: 'https://git.example.test', provider: 'gitlab' }, ...hosts],
     knownRepositories: () => bindings,
     credentials: async repositories => {
       calls.push([...repositories]);
@@ -27,10 +28,16 @@ function authentication(entries: readonly CliCredential[] = [], bindings = entri
 const credential = (path: string, token: string): CliCredential =>
   ({ repository: repository(path), token, scheme: 'basic', username: 'token' });
 
+const cliEnvironment: typeof buildCliEnvironment = (auth, args, cwd, home, signal, pass, version = async () => '0.39.2') =>
+  buildCliEnvironment(auth, args, cwd, home, signal, pass, version);
+const githubEnvironment = (token: string) => ({ APM_STRICT_HOST_CREDENTIALS: '1', GITHUB_APM_PAT: token });
+
 async function fixture(operation: (home: string) => Promise<void>) {
   const home = await mkdtemp(join(tmpdir(), 'apm-cli-auth-'));
   const cache = process.env.APM_CACHE_DIR;
+  const githubHost = process.env.GITHUB_HOST;
   process.env.APM_CACHE_DIR = join(home, 'cache');
+  delete process.env.GITHUB_HOST;
   try {
     await mkdir(join(home, '.apm'));
     await writeFile(join(home, '.apm', 'marketplaces.json'), JSON.stringify({ marketplaces: [
@@ -40,6 +47,7 @@ async function fixture(operation: (home: string) => Promise<void>) {
     await operation(home);
   } finally {
     if (cache === undefined) delete process.env.APM_CACHE_DIR; else process.env.APM_CACHE_DIR = cache;
+    if (githubHost === undefined) delete process.env.GITHUB_HOST; else process.env.GITHUB_HOST = githubHost;
     await rm(home, { recursive: true, force: true });
   }
 }
@@ -53,13 +61,37 @@ test('help, local tasks and scripts never enumerate or inject repository credent
   assert.equal(calls.length, 0);
 });
 
+test('remote version views use repository credentials and retain resolver safety checks', async () => {
+  await fixture(async home => {
+    const direct = authentication([credential('team/repo-a', 'version-lookup-token')]);
+    for (const args of [
+      ['view', 'team/repo-a/plugins/example', 'versions'],
+      ['view', '--global', 'team/repo-a', 'versions'],
+      ['view', 'team/repo-a', 'versions', '--global'],
+      ['view', 'team/repo-a', 'versions', '--registry', 'custom']
+    ]) {
+      assert.deepEqual(await cliEnvironment(direct.auth, args, home, home), githubEnvironment('version-lookup-token'));
+      assert.deepEqual(direct.calls.at(-1), [repository('team/repo-a')]);
+    }
+    const count = direct.calls.length;
+    assert.deepEqual(await cliEnvironment(direct.auth, ['view', 'team/repo-a'], home, home), {});
+    assert.deepEqual(await cliEnvironment(direct.auth, ['view', '--global', 'versions'], home, home), {});
+    assert.deepEqual(await cliEnvironment(direct.auth, ['view', '--file', 'team/repo-a', 'versions'], home, home), {});
+    assert.deepEqual(await cliEnvironment(direct.auth, ['view', 'team/repo-a', 'versions', '--help'], home, home), {});
+    assert.equal(direct.calls.length, count);
+    await writeFile(join(home, 'apm.yml'), 'dependencies:\n  apm:\n    - team/repo-b\n');
+    const mixed = authentication([credential('team/repo-a', 'first-token'), credential('team/repo-b', 'second-token')]);
+    await assert.rejects(cliEnvironment(mixed.auth, ['view', 'team/repo-a', 'versions'], home, home), /Different credentials/);
+  });
+});
+
 test('separate marketplace refreshes select different credentials for the same organization', async () => {
   await fixture(async home => {
     const { auth } = authentication([credential('team/repo-a', 'first-opaque-value'), credential('team/repo-b', 'second-opaque-value')]);
     assert.deepEqual(await cliEnvironment(auth, ['marketplace', 'update', 'first'], home, home),
-      { GITHUB_APM_PAT: 'first-opaque-value' });
+      githubEnvironment('first-opaque-value'));
     assert.deepEqual(await cliEnvironment(auth, ['marketplace', 'update', 'second'], home, home),
-      { GITHUB_APM_PAT: 'second-opaque-value' });
+      githubEnvironment('second-opaque-value'));
     await assert.rejects(cliEnvironment(auth, ['marketplace', 'update'], home, home), /cannot safely route/);
   });
 });
@@ -68,7 +100,7 @@ test('new marketplace registration preflights its concrete repository, not every
   await fixture(async home => {
     const { auth, calls } = authentication([credential('team/repo-b', 'second-opaque-value')]);
     assert.deepEqual(await cliEnvironment(auth, ['marketplace', 'add', 'https://github.com/team/repo-b.git', '--name', 'another'], home, home),
-      { GITHUB_APM_PAT: 'second-opaque-value' });
+      githubEnvironment('second-opaque-value'));
     assert.deepEqual(calls, [[repository('team/repo-b')]]);
   });
 });
@@ -77,7 +109,7 @@ test('direct GitHub subdirectory installs select the repository credential and p
   await fixture(async home => {
     const { auth, calls } = authentication([credential('team/repo-a', 'first-opaque-value')]);
     assert.deepEqual(await cliEnvironment(auth, ['install', 'team/repo-a/plugins/example#main'], home, home),
-      { GITHUB_APM_PAT: 'first-opaque-value' });
+      githubEnvironment('first-opaque-value'));
     assert.deepEqual(calls[0], [repository('team/repo-a')]);
     const conflicting = authentication([credential('team/repo-a', 'one'), credential('team/repo-b', 'two')]);
     await assert.rejects(cliEnvironment(conflicting.auth, ['install', 'team/repo-a/plugins/example', 'team/repo-b/skills/demo'], home, home),
@@ -97,8 +129,8 @@ test('scoped marketplace operations use raw provider tokens with the CLI-specifi
     ];
     for (const entry of cases) {
       const { auth } = authentication([{ repository: entry.repository, token: 'opaque-provider-token', username: 'token', scheme: entry.scheme }]);
-      assert.deepEqual(await cliEnvironment(auth, ['marketplace', 'add', `${entry.repository.origin}/${entry.repository.path}`], home, home),
-        { [entry.variable]: 'opaque-provider-token' });
+      const expected = entry.variable === 'GITHUB_APM_PAT' ? githubEnvironment('opaque-provider-token') : { [entry.variable]: 'opaque-provider-token' };
+      assert.deepEqual(await cliEnvironment(auth, ['marketplace', 'add', `${entry.repository.origin}/${entry.repository.path}`], home, home), expected);
     }
   });
 });
@@ -118,7 +150,89 @@ test('one GitHub account can cover multiple explicitly declared repositories', a
   await fixture(async home => {
     await writeFile(join(home, 'apm.yml'), 'dependencies:\n  apm:\n    - team/repo-a\n    - team/repo-b\n');
     const { auth } = authentication([credential('team/repo-a', 'shared-account'), credential('team/repo-b', 'shared-account')]);
-    assert.deepEqual(await cliEnvironment(auth, ['install'], home, home), { GITHUB_APM_PAT: 'shared-account' });
+    assert.deepEqual(await cliEnvironment(auth, ['install'], home, home), githubEnvironment('shared-account'));
+  });
+});
+
+test('managed GitHub credentials require verified strict-host support and override an inherited opt-out', async () => {
+  await fixture(async home => {
+    const previous = process.env.APM_STRICT_HOST_CREDENTIALS;
+    process.env.APM_STRICT_HOST_CREDENTIALS = '0';
+    try {
+      const { auth } = authentication([credential('team/repo-a', 'account-token')]);
+      const args = ['install', 'team/repo-a'];
+      assert.deepEqual(await cliEnvironment(auth, args, home, home), githubEnvironment('account-token'));
+      await assert.rejects(buildCliEnvironment(auth, args, home, home), /Cannot verify APM supports strict host credentials/);
+      for (const version of ['0.28.0', '0.39.1', '0.39.2-rc.1', 'unknown']) {
+        const client = new ApmClient({ executable: '/must-not-start', cwd: home, home,
+          environment: (command, cwd, signal) => buildCliEnvironment(auth, command, cwd, home, signal, undefined, async () => version) });
+        await assert.rejects(client.execute(args), /0\.39\.2 or newer/);
+      }
+      assert.deepEqual(await cliEnvironment(auth, args, home, home, undefined, undefined, async () => '0.40.0'),
+        githubEnvironment('account-token'));
+    } finally {
+      if (previous === undefined) delete process.env.APM_STRICT_HOST_CREDENTIALS;
+      else process.env.APM_STRICT_HOST_CREDENTIALS = previous;
+    }
+  });
+});
+
+test('a managed GitHub credential is not sent when the configured CLI host differs', async () => {
+  await fixture(async home => {
+    process.env.GITHUB_HOST = 'git.enterprise.test';
+    const { auth } = authentication([credential('team/repo-a', 'account-token')]);
+    await assert.rejects(cliEnvironment(auth, ['marketplace', 'add', 'https://github.com/team/repo-a'], home, home), /does not match GITHUB_HOST/);
+  });
+});
+
+test('marketplace shorthand and legacy registrations use their actual GitHub host', async () => {
+  await fixture(async home => {
+    process.env.GITHUB_HOST = 'git.enterprise.test';
+    const enterprise = repository('team/repo-a', 'https://git.enterprise.test');
+    const hosts: RepositoryHost[] = [{ origin: enterprise.origin, provider: 'github' }];
+    const entry: CliCredential = { repository: enterprise, token: 'enterprise-token', username: 'token', scheme: 'basic' };
+    const { auth, calls } = authentication([entry], undefined, hosts);
+    assert.deepEqual(await cliEnvironment(auth, ['marketplace', 'add', 'team/repo-a'], home, home), githubEnvironment('enterprise-token'));
+    assert.deepEqual(calls.at(-1), [enterprise]);
+    await writeFile(join(home, '.apm', 'marketplaces.json'), JSON.stringify({ marketplaces: [
+      { name: 'enterprise', url: 'team/repo-a', host: 'git.enterprise.test' }
+    ] }));
+    assert.deepEqual(await cliEnvironment(auth, ['marketplace', 'update', 'enterprise'], home, home), githubEnvironment('enterprise-token'));
+    assert.deepEqual(calls.at(-1), [enterprise]);
+
+    const publicAccount = authentication([credential('team/repo-a', 'public-token')], undefined, hosts);
+    assert.deepEqual(await cliEnvironment(publicAccount.auth, ['marketplace', 'add', 'team/repo-a'], home, home), {});
+    assert.deepEqual(publicAccount.calls[0], [enterprise]);
+  });
+});
+
+test('package shorthand honors the manifest default_host without using public GitHub credentials', async () => {
+  await fixture(async home => {
+    const enterprise = repository('team/repo-a', 'https://git.enterprise.test');
+    const hosts: RepositoryHost[] = [{ origin: enterprise.origin, provider: 'github' }];
+    await writeFile(join(home, 'apm.yml'), 'default_host: git.enterprise.test\ndependencies:\n  apm:\n    - team/repo-a/plugins/tool\n');
+    const publicAccount = authentication([credential('team/repo-a', 'public-token')], undefined, hosts);
+    assert.deepEqual(await cliEnvironment(publicAccount.auth, ['install', 'team/repo-a'], home, home), {});
+    assert.deepEqual(publicAccount.calls[0], [enterprise]);
+    const account = authentication([{ repository: enterprise, token: 'enterprise-token', username: 'token', scheme: 'basic' }], undefined, hosts);
+    await assert.rejects(cliEnvironment(account.auth, ['install', 'team/repo-a'], home, home), /Resolver credentials are unsupported/);
+    assert.deepEqual(account.calls[0], [enterprise]);
+    for (const host of ['https://git.enterprise.test', '" git.enterprise.test "']) {
+      await writeFile(join(home, 'apm.yml'), `default_host: ${host}\n`);
+      await assert.rejects(cliEnvironment(account.auth, ['install', 'team/repo-a'], home, home), /Invalid default_host/);
+    }
+  });
+});
+
+test('package shorthand resolves GitLab subgroups under a manifest default_host', async () => {
+  await fixture(async home => {
+    await writeFile(join(home, 'apm.yml'), 'default_host: gitlab.com\ndependencies:\n  apm:\n    - group/subgroup/repo\ndevDependencies:\n  apm:\n    - group/dev/repo\n');
+    const { auth, calls } = authentication();
+    assert.deepEqual(await cliEnvironment(auth, ['install'], home, home), {});
+    assert.deepEqual(calls[0], [
+      repository('group/subgroup/repo', 'https://gitlab.com', 'gitlab'),
+      repository('group/dev/repo', 'https://gitlab.com', 'gitlab')
+    ]);
   });
 });
 
@@ -149,11 +263,11 @@ test('workspace installs use project marketplace credentials before same-named r
     await writeFile(join(home, 'apm.yml'), JSON.stringify({ marketplaces }));
     const cold = authentication([credential('team/private-catalog', 'project-only-token')]);
     assert.deepEqual(await cliEnvironment(cold.auth, ['install', 'plugin@private'], home, home),
-      { GITHUB_APM_PAT: 'project-only-token' });
+      githubEnvironment('project-only-token'));
     assert.deepEqual(cold.calls[0], [repository('team/private-catalog')]);
     await writeFile(join(home, 'apm.yml'), JSON.stringify({ marketplaces, dependencies: { apm: [{ name: 'plugin', marketplace: 'first' }] } }));
     const shadowed = authentication([credential('team/project-catalog', 'project-token')]);
-    assert.deepEqual(await cliEnvironment(shadowed.auth, ['install'], home, home), { GITHUB_APM_PAT: 'project-token' });
+    assert.deepEqual(await cliEnvironment(shadowed.auth, ['install'], home, home), githubEnvironment('project-token'));
     assert.deepEqual(shadowed.calls[0], [repository('team/project-catalog')]);
   });
 });
@@ -185,7 +299,7 @@ test('global installs ignore project declarations when collecting marketplace cr
     const { auth, calls } = authentication([credential('team/repo-a', 'user-token')]);
     for (const flag of ['--global', '-g']) {
       assert.deepEqual(await cliEnvironment(auth, ['install', 'plugin@first', flag], home, home),
-        { GITHUB_APM_PAT: 'user-token' });
+        githubEnvironment('user-token'));
       assert.deepEqual(calls.at(-1), [repository('team/repo-a')]);
     }
   });
@@ -201,7 +315,7 @@ test('local lockfile identities never contribute CLI repository credentials', as
       { host: 'github.com', repo_url: 'team/repo-a', is_virtual: true, virtual_path: 'plugins/example' }
     ] }));
     const { auth, calls } = authentication([credential('team/repo-a', 'opaque-account-token')]);
-    assert.deepEqual(await cliEnvironment(auth, ['outdated'], home, home), { GITHUB_APM_PAT: 'opaque-account-token' });
+    assert.deepEqual(await cliEnvironment(auth, ['outdated'], home, home), githubEnvironment('opaque-account-token'));
     assert.deepEqual(calls, [[repository('team/repo-a')]]);
   });
 });

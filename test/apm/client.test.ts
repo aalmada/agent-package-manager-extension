@@ -44,10 +44,43 @@ test('process runner answers APM variable prompts through the prompt handler', a
   assert.ok(!output.join('').includes('exam'));
   const skipped = await client.execute(['-e', script], { onPrompt: async () => undefined });
   assert.equal(skipped.exitCode, 5);
+  await assert.rejects(client.execute(['-e', script], { onPrompt: async () => { throw new Error('prompt unavailable'); } }),
+    /APM prompt failed: prompt unavailable/);
+});
+test('process runner handles split multiline and hyphenated MCP prompts without leaking answers', async () => {
+  const script = `
+    const rl = require('node:readline').createInterface({input: process.stdin});
+    process.stdout.write('Registry runtime variables needed:\\n  workspace-');
+    setTimeout(() => process.stdout.write('path (Choose a directory\\n'), 10);
+    setTimeout(() => process.stdout.write('for the server): '), 20);
+    let count = 0;
+    rl.on('line', value => {
+      process.stdout.write('received=' + value + '\\n');
+      if (++count === 1) process.stdout.write('  region.name (Choose a region) [default]: ');
+      else process.exit(0);
+    });
+  `;
+  for (const captureOutput of [true, false]) {
+    const output: string[] = [], prompts: string[] = [];
+    const client = new ApmClient({ executable: process.execPath, cwd: process.cwd(), onOutput: text => output.push(text) });
+    const result = await client.execute(['-e', script], {
+      captureOutput, timeoutMs: 2000, onPrompt: async prompt => {
+        prompts.push(`${prompt.name}:${prompt.description}`);
+        return prompts.length === 1 ? 'first-secret' : 'second-secret';
+      }
+    });
+    assert.deepEqual(prompts, ['workspace-path:Choose a directory\nfor the server', 'region.name:Choose a region']);
+    assert.equal(result.exitCode, 0);
+    for (const value of ['first-secret', 'second-secret']) {
+      assert.ok(!result.stdout.includes(value));
+      assert.ok(!output.join('').includes(value));
+    }
+  }
 });
 test('process runner refuses URL credentials without starting the executable', async () => {
   const client = new ApmClient({ executable: process.execPath, cwd: process.cwd() });
   await assert.rejects(client.execute(['https://example-user@host.test/repo']), /Do not put credentials in URLs/);
+  await assert.rejects(client.execute(['https://host.test/repo?api_key=synthetic-value']), /Do not put credentials in URLs/);
 });
 test('marketplace registry reads both current and legacy shapes without writing', async () => {
   const home = await mkdtemp(join(tmpdir(), 'apm-registry-test-'));
@@ -94,6 +127,29 @@ test('catalog details use the plugin repository fetcher without requiring a glob
     assert.equal(details.readme, '# Private plugin');
     assert.match(JSON.stringify(details.contents), /Private review skill/);
     assert.ok(requests.length >= 6);
+  } finally { await rm(home, { recursive: true, force: true }); }
+});
+
+test('installed package details use the marketplace for their workspace or global scope', async t => {
+  const home = await mkdtemp(join(tmpdir(), 'apm-scoped-details-'));
+  try {
+    const project = join(home, 'project'), projectCatalog = join(home, 'project-catalog'), userCatalog = join(home, 'user-catalog');
+    await Promise.all([project, projectCatalog, userCatalog, join(home, '.apm')].map(path => mkdir(path)));
+    await writeFile(join(project, 'apm.yml'), `marketplaces:\n  - name: shared\n    source: ${projectCatalog}\n`);
+    await writeFile(join(home, '.apm', 'marketplaces.json'), JSON.stringify({ marketplaces: [{ name: 'shared', url: userCatalog }] }));
+    await writeFile(join(projectCatalog, 'marketplace.json'), JSON.stringify({ plugins: [{ name: 'sample', description: 'Project metadata', keywords: ['project'] }] }));
+    await writeFile(join(userCatalog, 'marketplace.json'), JSON.stringify({ plugins: [{ name: 'sample', description: 'User metadata', keywords: ['user'] }] }));
+    const client = new ApmClient({ executable: '/must-not-start', cwd: project, home });
+    t.mock.method(client, 'execute', async () => ({ stdout: '', stderr: '', exitCode: 0 }));
+    const item = { id: 'shared::sample', name: 'sample', marketplace: 'shared', version: '1', installed: true };
+    const workspace = await client.getDetails(item, { kind: 'workspace', label: 'project', path: project });
+    assert.equal((workspace.plugin as { description: string }).description, 'Project metadata');
+    assert.deepEqual((workspace.plugin as { keywords: string[] }).keywords, ['project']);
+    const global = await client.getDetails({ ...item, metadata: { projectMarketplace: {
+      name: 'shared', source: projectCatalog, projectDeclared: true
+    } } }, { kind: 'global', label: 'Global', path: join(home, '.apm') });
+    assert.equal((global.plugin as { description: string }).description, 'User metadata');
+    assert.deepEqual((global.plugin as { keywords: string[] }).keywords, ['user']);
   } finally { await rm(home, { recursive: true, force: true }); }
 });
 
@@ -147,6 +203,26 @@ test('cached-only catalogs never run APM and report missing or malformed snapsho
     assert.equal(malformed.errors.length, 1);
     assert.match(malformed.errors[0], /Invalid marketplace manifest JSON/);
     assert.match(malformed.errors[0], /^remote:/);
+  } finally { await rm(home, { recursive: true, force: true }); }
+});
+
+test('malformed marketplace entries never publish partial catalogs', async () => {
+  const home = await mkdtemp(join(tmpdir(), 'apm-atomic-catalog-'));
+  try {
+    const good = join(home, 'good'), bad = join(home, 'bad');
+    await Promise.all([mkdir(good), mkdir(bad)]);
+    await writeFile(join(good, 'marketplace.json'), JSON.stringify({ plugins: [{ name: 'good' }] }));
+    const client = new ApmClient({ executable: '/must-not-start', cwd: home, home });
+    for (const plugins of [
+      [{ name: 'first' }, { name: 'FIRST' }, { name: 'later' }],
+      [{ name: 'first' }, { name: '' }]
+    ]) {
+      await writeFile(join(bad, 'marketplace.json'), JSON.stringify({ plugins }));
+      const result = await client.getCatalog([{ name: 'good', source: good }, { name: 'bad', source: bad }]);
+      assert.deepEqual(result.items.map(item => item.name), ['good']);
+      assert.equal(result.errors.length, 1);
+      assert.match(result.errors[0], /^bad: (?:Duplicate plugin name|Invalid plugin name)/);
+    }
   } finally { await rm(home, { recursive: true, force: true }); }
 });
 

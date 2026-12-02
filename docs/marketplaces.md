@@ -19,7 +19,7 @@ Open the **Marketplaces** section from any of these places:
 | APM view | Choose **Add marketplace** when no marketplaces are registered. |
 | Command Palette | Run **APM: Manage Marketplaces**. |
 
-When APM has no user marketplaces, the extension registers the default `netfabric/intelligentium` marketplace once, as `intelligentium`, the first time it runs in a trusted workspace. It never adds it again, so you can remove it like any other user marketplace.
+When APM has no user marketplaces, the extension attempts to register the default `netfabric/intelligentium` marketplace on GitHub.com as `intelligentium` during its first trusted synchronization, unless it finds a saved retired marketplace setting or a previous synchronization record. It uses GitHub.com even when `GITHUB_HOST` is set. If registration fails, a full refresh, successful CLI setup, or a new session retries it. Once the registry has been seeded or an existing marketplace was found, the extension does not re-add the default if you remove it.
 
 The project group uses the selected workspace folder, or the first workspace folder while the global scope is selected. Changes require a trusted workspace.
 
@@ -45,7 +45,7 @@ Each row offers icon buttons for these actions. Hover over or focus a button to 
 | **Check access** | Checks repository access over the network. | Same as project. |
 | **Remove** | Removes the declaration from `apm.yml`. | Runs `apm marketplace remove`. |
 
-Removing, and copying over an existing marketplace with the same name, ask for confirmation first. `apm.yml` must have no unsaved changes before the extension edits it. A user marketplace registered with a custom catalog path cannot be copied to a project, because `apm.yml` cannot declare that path.
+Removing, and copying over an existing marketplace with the same name, ask for confirmation first. `apm.yml` must have no unsaved changes before the extension edits it. APM 0.39.2 rejects YAML anchors and aliases in `apm.yml`; expand them into ordinary values first. A user marketplace registered with a custom catalog path cannot be copied to a project, because `apm.yml` cannot declare that path.
 
 Rows show these labels:
 
@@ -92,7 +92,7 @@ If the project's marketplace declarations are invalid, the **Marketplaces** page
 
 ### The retired `apm.marketplaces` setting
 
-Earlier versions mirrored user marketplaces into the `apm.marketplaces` setting. The extension no longer reads or writes that setting, and it does not change your APM registry. Users of that setting do not get the default marketplace added again. You can delete the setting from `settings.json`.
+Earlier versions mirrored user marketplaces into `apm.marketplaces` and used the older `apm.marketplaceEntries` setting. The extension checks for a saved user value only to avoid automatically adding the default; it does not apply or modify those settings or change your registry from them. A previous synchronization record also prevents reseeding. If neither a saved setting nor a record remains, such as in a new profile, the extension cannot detect earlier choices and may add the default. You can delete the retired settings from `settings.json` after synchronization.
 
 ## Browse one marketplace
 

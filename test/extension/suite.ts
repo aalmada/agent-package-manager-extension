@@ -89,13 +89,15 @@ async function steps() {
     discoveredTasks = await vscode.tasks.fetchTasks({ type: 'apm' });
     nativeTasks = discoveredTasks.filter(task => task.scope === nativeFolder || typeof task.scope !== 'number' && task.scope?.uri.toString() === nativeFolder.uri.toString());
     return nativeTasks.length === 4;
-  }, 30_000, async () => JSON.stringify({
+  }, undefined, async () => JSON.stringify({
     trusted: vscode.workspace.isTrusted, autoDetect: vscode.workspace.getConfiguration('task').get('autoDetect'),
     manifest: await readFile(manifestUri.fsPath, 'utf8'),
     folder: nativeFolder.uri.toString(),
     tasks: discoveredTasks.map(task => ({ definition: task.definition, scope: typeof task.scope === 'number' ? task.scope : task.scope?.uri.toString() }))
   }));
   assert.deepEqual(nativeTasks.map(task => task.definition.workflow).sort(), ['audit', 'compile', 'validate', 'watch']);
+  const validationTask = nativeTasks.find(task => task.definition.workflow === 'validate');
+  assert.ok(validationTask);
   let taskFinished = false;
   let taskExitCode: number | undefined;
   const taskEnd = vscode.tasks.onDidEndTask(event => { if (event.execution.task.definition.workflow === 'validate') taskFinished = true; });
@@ -103,24 +105,16 @@ async function steps() {
   try {
     let startupError = '';
     await until('the native validation task starts', async () => {
-      const tasks = await vscode.tasks.fetchTasks({ type: 'apm' });
-      const validationTask = tasks.find(task => task.definition.workflow === 'validate' && typeof task.scope !== 'number' &&
-        task.scope?.uri.toString() === nativeFolder.uri.toString());
-      if (!validationTask) {
-        startupError = 'The native validation task is not available';
-        console.warn(`[suite] ${startupError}; retrying discovery`);
-        return false;
-      }
       try {
         await vscode.tasks.executeTask(validationTask);
         return true;
       } catch (error) {
         if (!(error instanceof Error) || error.message !== 'Task not found' || taskFinished) throw error;
         startupError = error.message;
-        console.warn(`[suite] task system is not ready: ${startupError}; rediscovering the validation task`);
+        console.warn(`[suite] task system is not ready: ${startupError}; retrying the validation task`);
         return false;
       }
-    }, 30_000, () => startupError);
+    }, undefined, () => startupError);
     await until('the native validation task completes', () => taskFinished);
     assert.equal(taskExitCode, 0, 'Native validation task succeeds, not merely terminates');
     assert.equal(await readFile(manifestUri.fsPath, 'utf8'), nativeManifest);
@@ -162,10 +156,11 @@ async function steps() {
   await until('the extension Settings editor opens', () => vscode.window.tabGroups.activeTabGroup.activeTab?.label === 'Settings', 10_000);
   await vscode.commands.executeCommand('workbench.action.closeActiveEditor');
 
-  // The retired apm.marketplaces setting is ignored and never changes the APM registry.
+  // The retired apm.marketplaces setting is detectable but never changes the APM registry.
   await until('CLI config is imported', () => apm().get('config.autoIntegrate') === false);
   await until('an explicit setting wins on first synchronization', async () => (await json('config.json')).prefer_ssh === true);
   assert.equal(apm().inspect('marketplaces')?.defaultValue, undefined);
+  assert.deepEqual(apm().inspect('marketplaces')?.globalValue, ['org/retired-setting']);
   assert.deepEqual(await registered(), ['seeded']);
   const executable = apm().get<string>('executablePath', 'apm');
 

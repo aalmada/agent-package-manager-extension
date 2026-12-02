@@ -9,7 +9,7 @@ Packages can be installed in two scopes:
 - **Workspace**: an initialized workspace folder with an `apm.yml` manifest. [Initialize a project](projects.md#initialize-a-project) first if the folder has none.
 - **Global (user)**: your user-level APM installation, available without a workspace manifest.
 
-Every install, install preview, and [MCP server installation](mcp-servers.md#install-an-mcp-server) asks for a destination first. The picker defaults to an initialized workspace when one is available, and to **Global (user)** otherwise. The view's scope filter does not choose the destination.
+Every install, install preview, and [MCP server installation](mcp-servers.md#install-an-mcp-server) asks for a destination first. The picker defaults to an initialized workspace when one is available, and to **Global (user)** otherwise. The view's scope filter does not choose the destination. Package choices and details use the destination's marketplaces, including any project overrides.
 
 A package installed in both scopes appears as two separate entries, each with its own version, status, and actions. Once an operation starts, it keeps the scope it started with.
 
@@ -41,6 +41,8 @@ Installs leave target selection to APM and the project's `apm.yml`; the extensio
 - **Install version…** on a package that is not installed, or **Change version…** on an installed package, opens a version picker.
 - The picker lists tags and branches reported by `apm view <package> versions`. Choose **Default** for the version pinned by the marketplace (or the default branch), or **Enter a ref…** to type a tag, branch, or commit SHA.
 
+Listing versions can access the network using your configured repository authentication. If the lookup fails, the picker still offers **Default** and manual ref entry; review **APM** output for the diagnostic.
+
 ## Preview changes
 
 Preview an operation before changing files. Previews run APM with `--dry-run` and show the plan on the package page.
@@ -68,7 +70,7 @@ APM's dry-run output is a plan, not a file-by-file diff. Offline plans can be in
 
 Packages pinned to a tag move to the latest tag reported by APM. The extension runs `apm install <package>#<tag>` to change the manifest pin. Other packages use `apm update` with the canonical lockfile identity, which can differ in casing from the installed directory. **Preview update** uses the same package identity as **Update**.
 
-After updating, the extension checks the refreshed package status. It reports an unverified or still-outdated result instead of assuming that a successful exit means the package was upgraded.
+After updating, the extension checks the refreshed package status, including every affected package in **Update All**. It reports an unverified or still-outdated result instead of assuming that a successful exit means the package was upgraded.
 
 When APM reports a deployed-file collision that `--force` can resolve, the error notification offers **Force Update**. Choosing it retries the update in the same scope with `--force`, after a separate confirmation. APM may overwrite locally-authored files and deploy despite critical security findings, so use this only when you accept those risks. **Force Update** does not bypass APM's local materialization-evidence checks. If command output reports invalid or untrustworthy evidence, follow APM's recovery instructions in the output; preserve local edits and repair the invalid receipt as directed before retrying.
 

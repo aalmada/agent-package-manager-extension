@@ -8,7 +8,7 @@ import { runInNewContext } from 'node:vm';
 import { buildSync } from 'esbuild';
 import { ApmClient } from '../../src/apm/client';
 import { recoveryActions } from '../../src/apm/workflows';
-import { cliEnvironment } from '../../src/auth/cli';
+import { cliEnvironment as buildCliEnvironment } from '../../src/auth/cli';
 import type { Repository } from '../../src/auth/repositories';
 import type { Marketplace } from '../../src/apm/types';
 
@@ -18,6 +18,8 @@ const source = buildSync({
 const nodeRequire = createRequire(resolve('test/apm/repositoryAuthentication.test.ts'));
 type Api = typeof import('../../src/authentication');
 const repo = (name: string): Repository => ({ provider: 'github', origin: 'https://github.com', path: `org/${name}` });
+const cliEnvironment: typeof buildCliEnvironment = (auth, args, cwd, home, signal, pass, version = async () => '0.39.2') =>
+  buildCliEnvironment(auth, args, cwd, home, signal, pass, version);
 
 function harness() {
   const state = {
@@ -45,6 +47,7 @@ function harness() {
   const module = { exports: {} };
   runInNewContext(source, {
     module, exports: module.exports, URL, Headers, Buffer, Date, AbortSignal,
+    process: { ...process, env: { ...process.env, GITHUB_HOST: 'github.com' } },
     require: (id: string) => id === 'vscode' ? {
       EventEmitter: class {
         listeners = new Set<() => void>();

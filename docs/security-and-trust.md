@@ -1,6 +1,6 @@
 # Security and trust
 
-APM packages can deploy agent instructions, run scripts, and configure tools. The extension adds checks so that nothing changes without your approval. This page summarizes those checks and the commands for reviewing and changing executable trust.
+APM packages can deploy agent instructions, run scripts, and configure tools. The extension requires confirmation for the potentially disruptive actions listed below. This page summarizes those checks, automatic configuration changes, and commands for reviewing and changing executable trust.
 
 ## Workspace Trust
 
@@ -17,23 +17,25 @@ The extension requires [Workspace Trust](https://code.visualstudio.com/docs/edit
 | Refreshing the view | Read-only commands | Marketplace and update checks, reused for five minutes |
 | Manifest completion, hover, and links | No | No |
 | Task discovery | No | No |
-| Settings synchronization | `apm config` commands | No |
-| Marketplace changes | `apm marketplace` commands only after an explicit action; project changes edit `apm.yml` | Adding a user marketplace can fetch it |
+| Settings synchronization and default marketplace | `apm config` commands; one-time default marketplace registration when eligible | Default registration can fetch the marketplace |
+| Other marketplace changes | `apm marketplace` commands only after an explicit action; project changes edit `apm.yml` | Adding a user marketplace can fetch it |
 | Compile, validate, audit, reports, and package actions | Only after an explicit action | Depends on the action; network reports are labeled |
 
 **APM: Run Doctor** can make a network probe. It does not install or repair anything.
 
 ## Confirmations
 
-Every operation that can change files or run code asks for confirmation in a non-modal notification. Dismissing the notification makes no changes. Confirmations name the scope and execution host. They cover:
+These operations ask for confirmation in a non-modal notification. Dismissing the notification makes no changes. Confirmations describe the action and its destination. They cover:
 
 - Installing, updating, and uninstalling packages, including applying a previewed operation.
 - Installing an MCP server.
-- Initializing and compiling a project.
+- Initializing and compiling a project, including compile and watch tasks.
 - Running a manifest script or lifecycle event, changing lifecycle trust, and adding or replacing a lifecycle block.
 - Approving or denying executable primitives.
 - Saving an SBOM.
 - Installing or upgrading the APM CLI.
+
+Adding a marketplace or changing its ref can modify the registry or project manifest after you provide the requested inputs. Settings synchronization and eligible default marketplace registration run automatically; see [Manage marketplaces](marketplaces.md#manage-marketplaces).
 
 **Retry** in an error notification repeats the original operation in its original scope, and asks for confirmation again.
 
@@ -67,8 +69,8 @@ To allow HTTPS images, enable `apm.allowRemoteImages` in Settings on the host wh
 
 ## Credentials and privacy
 
-- Tokens are stored only in VS Code SecretStorage, never in settings, marketplace URLs, or project files. See [Private repositories](private-repositories.md).
+- Repository tokens added through the extension are stored in VS Code SecretStorage, not settings, marketplace URLs, or project files. See [Private repositories](private-repositories.md).
 - Tokens injected into APM are masked in the **APM** output channel and result documents.
 - Values you enter for package MCP servers are hidden as you type, and verbatim echoes are redacted from captured output.
-- The extension refuses URLs that contain credentials in package sources, marketplace sources, and the MCP registry setting.
+- The extension rejects HTTP userinfo, password-bearing userinfo, and recognized credential query parameters in package sources, marketplace sources, and the MCP registry setting. Keep all credentials out of URLs, including parameters the extension cannot recognize.
 - Package pages render README content through a sanitizer with a strict content security policy.

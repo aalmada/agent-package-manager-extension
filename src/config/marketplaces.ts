@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { gitPortSuffix } from '../apm/adapters';
 import { containsUrlCredentials } from '../apm/redact';
 import type { Marketplace } from '../apm/types';
+import { defaultGithubOrigin, qualifyHostlessSource } from '../auth/repositories';
 
 /** A user-entered marketplace source: `[name=]source[#ref]`. */
 export interface MarketplaceEntry { text: string; source: string; name?: string; ref?: string; path?: string; local: boolean; relative?: boolean }
@@ -115,7 +116,9 @@ function transport(source: string): string | undefined {
 }
 
 export function matches(entry: MarketplaceEntry, marketplace: Marketplace): boolean {
-  if (location(entry.source) !== location(marketplace.source)) return false;
+  const requested = qualifyHostlessSource(entry.source, defaultGithubOrigin());
+  const registered = marketplace.host ? qualifyHostlessSource(marketplace.source, `https://${marketplace.host}`) : marketplace.source;
+  if (location(requested) !== location(registered)) return false;
   const requestedTransport = transport(entry.source), registeredTransport = transport(marketplace.source);
   if (requestedTransport && registeredTransport && requestedTransport !== registeredTransport) return false;
   if (entry.name && entry.name.toLowerCase() !== marketplace.name.toLowerCase()) return false;

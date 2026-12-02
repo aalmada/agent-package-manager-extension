@@ -38,8 +38,8 @@ test('real private direct package install rejects expired credentials and recove
     await mkdir(project);
     const manifest = 'name: private-test\nversion: 1.0.0\ndependencies:\n  apm: []\n';
     await writeFile(join(project, 'apm.yml'), manifest);
-    const client = new ApmClient({ executable, cwd: project, home,
-      environment: (args, cwd, signal) => cliEnvironment(auth, args, cwd, home, signal) });
+    const client: ApmClient = new ApmClient({ executable, cwd: project, home,
+      environment: (args, cwd, signal) => cliEnvironment(auth, args, cwd, home, signal, undefined, async () => (await client.probe()).version) });
     await assert.rejects(client.execute(['install', source, '--target', 'copilot']), /Private fixture access denied/);
     assert.equal(await readFile(join(project, 'apm.yml'), 'utf8'), manifest);
     currentToken = token;

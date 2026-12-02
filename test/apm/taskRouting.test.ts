@@ -67,16 +67,20 @@ interface Harness {
   moreActions(): Promise<void>;
   openPackageBrowser(): Promise<void>;
   resolvePackageBrowser(panel: object): void;
+  setup(): Promise<void>;
 }
 
-function harness(options: { failStart?: boolean; finishDuringStart?: boolean; trusted?: boolean; root?: string;
-  cancelConfirmation?: boolean; onConfirmation?: () => Promise<void>;
+function harness(options: { failStart?: boolean; finishDuringStart?: boolean; finishExitCode?: number; trusted?: boolean; root?: string;
+  home?: string;
+  cancelConfirmation?: boolean; confirmInformation?: boolean; onConfirmation?: () => Promise<void>;
   errorChoice?: string; errorWait?: Promise<void>;
   inputs?: (string | undefined)[]; picks?: (number | number[] | undefined)[]; scriptsEnabled?: boolean; token?: string;
   installed?: PackageItem[];
+  catalog?: PackageItem[];
   marketplaces?: Marketplace[];
   tasks?: { definition: { workflow: string; script?: string }; scope: { uri: { fsPath: string } } }[];
   output?: (args: string[]) => { stdout: string; stderr: string; exitCode: number };
+  waitForVersions?: boolean;
   savePath?: string;
   scope?: Scope } = {}) {
   const processListeners = new Set<(event: { execution: Execution; exitCode?: number }) => void>();
@@ -87,9 +91,9 @@ function harness(options: { failStart?: boolean; finishDuringStart?: boolean; tr
   const errors: string[] = [];
   const errorActions: string[][] = [];
   const progressLocations: unknown[] = [];
-  const pickers: { title: string }[] = [];
+  const pickers: { title: string; items: readonly { label: string }[] }[] = [];
   const prompts: string[] = [], notices: string[] = [], previews: { title: string; content: string }[] = [], opened: string[] = [], commands: string[] = [];
-  const choices: { title: string; labels: string[] }[] = [];
+  const choices: { title: string; labels: string[]; details: (string | undefined)[] }[] = [];
   const executionScopes: (Scope | undefined)[] = [];
   const contexts = new Map<string, unknown>();
   const saved = new Map<string, unknown>();
@@ -137,13 +141,13 @@ function harness(options: { failStart?: boolean; finishDuringStart?: boolean; tr
         prompts.push(input.title);
         return options.savePath ? { scheme: 'file', fsPath: options.savePath } : undefined;
       },
-      showQuickPick: async (items: { label?: string }[], input: { title: string }) => {
-        prompts.push(input.title); choices.push({ title: input.title, labels: Array.from(items, item => item.label ?? '') });
+      showQuickPick: async (items: { label?: string; detail?: string }[], input: { title: string }) => {
+        prompts.push(input.title); choices.push({ title: input.title, labels: Array.from(items, item => item.label ?? ''), details: Array.from(items, item => item.detail) });
         const index = picks.shift(); return Array.isArray(index) ? index.map(i => items[i]) : index === undefined ? undefined : items[index];
       },
       showInformationMessage: async (message: string, ...actions: unknown[]) => {
         assert.ok(actions.every(action => typeof action === 'string'), 'Information messages must be non-modal notifications');
-        notices.push(message); return undefined;
+        notices.push(message); return options.confirmInformation ? actions[0] : undefined;
       },
       showErrorMessage: async (message: string, ...actions: unknown[]) => {
         assert.ok(actions.every(action => typeof action === 'string'), 'Errors must be non-modal notifications');
@@ -156,7 +160,7 @@ function harness(options: { failStart?: boolean; finishDuringStart?: boolean; tr
         const picker = {
           title: '', selectedItems: [{ ref: 'v2' }], items: [], value: '', busy: false,
           show() {}, dispose() {},
-          onDidAccept: (listener: () => void) => { queueMicrotask(listener); return { dispose() {} }; },
+          onDidAccept: (listener: () => void) => { if (options.waitForVersions) setImmediate(listener); else queueMicrotask(listener); return { dispose() {} }; },
           onDidHide: () => ({ dispose() {} })
         };
         pickers.push(picker); return picker;
@@ -180,7 +184,7 @@ function harness(options: { failStart?: boolean; finishDuringStart?: boolean; tr
         if (options.failStart) throw new Error('Task launch failed');
         const execution = { task, terminate: () => { terminations++; } };
         executions.push(execution);
-        if (options.finishDuringStart) finish(execution, 0);
+        if (options.finishDuringStart) finish(execution, options.finishExitCode ?? 0);
         return execution;
       }
     }
@@ -188,7 +192,8 @@ function harness(options: { failStart?: boolean; finishDuringStart?: boolean; tr
   const module = { exports: { ApmExtension: { prototype: {} } } };
   runInNewContext(bundle, {
     module, exports: module.exports,
-    require: (id: string) => id === 'vscode' ? vscode : nodeRequire(id),
+    require: (id: string) => id === 'vscode' ? vscode : id === 'node:os' && options.home
+      ? { ...nodeRequire(id), homedir: () => options.home } : nodeRequire(id),
     process, Buffer, console, setTimeout, clearTimeout, AbortController, URL, Date
   });
   const extension: Harness = Object.assign(Object.create(module.exports.ApmExtension.prototype), {
@@ -213,7 +218,10 @@ function harness(options: { failStart?: boolean; finishDuringStart?: boolean; tr
     requireTrust: () => { if (options.trusted === false) throw new Error('Trust this workspace'); },
     scope: (panel?: Panel) => panel?.scope ?? options.scope ?? ({ kind: 'workspace', label: 'project', path: root }),
     client: (scope?: Scope) => ({
+      home: '/home/test',
       supports: async () => true,
+      getMarketplaces: async () => options.marketplaces ?? [],
+      getCatalog: async () => ({ items: options.catalog ?? [], errors: [] }),
       getInstalled: async () => options.installed ?? [],
       execute: async (args: string[], execution?: { inputLines?: readonly string[] }) => {
         argv.push(args); executionInputs.push(execution?.inputLines); executionScopes.push(scope);
@@ -236,6 +244,19 @@ function harness(options: { failStart?: boolean; finishDuringStart?: boolean; tr
     counts: () => ({ serializations, refreshes, terminations, processListeners: processListeners.size, endListeners: endListeners.size })
   };
 }
+
+function refreshUpdatedScope(host: ReturnType<typeof harness>) {
+  Reflect.set(host.extension, 'refresh', async () => {
+    const scope = host.executionScopes.at(-1);
+    if (!scope) throw new Error('No update scope to refresh');
+    const items = host.extension.state.installed.map(item => item.scope?.path === scope.path
+      ? { ...item, updateStatus: 'current' as const, updateStale: undefined } : item);
+    host.extension.state.installed = items;
+    const snapshots: Map<string, unknown> = Reflect.get(host.extension, 'updateSnapshots');
+    snapshots.set(`${scope.kind}:${scope.path}`, { at: Date.now(), items: items.filter(item => item.scope?.path === scope.path) });
+  });
+}
+
 test('direct package authentication errors offer contextual repository management', async () => {
   const h = harness({ errorChoice: 'Manage Repository Accounts' });
   const scope: Scope = { kind: 'workspace', label: 'project', path: '/project' };
@@ -346,6 +367,60 @@ test('a command refresh consumes pending watcher timers and waits for mutations'
   host.extension.dispose();
 });
 
+test('explicit refresh and successful CLI setup retry default marketplace registration', async () => {
+  const host = harness({ picks: [0], confirmInformation: true });
+  const operations: string[] = [];
+  Reflect.set(host.extension, 'settingsSync', { retry: async () => { operations.push('retry'); } });
+  Reflect.set(host.extension, 'refresh', async () => { operations.push('refresh'); });
+  await host.extension.refreshAll();
+  assert.deepEqual(operations, ['retry', 'refresh']);
+  operations.length = 0;
+  await host.extension.setup();
+  assert.equal(host.executions.length, 1);
+  host.finish(host.executions[0], 0);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(operations, ['retry', 'refresh']);
+});
+
+test('CLI setup observes immediate completion exactly once and disposes task listeners', async () => {
+  const host = harness({ picks: [0], confirmInformation: true, finishDuringStart: true });
+  let retries = 0;
+  Reflect.set(host.extension, 'settingsSync', { retry: async () => { retries++; } });
+  await host.extension.setup();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(retries, 1);
+  assert.equal(host.counts().refreshes, 1);
+  assert.equal(host.counts().processListeners, 0);
+  assert.equal(host.counts().endListeners, 0);
+});
+
+test('CLI setup reports task failures and cleans up on launch failure or disposal', async () => {
+  const failed = harness({ picks: [0], confirmInformation: true, finishDuringStart: true, finishExitCode: 17 });
+  await failed.extension.setup();
+  assert.match(failed.errors[0], /exited with code 17/);
+  assert.equal(failed.counts().refreshes, 0);
+  assert.equal(failed.counts().processListeners, 0);
+  assert.equal(failed.counts().endListeners, 0);
+
+  const noExit = harness({ picks: [0], confirmInformation: true });
+  await noExit.extension.setup();
+  noExit.finish(noExit.executions[0]);
+  assert.match(noExit.errors[0], /ended without an exit code/);
+  assert.equal(noExit.counts().processListeners, 0);
+  assert.equal(noExit.counts().endListeners, 0);
+
+  const launch = harness({ picks: [0], confirmInformation: true, failStart: true });
+  await assert.rejects(launch.extension.setup(), /Task launch failed/);
+  assert.equal(launch.counts().processListeners, 0);
+  assert.equal(launch.counts().endListeners, 0);
+
+  const disposed = harness({ picks: [0], confirmInformation: true });
+  await disposed.extension.setup();
+  disposed.extension.dispose();
+  assert.equal(disposed.counts().processListeners, 0);
+  assert.equal(disposed.counts().endListeners, 0);
+});
+
 test('automatic catalog refreshes reuse remote successes and failures for five minutes', async t => {
   let now = 1000;
   t.mock.method(Date, 'now', () => now);
@@ -406,6 +481,37 @@ test('background CLI probes are scope-bound, expire after five minutes and do no
   fail = false;
   await host.extension.refreshProbe(client, scope);
   assert.equal(calls, 5, 'A failed probe does not delay recovery');
+});
+
+test('managed CLI credentials use the scoped version probe before an operation starts', async () => {
+  const home = await mkdtemp(join(tmpdir(), 'apm-auth-probe-'));
+  const previous = process.env.GITHUB_HOST;
+  delete process.env.GITHUB_HOST;
+  try {
+    for (const version of ['0.39.1', '0.39.2']) {
+      const host = harness({ root: home, home });
+      let probes = 0;
+      Reflect.set(host.extension, 'authentication', {
+        generation: 1, hosts: () => [], knownRepositories: () => [],
+        credentials: async (repositories: readonly { origin: string; path: string; provider: string }[]) =>
+          repositories.map(repository => ({ repository, token: 'synthetic-token', username: 'token', scheme: 'bearer' }))
+      });
+      Reflect.set(host.extension, 'client', () => ({ probe: async () => { probes++; return { version, commands: ['install'] }; } }));
+      const commandEnvironment = Reflect.get(Object.getPrototypeOf(host.extension), 'commandEnvironment')
+        .bind(host.extension) as (args: string[], cwd: string) => Promise<Record<string, string>>;
+      if (version === '0.39.1') {
+        await assert.rejects(commandEnvironment(['install', 'team/private'], home), /0\.39\.2 or newer/);
+      } else {
+        assert.deepEqual(JSON.parse(JSON.stringify(await commandEnvironment(['install', 'team/private'], home))),
+          { APM_STRICT_HOST_CREDENTIALS: '1', GITHUB_APM_PAT: 'synthetic-token' });
+        await commandEnvironment(['install', 'team/private'], home);
+        assert.equal(probes, 1, 'The successful per-scope probe is reused');
+      }
+    }
+  } finally {
+    if (previous === undefined) delete process.env.GITHUB_HOST; else process.env.GITHUB_HOST = previous;
+    await rm(home, { recursive: true, force: true });
+  }
 });
 
 test('automatic update checks are scoped, bounded and never reuse results for changed revisions', async t => {
@@ -674,8 +780,10 @@ test('refresh enriches each installation from its scope-specific marketplace', a
       const globalItem = host.extension.state.installed.find(item => item.scope?.kind === 'global')!;
       assert.equal(projectItem.latestVersion, '4.0.0');
       assert.equal(projectItem.description, 'Project catalog');
+      assert.equal((projectItem.metadata?.projectMarketplace as Marketplace).source, 'https://github.com/acme/project');
       assert.equal(globalItem.latestVersion, '2.0.0');
       assert.equal(globalItem.description, 'User catalog');
+      assert.equal(globalItem.metadata?.projectMarketplace, undefined);
       assert.equal(host.extension.state.catalog[0].version, selectedKind === 'workspace' ? '4.0.0' : '2.0.0');
       assert.deepEqual(Array.from(host.extension.state.catalog[0].installations ?? [], item => item.scope?.kind), [selectedKind]);
       assert.deepEqual(calls.sort(), ['project', 'user']);
@@ -1623,6 +1731,56 @@ test('dependency reports check outdated packages and export SBOMs in both format
   assert.equal(declined.argv.length, 0, 'Dismissing the SBOM write confirmation does not run APM');
 });
 
+test('explicit outdated reports serialize with marketplace updates without changing cached results', async () => {
+  const host = harness({ picks: [0], output: () => ({ stdout: 'repo  v1  v2  git', stderr: '', exitCode: 0 }) });
+  const prototype = Object.getPrototypeOf(host.extension);
+  Reflect.set(host.extension, 'serialize', prototype.serialize);
+  const snapshots: Map<string, unknown> = Reflect.get(host.extension, 'updateSnapshots');
+  const saved = { at: Date.now(), items: [] };
+  snapshots.set('workspace:/project', saved);
+  const calls: string[] = [];
+  const marketplaceStarted = deferred<void>(), releaseMarketplace = deferred<void>();
+  const reportStarted = deferred<void>(), releaseReport = deferred<void>();
+  const originalClient = Reflect.get(host.extension, 'client') as (scope?: Scope) => {
+    execute(args: string[], options?: object): Promise<{ stdout: string; stderr: string; exitCode: number }>;
+  };
+  Reflect.set(host.extension, 'client', (scope: Scope) => {
+    const client = originalClient(scope);
+    return { ...client, execute: async (args: string[], options?: object) => {
+      calls.push('outdated:start');
+      reportStarted.resolve();
+      await releaseReport.promise;
+      const result = await client.execute(args, options);
+      calls.push('outdated:end');
+      return result;
+    } };
+  });
+  const marketplace: Promise<void> = prototype.serialize.call(host.extension, 'apm-mutations', async () => {
+    calls.push('marketplace:start');
+    marketplaceStarted.resolve();
+    await releaseMarketplace.promise;
+    calls.push('marketplace:end');
+  });
+  await marketplaceStarted.promise;
+  const report = host.extension.dependencyReports();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(calls, ['marketplace:start']);
+  releaseMarketplace.resolve();
+  await reportStarted.promise;
+  const nextMarketplace: Promise<void> = prototype.serialize.call(host.extension, 'apm-mutations', async () => {
+    calls.push('next marketplace');
+  });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(calls, ['marketplace:start', 'marketplace:end', 'outdated:start']);
+  releaseReport.resolve();
+  await Promise.all([marketplace, report, nextMarketplace]);
+  assert.deepEqual(calls, ['marketplace:start', 'marketplace:end', 'outdated:start', 'outdated:end', 'next marketplace']);
+  assert.equal(snapshots.get('workspace:/project'), saved);
+  assert.equal(host.counts().refreshes, 0);
+  assert.equal(host.confirmations.length, 0);
+  assert.match(host.previews[0].content, /repo\s+v1\s+v2/);
+});
+
 test('dependency tree and why reports stay in the selected package scope', async () => {
   const global: Scope = { kind: 'global', label: 'Global (user)', path: '/home/test/.apm' };
   const host = harness({
@@ -1877,6 +2035,23 @@ test('version installs and previews leave target resolution to the manifest', as
   }
 });
 
+test('failed remote version lookups show a redacted diagnostic while manual refs remain available', async () => {
+  const host = harness({ waitForVersions: true, output: args => args[0] === 'view'
+    ? { stdout: '', stderr: 'Access denied api_key=synthetic-value', exitCode: 2 }
+    : { stdout: 'Preview', stderr: '', exitCode: 0 } });
+  const log: string[] = [];
+  Reflect.set(host.extension, 'output', { appendLine: (text: string) => log.push(text), show() {} });
+  host.panel.mode = 'details';
+  host.panel.item = { id: 'one::sample', name: 'sample', marketplace: 'one', version: '1', installed: false };
+  await host.extension.packageAction('previewWithOptions', host.panel, true);
+  assert.ok(host.pickers[0].items.some(item => item.label.includes('Versions could not be listed')));
+  assert.ok(host.pickers[0].items.some(item => item.label.includes('Enter a ref')));
+  assert.match(log.join('\n'), /APM exited with code 2/);
+  assert.doesNotMatch(log.join('\n'), /synthetic-value/);
+  assert.match(host.confirmations[0], /Could not list versions/);
+  assert.deepEqual(Array.from(host.argv[1]), ['install', '--dry-run', 'sample@one#v2']);
+});
+
 test('install asks destination first, defaults to an initialized workspace and honors global selection', async () => {
   const root = await mkdtemp(join(tmpdir(), 'apm-install-scopes-'));
   try {
@@ -1910,11 +2085,75 @@ test('without a manifest installation defaults to global and does not initialize
   } finally { await rm(root, { recursive: true, force: true }); }
 });
 
+test('install choices and package previews resolve the destination marketplace across scopes', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'apm-install-project-'));
+  const other = await mkdtemp(join(tmpdir(), 'apm-install-other-'));
+  const userSource = 'https://github.com/acme/user';
+  const projectSource = 'https://github.com/acme/project';
+  const otherSource = 'https://github.com/acme/other';
+  const entry = (source: string): PackageItem => ({
+    id: 'shared::sample', name: 'sample', marketplace: 'shared', version: '1', installed: false,
+    description: source === userSource ? 'User catalog' : source === projectSource ? 'Project catalog' : 'Other project catalog',
+    sourceIdentity: source, metadata: { installExpression: 'sample@shared' }
+  });
+  try {
+    await writeFile(join(root, 'apm.yml'), `marketplaces:\n  - name: shared\n    source: ${projectSource}\n`);
+    await writeFile(join(other, 'apm.yml'), `marketplaces:\n  - name: shared\n    source: ${otherSource}\n`);
+    const setup = (picks: number[], missing = false) => {
+      const host = harness({ root, picks });
+      host.extension.state.scopes[1] = { kind: 'workspace', label: 'other', path: other };
+      host.extension.state.catalog = [entry(projectSource)];
+      const originalClient = Reflect.get(host.extension, 'client') as (scope?: Scope) => object;
+      Reflect.set(host.extension, 'client', (scope: Scope) => ({
+        ...originalClient(scope), home: root,
+        getMarketplaces: async () => [{ name: 'shared', source: userSource }],
+        getCatalog: async ([marketplace]: Marketplace[]) => ({
+          items: missing && marketplace.source === userSource ? [] : [entry(marketplace.source)], errors: []
+        })
+      }));
+      return host;
+    };
+
+    for (const [destination, description] of [[2, 'User catalog'], [1, 'Other project catalog']] as const) {
+      const host = setup([destination, 1]);
+      await host.extension.installPackage();
+      assert.equal(host.choices[1].details[1], description);
+      assert.equal(host.executionScopes[0]?.path, destination === 1 ? other : '/home/test/.apm');
+      assert.deepEqual(Array.from(host.argv[0]), destination === 1 ? ['install', 'sample@shared'] : ['install', '--global', 'sample@shared']);
+    }
+
+    for (const [destination, description] of [[2, 'User catalog'], [1, 'Other project catalog']] as const) {
+      const host = setup([destination]);
+      host.panel.mode = 'details';
+      host.panel.scope = host.extension.state.scopes[0];
+      host.panel.item = entry(projectSource);
+      let displayed = '';
+      Reflect.set(host.extension, 'loadDetails', async (panel: Panel) => { displayed = panel.item?.description ?? ''; });
+      await host.extension.packageAction('previewInstall', host.panel);
+      assert.equal(displayed, description);
+      await host.extension.packageAction('applyPreview', host.panel);
+      const flags = destination === 2 ? ['--global'] : [];
+      assert.deepEqual(Array.from(host.argv[0]), ['install', '--dry-run', ...flags, 'sample@shared']);
+      assert.deepEqual(Array.from(host.argv[1]), ['install', ...flags, 'sample@shared']);
+      assert.equal(host.executionScopes[1]?.path, destination === 1 ? other : '/home/test/.apm');
+      assert.equal(host.prompts.length, 1);
+    }
+
+    const missing = setup([2], true);
+    missing.panel.mode = 'details';
+    missing.panel.scope = missing.extension.state.scopes[0];
+    missing.panel.item = entry(projectSource);
+    await assert.rejects(missing.extension.packageAction('previewInstall', missing.panel), /not available in Global/);
+    assert.equal(missing.argv.length, 0);
+  } finally { await rm(root, { recursive: true, force: true }); await rm(other, { recursive: true, force: true }); }
+});
+
 test('package install previews choose a destination but applying and uninstalling never switch scopes', async () => {
   const root = await mkdtemp(join(tmpdir(), 'apm-preview-scopes-'));
   try {
     await writeFile(join(root, 'apm.yml'), 'name: project\n');
-    const host = harness({ root, picks: [1] });
+    const host = harness({ root, picks: [1], marketplaces: [{ name: 'one', source: 'org/one' }],
+      catalog: [{ id: 'one::sample', name: 'sample', marketplace: 'one', version: '1', installed: false }] });
     host.panel.mode = 'details';
     host.panel.panel = {};
     host.panel.item = { id: 'one::sample', name: 'sample', marketplace: 'one', version: '1', installed: false };
@@ -2273,6 +2512,7 @@ test('Update All runs once per outdated scope with one explicit confirmation', a
     updateStatus: 'outdated', latestVersion: '2', metadata: { lockIdentity: 'org/sample' } };
   host.extension.state.installed = [{ ...item, scope: workspace }, { ...item, id: 'global::sample', scope: global }];
   host.panel.mode = 'browser';
+  refreshUpdatedScope(host);
   assert.deepEqual(parseMessage({ type: 'updateAll' }), { type: 'updateAll' });
 
   await host.extension.handle({ type: 'updateAll' }, host.panel);
@@ -2295,6 +2535,7 @@ test('Update All respects the scope filter and cancellation prevents mutations',
   host.extension.state.installed = [item, { ...item, id: 'global::sample', scope: global }];
   Reflect.set(host.extension, 'search', '@scope:global');
   host.panel.mode = 'browser';
+  refreshUpdatedScope(host);
 
   await host.extension.handle({ type: 'updateAll' }, host.panel);
 
@@ -2320,6 +2561,7 @@ test('Update All reports partial failures without skipping other outdated scopes
     updateStatus: 'outdated', latestVersion: '2' };
   host.extension.state.installed = [{ ...item, scope: workspace }, { ...item, id: 'global::sample', scope: global }];
   host.panel.mode = 'browser';
+  refreshUpdatedScope(host);
 
   await host.extension.handle({ type: 'updateAll' }, host.panel);
 
@@ -2327,6 +2569,60 @@ test('Update All reports partial failures without skipping other outdated scopes
   assert.equal(host.panel.extra.actionResult?.status, 'failed');
   assert.match(host.panel.extra.actionResult?.summary ?? '', /Failed: Global \(user\)/);
   assert.match(host.errors[0] ?? '', /Updated 1 of 2 scopes/);
+});
+
+test('Update All fails when a successful CLI exit leaves affected packages outdated or unverified', async () => {
+  for (const outcome of ['outdated', 'stale', 'missing', 'error', 'no-check'] as const) {
+    const host = harness();
+    const scope = host.extension.state.scopes[0];
+    const item: PackageItem = { id: 'installed::sample', name: 'sample', marketplace: '', version: '1', installed: true,
+      scope, updateStatus: 'outdated', latestVersion: '2' };
+    host.extension.state.installed = [item];
+    host.panel.mode = 'browser';
+    Reflect.set(host.extension, 'loadDetails', () => assert.fail('A browser update has no package details to reload'));
+    Reflect.set(host.extension, 'refresh', async () => {
+      if (outcome === 'no-check') return;
+      const snapshots: Map<string, unknown> = Reflect.get(host.extension, 'updateSnapshots');
+      const items = outcome === 'missing' ? [] : [{
+        ...item, updateStatus: outcome === 'outdated' ? 'outdated' : 'current', updateStale: outcome === 'stale'
+      }];
+      snapshots.set(`workspace:${scope.path}`, { at: Date.now(), items, ...(outcome === 'error' ? { error: 'Update check failed' } : {}) });
+    });
+
+    await host.extension.handle({ type: 'updateAll' }, host.panel);
+    assert.equal(host.panel.extra.actionResult?.status, 'failed', outcome);
+    assert.match(host.panel.extra.actionResult?.output ?? '', /sample:/, outcome);
+    assert.match(host.panel.extra.actionResult?.output ?? '', outcome === 'outdated' ? /still has an update/ : /could not be verified/, outcome);
+  }
+});
+
+test('cancelling Update All during execution does not report success', async () => {
+  const host = harness();
+  const scope = host.extension.state.scopes[0];
+  host.extension.state.installed = [{ id: 'installed::sample', name: 'sample', marketplace: '', version: '1',
+    installed: true, scope, updateStatus: 'outdated' }];
+  host.panel.mode = 'browser';
+  const started = deferred<void>(), release = deferred<void>();
+  const originalClient = Reflect.get(host.extension, 'client') as (scope?: Scope) => {
+    execute(args: string[], options?: object): Promise<{ stdout: string; stderr: string; exitCode: number }>;
+  };
+  Reflect.set(host.extension, 'client', (target: Scope) => {
+    const client = originalClient(target);
+    return { ...client, execute: async (args: string[], options?: object) => {
+      const result = await client.execute(args, options);
+      started.resolve();
+      await release.promise;
+      return result;
+    } };
+  });
+  refreshUpdatedScope(host);
+  const operation = host.extension.handle({ type: 'updateAll' }, host.panel);
+  await started.promise;
+  host.panel.controller?.abort();
+  release.resolve();
+  await operation;
+  assert.equal(host.panel.extra.actionResult?.status, 'cancelled');
+  assert.equal(host.panel.controller, undefined);
 });
 
 test('updating a global duplicate verifies only that installation and invalidates only its update cache', async () => {

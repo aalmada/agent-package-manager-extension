@@ -6,7 +6,7 @@ import { parse as parseYaml } from 'yaml';
 import { parseCatalog, parseInstalled, parseOutdated, parseVariablePrompt, record, stripAnsi, type VariablePrompt } from './adapters';
 import { baseline, descriptors } from './commands';
 import { declaredContents, mergeContents } from './contents';
-import { marketplaceManifest, readMarketplaces, resolveContained } from './manifest';
+import { marketplaceManifest, readMarketplaces, readProjectMarketplaces, resolveContained } from './manifest';
 import { remoteSource, inspectBarePackage, inspectRemotePackage, inspectLocalPackage, inspectDeployedPackage, deployedContentKind, type PackageMetadata } from './packageMetadata';
 import { containsUrlCredentials } from './redact';
 import { remotePackageIdentity } from './remoteMetadata';
@@ -52,7 +52,7 @@ export class ApmClient {
         .map(([, value]) => value);
       const protect = (text: string) => [...answers].sort((a, b) => b.length - a.length)
         .reduce((output, value) => output.split(value).join('[redacted]'), stripAnsi(text));
-      const answer = (prompt: VariablePrompt) => {
+      const answer = (prompt: VariablePrompt): void => {
         prompting = true;
         options.onPrompt!(prompt).then(value => {
           if (value === undefined) child.stdin?.end();
@@ -60,12 +60,16 @@ export class ApmClient {
             if (value) answers.push(value);
             child.stdin?.write(`${value}\n`);
           }
-        }, () => child.stdin?.end()).finally(() => { prompting = false; });
+        }, error => {
+          failure = protect(`APM prompt failed: ${error instanceof Error ? error.message : String(error)}`);
+          stop();
+        }).finally(() => { prompting = false; checkPrompt(); });
       };
       child.stdin?.on('error', () => undefined);
       if (options.inputLines) child.stdin?.end(`${options.inputLines.join('\n')}\n`);
       let stdout = '', stderr = '', failure: string | undefined;
       const pending = { stdout: '', stderr: '' };
+      let promptPending = '', promptHeaderSeen = false;
       const flushOutput = (stream: 'stdout' | 'stderr') => {
         if (pending[stream]) this.config.onOutput?.(protect(pending[stream]));
         pending[stream] = '';
@@ -79,6 +83,31 @@ export class ApmClient {
         child.kill('SIGTERM');
         force = setTimeout(() => { child.kill('SIGKILL'); }, 5000);
         force.unref();
+      };
+      const checkPrompt = (): void => {
+        if (!options.onPrompt || prompting || !promptHeaderSeen || failure) return;
+        const prompt = parseVariablePrompt('Environment variables needed:', promptPending);
+        if (prompt) {
+          promptPending = '';
+          flushOutput('stdout');
+          answer(prompt);
+        }
+      };
+      const collectPrompt = (text: string): void => {
+        if (!options.onPrompt) return;
+        promptPending += text;
+        if (!promptHeaderSeen) {
+          const clean = stripAnsi(promptPending);
+          const header = /(?:Environment|Registry runtime) variables needed:\r?\n/.exec(clean);
+          if (!header) { promptPending = promptPending.slice(-4096); return; }
+          promptHeaderSeen = true;
+          promptPending = clean.slice(header.index + header[0].length);
+        }
+        if (promptPending.length > 16 * 1024 * 1024) {
+          if (!failure) { failure = 'APM prompt output exceeded the 16 MB safety limit.'; stop(); }
+          return;
+        }
+        checkPrompt();
       };
       const collect = (stream: 'stdout' | 'stderr', text: string) => {
         if (stdout.length + stderr.length + (options.captureOutput === false ? pending[stream].length : 0) + text.length > 16 * 1024 * 1024) {
@@ -94,10 +123,7 @@ export class ApmClient {
           this.config.onOutput?.(protect(pending[stream].slice(0, end + 1)));
           pending[stream] = pending[stream].slice(end + 1);
         }
-        if (options.onPrompt && !prompting && stream === 'stdout') {
-          const prompt = parseVariablePrompt(stdout, pending.stdout);
-          if (prompt) { flushOutput('stdout'); answer(prompt); }
-        }
+        if (stream === 'stdout') collectPrompt(text);
       };
       child.stdout!.setEncoding('utf8');
       child.stderr!.setEncoding('utf8');
@@ -172,11 +198,12 @@ export class ApmClient {
         }
         if (manifest && Array.isArray(manifest.plugins)) {
           const seen = new Set<string>();
+          const marketplaceItems: PackageItem[] = [];
           for (const plugin of manifest.plugins) {
             if (!record(plugin) || typeof plugin.name !== 'string' || !plugin.name) throw new ApmError(`Invalid plugin name in ${marketplace.name}. Run marketplace validate.`);
             if (seen.has(plugin.name.toLowerCase())) throw new ApmError(`Duplicate plugin name in ${marketplace.name}: ${plugin.name}. Run marketplace validate.`);
             seen.add(plugin.name.toLowerCase());
-            items.push({
+            marketplaceItems.push({
               id: `${marketplace.name}::${plugin.name}`, name: plugin.name, marketplace: marketplace.name,
               version: typeof plugin.version === 'string' && plugin.version ? plugin.version : 'Not specified',
               description: typeof plugin.description === 'string' ? plugin.description : undefined,
@@ -184,6 +211,7 @@ export class ApmClient {
               installed: false, metadata: { plugin, installExpression: `${plugin.name}@${marketplace.name}` }
             });
           }
+          items.push(...marketplaceItems);
           continue;
         }
         if (marketplace.projectDeclared) {
@@ -306,10 +334,13 @@ export class ApmClient {
     let plugin = record(item.metadata?.plugin) ? item.metadata.plugin : undefined;
     let packageMetadata: PackageMetadata | undefined;
     if (item.marketplace) {
-      const declared = item.metadata?.projectMarketplace;
-      const marketplace = record(declared) && typeof declared.name === 'string' && typeof declared.source === 'string'
+      const matches = (marketplace: Marketplace) => marketplace.name.toLowerCase() === item.marketplace.toLowerCase();
+      const declared = scope.kind === 'workspace' ? item.metadata?.projectMarketplace : undefined;
+      const projectMarketplace = record(declared) && typeof declared.name === 'string' && typeof declared.source === 'string' &&
+        declared.projectDeclared === true && declared.name.toLowerCase() === item.marketplace.toLowerCase()
         ? { ...declared, name: declared.name, source: declared.source }
-        : (await this.getMarketplaces()).find(m => m.name === item.marketplace);
+        : scope.kind === 'workspace' ? (await readProjectMarketplaces(scope.path, this.home)).find(matches) : undefined;
+      const marketplace = projectMarketplace ?? (await this.getMarketplaces()).find(matches);
       if (marketplace) {
         try {
           const snapshot = await marketplaceManifest(marketplace, this.home);

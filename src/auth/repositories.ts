@@ -18,6 +18,21 @@ export function validOrigin(origin: string): boolean {
   } catch { return false; }
 }
 
+/** APM resolves unqualified GitHub sources against GITHUB_HOST, or github.com. */
+export function defaultGithubOrigin(): string {
+  const host = process.env.GITHUB_HOST || 'github.com';
+  if (!/^[A-Za-z0-9.-]+(?::\d+)?$/.test(host)) throw new Error('GITHUB_HOST must be a hostname, optionally followed by a port.');
+  try { return new URL(`https://${host}`).origin; }
+  catch { throw new Error('GITHUB_HOST must be a valid hostname, optionally followed by a port.'); }
+}
+
+/** Qualify APM's hostless shorthand without changing explicit hosts or local paths. */
+export function qualifyHostlessSource(source: string, origin: string): string {
+  const first = source.split('/')[0];
+  if (!source.includes('/') || !first || first.startsWith('~') || /[.:@\\]/.test(first)) return source;
+  return `${origin}/${source}`;
+}
+
 function safePath(path: string, spaces = false): boolean {
   return path.split('/').every(part => !!part && !['.', '..'].includes(part) &&
     (spaces ? /^[\w .-]+$/ : /^[\w.-]+$/).test(part));
@@ -78,7 +93,9 @@ export function repositoryFromPackageSource(source: string, hosts: readonly Repo
   const direct = repositoryFromSource(source, hosts);
   if (direct) return direct;
   if (!source || /[\\\t\r\n?]/.test(source)) return undefined;
-  const value = source.split('#')[0];
+  let value = source.split('#')[0];
+  const qualified = /^([^/:]+)\/(.+)$/.exec(value);
+  if (qualified?.[1].includes('.')) value = `https://${value}`;
   const match = /^(?:(https:\/\/[^/]+\/|ssh:\/\/git@[^/]+\/|git@[^/:]+:)|((?:github\.com\/)?))([^/]+)\/([^/]+)\/(.+)$/.exec(value);
   if (!match) return undefined;
   const suffix = match[5];
