@@ -1124,7 +1124,11 @@ test('package browser manages project and global MCP servers without showing set
       assert.equal(JSON.stringify(page.messages.at(-1)), JSON.stringify(message), id);
     }
     assert.match(document.querySelector('#mcp-group-global')!.parentElement!.textContent!, /No global MCP servers/);
-    assert.equal(document.querySelector('#mcp-install-global'), null, 'Install needs a declared server');
+    assert.equal(document.querySelector('#mcp-install-global'), null, 'Install needs a manifest');
+
+    page.state.mcpConfig = { ...page.state.mcpConfig!, global: { label: 'Global (user)', manifest: true, servers: [] } };
+    page.update();
+    assert.ok(document.querySelector('#mcp-install-global'), 'Install stays available after the last server disappears');
 
     page.state.mcpConfig = { ...page.state.mcpConfig!, global: { label: 'Global (user)', manifest: true, servers: [{ name: 'edited', origin: 'selfDefined', configured: true, targets: ['copilot'] }] } };
     page.update();

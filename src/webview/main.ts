@@ -758,9 +758,9 @@ function mcpGroup(content: HTMLElement, scope: McpScope, title: string, descript
   const rows = group && !group.error ? group.servers.map(row => mcpRow(scope, row)) : [];
   const { section, heading } = managementGroup(`mcp-group-${scope}`, title, rows.length, description);
   if (canAdd) heading.append(managementAdd(`mcp-add-${scope}`, `Add ${scope} MCP server`, () => mcpSend('add', scope)));
-  if (canAdd && group?.manifest && !group.error && group.servers.some(row => row.origin !== 'dependency')) {
+  if (canAdd && group?.manifest && !group.error) {
     heading.append(managementControl(`mcp-install-${scope}`, `Install declared ${scope} MCP servers`, 'cloudDownload', () => mcpSend('install', scope),
-      `Install declared servers: run apm install${scope === 'global' ? ' --global' : ''} so agent configurations match apm.yml.`));
+      `Install declared servers: restore all dependencies${scope === 'global' ? ' in the global scope' : ''} so agent configurations match apm.yml.`));
   }
   const lockfileError = group?.lockfileError && el('p', 'empty error', `Could not determine MCP installation state from apm.lock.yaml: ${group.lockfileError}`);
   appendListOrEmpty(section, heading, rows, lockfileError && !rows.length ? [...(group?.error ? empty : []), lockfileError] : empty);

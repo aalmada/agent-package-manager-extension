@@ -70,9 +70,9 @@ Each row offers icon buttons. Hover over or focus a button to see its tooltip.
 | --- | --- | --- |
 | **Registry details** | Registry servers | Runs `apm mcp show <name>` and opens the report. Uses the network. |
 | **Show in apm.yml** | Declared servers | Opens `apm.yml` at the server entry. |
-| **Remove** | Declared servers | After confirmation, removes the entry from `apm.yml`, keeping comments and other fields, then runs `apm install` (or `apm install --global`) so APM removes the server from your agent configurations, and opens the APM output in a read-only document. The install may also install other declared dependencies. |
+| **Remove** | Declared servers | After confirmation, removes the entry from `apm.yml`, keeping comments and other fields, then runs `apm install` (or `apm install --global`) so APM removes the server from your agent configurations, and opens the APM output in a read-only document. The install may also install other declared dependencies and execute trusted lifecycle scripts. |
 
-When a group's `apm.yml` declares servers, or the last install recorded servers it no longer declares, its heading shows **Install declared servers**. Use it after adding, removing, or editing a server in `apm.yml`, including changes to its command, URL, or settings. After confirmation, it runs `apm install` (or `apm install --global`) so your agent configurations match `apm.yml`, then opens the APM output in a read-only document; this may also install other declared dependencies.
+When a group has an `apm.yml`, its heading shows **Install declared servers**, even if no servers remain. Use it after adding, removing, or editing a server in `apm.yml`, including changes to its command, URL, or settings. After confirmation, it runs a [normal dependency restore](managing-packages.md#restore-declared-dependencies) so your agent configurations match `apm.yml`, then opens the APM output in a read-only document. This also installs other declared dependencies and may run trusted lifecycle scripts.
 
 Servers from a dependency are managed by that package; remove or update the package instead. If `apm.yml` has unsaved changes, save or revert it before removing a server.
 

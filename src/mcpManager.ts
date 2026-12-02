@@ -18,6 +18,7 @@ export interface McpHost {
   supports(scope: Scope, flags: string[]): Promise<boolean>;
   /** Runs one serialized APM mutation, asking for server values APM requests, then refreshes. */
   execute(scope: Scope, title: string, args: string[]): Promise<ExecutionResult>;
+  restore(scope: Scope): Promise<void>;
   showResult(title: string, text: string): Promise<void>;
   /** Explicit registry lookup (`apm mcp show`) opened as a read-only report. */
   details(scope: Scope, name: string): Promise<void>;
@@ -48,7 +49,7 @@ export class McpManager {
     if (!vscode.workspace.isTrusted) throw new Error('Trust this workspace before managing MCP servers.');
     switch (action) {
       case 'add': await this.add(scope); break;
-      case 'install': await this.install(this.scope(scope)); break;
+      case 'install': await this.host.restore({ ...this.scope(scope) }); break;
       case 'remove': await this.remove(this.scope(scope), this.required(name)); break;
       case 'reveal': await this.reveal(this.scope(scope), this.required(name)); break;
       case 'details': await this.host.details(this.scope(scope), this.required(name)); break;
@@ -154,19 +155,6 @@ export class McpManager {
     void vscode.window.showInformationMessage(`Added MCP server "${server}" to ${where}.`);
   }
 
-  private async install(scope: Scope) {
-    const where = this.where(scope);
-    await this.manifest(scope);
-    const install = `apm install${scope.kind === 'global' ? ' --global' : ''}`;
-    const answer = await vscode.window.showWarningMessage(
-      `Install the dependencies declared in ${where}? Host: ${this.host.hostLabel()}. ${install} updates your agent configurations to match the declared MCP servers and may also install other declared dependencies.`, 'Install');
-    if (answer !== 'Install') return;
-    this.assertOpen(scope);
-    const result = await this.executeAndReport(scope, 'Installing declared dependencies', ['install', ...(scope.kind === 'global' ? ['--global'] : [])], `MCP server installation: ${scope.label}`);
-    if (result.exitCode !== 0) throw new Error(`${install} failed. Review the result document.`);
-    void vscode.window.showInformationMessage(`Installed the dependencies declared in ${where}.`);
-  }
-
   private async remove(scope: Scope, name: string) {
     const where = this.where(scope);
     if (!declaredMcpServers(await this.manifest(scope)).some(server => server.name === name)) {
@@ -174,7 +162,7 @@ export class McpManager {
     }
     const install = `apm install${scope.kind === 'global' ? ' --global' : ''}`;
     const answer = await vscode.window.showWarningMessage(
-      `Remove MCP server "${name}" from ${where}? Host: ${this.host.hostLabel()}. The extension then runs ${install} so APM removes it from your agent configurations; this may also install other declared dependencies.`, 'Remove');
+      `Remove MCP server "${name}" from ${where}? Host: ${this.host.hostLabel()}. The extension then runs ${install} so APM removes it from your agent configurations; this may also install other declared dependencies and execute trusted lifecycle scripts.`, 'Remove');
     if (answer !== 'Remove') return;
     const uri = vscode.Uri.file(projectManifestPath(scope.path));
     await this.host.serialize(async () => {

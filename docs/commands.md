@@ -11,6 +11,8 @@ Every extension command starts with **APM:** in the Command Palette (**View** > 
 | Command | What it does | Also available from | Shown when |
 | --- | --- | --- | --- |
 | **APM: Install Package** | Install a catalog package or a package source. See [Install a package](managing-packages.md#install-a-package). | **Install a package** in the APM view | Always |
+| **APM: Restore Dependencies** | Install all dependencies declared in a chosen manifest. See [Restore declared dependencies](managing-packages.md#restore-declared-dependencies). | **Install declared servers** on the MCP servers page; More APM Actions | Trusted |
+| **APM: Restore Dependencies (Frozen)** | Restore only if the lockfile matches the chosen manifest. | More APM Actions | Trusted |
 | **APM: Open Package Browser** | Browse packages in a large window. See [Package browser window](package-browser.md#package-browser-window). | **Open Package Browser** in the APM view toolbar | Always |
 | **APM: Manage Marketplaces** | Open the package browser on **Marketplaces** to add, change, copy, or remove project and user marketplaces. See [Marketplaces](marketplaces.md#manage-marketplaces). | **Add marketplace** in the APM view; **Marketplaces** in the package browser | Always; changes require a trusted workspace |
 | **APM: Install or Upgrade CLI** | Install or upgrade the APM CLI. See [Set up the APM CLI](getting-started.md#set-up-the-apm-cli). | **Install APM CLI** in the APM view; **Update APM** in compatibility notifications | Always |
@@ -57,6 +59,7 @@ Every extension command starts with **APM:** in the Command Palette (**View** > 
 **More APM Actions** groups the less frequent workflows in one searchable picker. Open it from the **...** menu at the top right of the APM view, or run **More APM Action...**. It contains:
 
 - **Dependency Reports**, **View Dependency Tree**, **Explain Dependency**, and **Find File Owner**.
+- **Restore Dependencies** and **Restore Dependencies (Frozen)**.
 - **Review Executable Trust**, **Manage Executable Trust**, and **Explain Package Policy**.
 - **Check Marketplace Health**.
 - **Discover MCP Servers**, **Add MCP Server**, and **Manage MCP Servers**.

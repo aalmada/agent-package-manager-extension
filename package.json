@@ -161,6 +161,14 @@
         "title": "APM: Dependency Reports"
       },
       {
+        "command": "apm.restore",
+        "title": "APM: Restore Dependencies"
+      },
+      {
+        "command": "apm.restoreFrozen",
+        "title": "APM: Restore Dependencies (Frozen)"
+      },
+      {
         "command": "apm.runScript",
         "title": "APM: Run Script"
       },
@@ -682,6 +690,14 @@
         },
         {
           "command": "apm.reports.dependencies",
+          "when": "isWorkspaceTrusted"
+        },
+        {
+          "command": "apm.restore",
+          "when": "isWorkspaceTrusted"
+        },
+        {
+          "command": "apm.restoreFrozen",
           "when": "isWorkspaceTrusted"
         },
         {

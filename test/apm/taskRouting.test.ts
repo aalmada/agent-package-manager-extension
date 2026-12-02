@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { createRequire } from 'node:module';
 import { join, resolve } from 'node:path';
@@ -15,7 +15,7 @@ import { parseMessage } from '../../src/protocol';
 import { withCatalogInfo } from '../../src/apm/packageState';
 
 const bundle = buildSync({
-  stdin: { contents: `${readFileSync('src/extension.ts', 'utf8')}\nexport { ApmExtension };`, resolveDir: resolve('src'), loader: 'ts' },
+  stdin: { contents: `${readFileSync('src/extension.ts', 'utf8')}\nexport { ApmExtension, ApmError };`, resolveDir: resolve('src'), loader: 'ts' },
   bundle: true, write: false, platform: 'node', format: 'cjs', external: ['vscode']
 }).outputFiles[0].text;
 const nodeRequire = createRequire(resolve('test/apm/taskRouting.test.ts'));
@@ -61,6 +61,7 @@ interface Harness {
   marketplaceHealth(): Promise<void>;
   discoverMcpServers(): Promise<void>;
   installMcpServer(): Promise<void>;
+  restoreDependencies(frozen: boolean, scope?: Scope): Promise<void>;
   lifecycleWorkflows(): Promise<void>;
   dependencyReports(): Promise<void>;
   explainDependency(target?: unknown, scope?: Scope): Promise<void>;
@@ -72,7 +73,7 @@ interface Harness {
 
 function harness(options: { failStart?: boolean; finishDuringStart?: boolean; finishExitCode?: number; trusted?: boolean; root?: string;
   home?: string;
-  cancelConfirmation?: boolean; confirmInformation?: boolean; onConfirmation?: () => Promise<void>;
+  cancelConfirmation?: boolean; confirmInformation?: boolean; onConfirmation?: () => Promise<void>; onSerialize?: () => Promise<void>;
   errorChoice?: string; errorWait?: Promise<void>;
   inputs?: (string | undefined)[]; picks?: (number | number[] | undefined)[]; scriptsEnabled?: boolean; token?: string;
   installed?: PackageItem[];
@@ -80,6 +81,7 @@ function harness(options: { failStart?: boolean; finishDuringStart?: boolean; fi
   marketplaces?: Marketplace[];
   tasks?: { definition: { workflow: string; script?: string }; scope: { uri: { fsPath: string } } }[];
   output?: (args: string[]) => { stdout: string; stderr: string; exitCode: number };
+  supported?: boolean; rejectWithResult?: boolean;
   waitForVersions?: boolean;
   savePath?: string;
   scope?: Scope } = {}) {
@@ -100,6 +102,7 @@ function harness(options: { failStart?: boolean; finishDuringStart?: boolean; fi
   const inputs = [...options.inputs ?? []], picks = [...options.picks ?? []];
   const root = options.root ?? '/project';
   const executionInputs: (readonly string[] | undefined)[] = [];
+  const capabilityChecks: { command: string[]; flags: string[] }[] = [];
   let serializations = 0, refreshes = 0, terminations = 0;
   const finish = (execution: Execution, exitCode?: number) => {
     for (const listener of [...processListeners]) listener({ execution, exitCode });
@@ -124,6 +127,7 @@ function harness(options: { failStart?: boolean; finishDuringStart?: boolean; fi
     Uri: { file: (path: string) => ({ scheme: 'file', fsPath: path }) },
     workspace: {
       isTrusted: options.trusted !== false,
+      workspaceFolders: [root, '/other'].map(path => ({ uri: { scheme: 'file', fsPath: path } })),
       getConfiguration: () => ({ get: (key: string) => key === 'tasks.includeScripts' ? options.scriptsEnabled ?? false : 'apm' }),
       getWorkspaceFolder: () => ({ name: 'project', uri: { fsPath: root } }),
       openTextDocument: async (uri: { fsPath: string }) => { opened.push(uri.fsPath); return { uri, getText: () => readFileSync(uri.fsPath, 'utf8') }; }
@@ -219,12 +223,15 @@ function harness(options: { failStart?: boolean; finishDuringStart?: boolean; fi
     scope: (panel?: Panel) => panel?.scope ?? options.scope ?? ({ kind: 'workspace', label: 'project', path: root }),
     client: (scope?: Scope) => ({
       home: '/home/test',
-      supports: async () => true,
+      supports: async (command: string[], flags: string[]) => { capabilityChecks.push({ command, flags }); return options.supported !== false; },
       getMarketplaces: async () => options.marketplaces ?? [],
       getCatalog: async () => ({ items: options.catalog ?? [], errors: [] }),
       getInstalled: async () => options.installed ?? [],
       execute: async (args: string[], execution?: { inputLines?: readonly string[] }) => {
         argv.push(args); executionInputs.push(execution?.inputLines); executionScopes.push(scope);
+        if (options.rejectWithResult) throw Reflect.construct(Reflect.get(module.exports, 'ApmError'), [
+          'APM operation cancelled.', { stdout: 'Partial output', stderr: 'Cancelled', exitCode: -1 }
+        ]);
         if (execution?.inputLines && args[0] === 'init') {
           const [name, version, description, author] = execution.inputLines;
           await writeFile(join(root, 'apm.yml'), JSON.stringify({ name, version: version || '1.0.0', description: description || 'Detected description', author: author || 'Detected author' }));
@@ -232,7 +239,7 @@ function harness(options: { failStart?: boolean; finishDuringStart?: boolean; fi
         return options.output?.(args) ?? { stdout: args.join(' ') === 'compile --help' ? '  --target TEXT  Values: claude, copilot, cursor.\n  --help' : '', stderr: '', exitCode: 0 };
       }
     }),
-    serialize: async <T>(_key: string, operation: () => Promise<T>): Promise<T> => { serializations++; return operation(); },
+    serialize: async <T>(_key: string, operation: () => Promise<T>): Promise<T> => { serializations++; await options.onSerialize?.(); return operation(); },
     send: (panel: Panel) => { messages.push({ ...panel.extra }); },
     scheduleRefresh: () => { refreshes++; }, refresh: async () => { refreshes++; }
   });
@@ -240,7 +247,7 @@ function harness(options: { failStart?: boolean; finishDuringStart?: boolean; fi
   const run = (id: string, commandOptions: Record<string, unknown> = {}) =>
     extension.runCommand({ type: 'command', id, args: {}, options: commandOptions }, panel);
   return {
-    extension, panel, run, finish, executions, argv, executionInputs, executionScopes, choices, messages, confirmations, confirmationDetails, progressLocations, pickers, prompts, notices, errors, errorActions, previews, opened, commands, contexts, saved, vscode,
+    extension, panel, run, finish, executions, argv, executionInputs, executionScopes, capabilityChecks, choices, messages, confirmations, confirmationDetails, progressLocations, pickers, prompts, notices, errors, errorActions, previews, opened, commands, contexts, saved, vscode,
     counts: () => ({ serializations, refreshes, terminations, processListeners: processListeners.size, endListeners: endListeners.size })
   };
 }
@@ -1597,6 +1604,72 @@ test('MCP commands delegate to the manager and run mutations serialized with pro
   assert.equal(untrusted.argv.length, 0);
 });
 
+test('dependency restore selects and captures an initialized destination and reports output', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'apm-restore-'));
+  const global = join(root, '.apm');
+  try {
+    await mkdir(global);
+    await Promise.all([writeFile(join(root, 'apm.yml'), 'name: project\n'), writeFile(join(global, 'apm.yml'), 'name: user\n')]);
+    const project: Scope = { kind: 'workspace', label: 'project', path: root };
+    const user: Scope = { kind: 'global', label: 'Global (user)', path: global };
+    const normal = harness({ root, picks: [0], output: () => ({ stdout: 'Restored', stderr: '', exitCode: 0 }) });
+    normal.extension.state.scopes = [project, user];
+    normal.extension.state.scopeKey = `global:${global}`;
+    await normal.extension.restoreDependencies(false);
+    assert.deepEqual(normal.choices[0].labels, ['Workspace: project', 'Global (user)']);
+    assert.deepEqual(Array.from(normal.argv[0]), ['install', '--no-frozen']);
+    assert.deepEqual(JSON.parse(JSON.stringify(normal.capabilityChecks[0])), { command: ['install'], flags: ['--no-frozen'] });
+    assert.equal(normal.executionScopes[0]?.path, root);
+    assert.match(normal.confirmations[0], /trusted lifecycle scripts/);
+    assert.match(normal.previews[0].content, /Exit code: 0.*Restored/s);
+    assert.equal(normal.counts().refreshes, 1);
+
+    const frozen = harness({ root, picks: [1], output: () => ({ stdout: 'Lock mismatch', stderr: 'Cannot restore', exitCode: 2 }) });
+    frozen.extension.state.scopes = [project, user];
+    await assert.rejects(frozen.extension.restoreDependencies(true), /failed.*result document/i);
+    assert.deepEqual(Array.from(frozen.argv[0]), ['install', '--frozen', '--global']);
+    assert.deepEqual(JSON.parse(JSON.stringify(frozen.capabilityChecks[0])), { command: ['install'], flags: ['--frozen', '--global'] });
+    assert.equal(frozen.executionScopes[0]?.path, global);
+    assert.match(frozen.previews[0].content, /Exit code: 2.*Lock mismatch.*Cannot restore/s);
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+test('dependency restore checks trust, capabilities, confirmation, project closure, and cancellation', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'apm-restore-'));
+  try {
+    await writeFile(join(root, 'apm.yml'), 'name: project\n');
+    const scope: Scope = { kind: 'workspace', label: 'project', path: root };
+    const untrusted = harness({ root, trusted: false });
+    await assert.rejects(untrusted.extension.restoreDependencies(false, scope), /Trust this workspace/);
+    assert.equal(untrusted.argv.length, 0);
+
+    const unsupported = harness({ root, supported: false });
+    await assert.rejects(unsupported.extension.restoreDependencies(false, scope), /--no-frozen.*Upgrade APM/);
+    assert.equal(unsupported.confirmations.length, 0);
+    assert.equal(unsupported.argv.length, 0);
+
+    const declined = harness({ root, cancelConfirmation: true });
+    await declined.extension.restoreDependencies(false, scope);
+    assert.equal(declined.argv.length, 0);
+
+    const closed = harness({ root, onConfirmation: async () => { closed.vscode.workspace.workspaceFolders.splice(0, 1); } });
+    await assert.rejects(closed.extension.restoreDependencies(false, scope), /original project is no longer open/);
+    assert.equal(closed.argv.length, 0);
+
+    const closedInQueue = harness({ root, onSerialize: async () => { closedInQueue.vscode.workspace.workspaceFolders.splice(0, 1); } });
+    await assert.rejects(closedInQueue.extension.restoreDependencies(false, scope), /original project is no longer open/);
+    assert.equal(closedInQueue.argv.length, 0);
+
+    const cancelled = harness({ root, rejectWithResult: true });
+    await assert.rejects(cancelled.extension.restoreDependencies(false, scope), /cancelled/i);
+    assert.match(cancelled.previews[0].content, /Exit code: -1.*Partial output.*Cancelled/s);
+
+    const removedInQueue = harness({ root, onSerialize: async () => { await rm(join(root, 'apm.yml')); } });
+    await assert.rejects(removedInQueue.extension.restoreDependencies(false, scope), /no longer has an apm\.yml/);
+    assert.equal(removedInQueue.argv.length, 0);
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
 test('lifecycle discovery and dry runs stay read-only while execution requires explicit confirmation', async () => {
   const root = await mkdtemp(join(tmpdir(), 'apm-lifecycle-'));
   try {
@@ -1877,7 +1950,7 @@ test('More APM actions picker exposes recently added workflows', async () => {
     'Dependency Reports', 'View Dependency Tree', 'Explain Dependency', 'Find File Owner',
     'Review Executable Trust', 'Manage Executable Trust', 'Explain Package Policy',
     'Check Marketplace Health', 'Discover MCP Servers', 'Add MCP Server', 'Manage MCP Servers',
-    'Manage Lifecycle Workflows'
+    'Manage Lifecycle Workflows', 'Restore Dependencies', 'Restore Dependencies (Frozen)'
   ]);
 });
 

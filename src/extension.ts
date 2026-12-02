@@ -2,7 +2,7 @@ import * as vscode from 'vscode';
 import { homedir, platform } from 'node:os';
 import { dirname, isAbsolute, join, relative, sep } from 'node:path';
 import { parseDocument } from 'yaml';
-import { ApmClient } from './apm/client';
+import { ApmClient, ApmError } from './apm/client';
 import { record, type VariablePrompt } from './apm/adapters';
 import { descriptors, buildCommandArguments, requiresTerminal } from './apm/commands';
 import type { ExecutionResult, Marketplace, PackageItem, Probe, Scope } from './apm/types';
@@ -167,6 +167,7 @@ class ApmExtension implements vscode.Disposable {
       hostLabel: () => this.hostLabel(),
       supports: (scope, flags) => this.client(scope).supports(['install'], flags),
       execute: (scope, title, args) => this.executeMutation(scope, title, args),
+      restore: scope => this.restoreDependencies(false, scope),
       showResult: (title, content) => this.showTextResult(title, content),
       details: (scope, name) => this.showInspectionReport(scope, `MCP server details: ${name} — ${scope.label}`, ['mcp', 'show', name], {
         emptyMessage: 'APM returned an empty MCP registry report. Review APM Output.'
@@ -1071,7 +1072,9 @@ class ApmExtension implements vscode.Disposable {
       { label: 'Discover MCP Servers', description: 'Search the configured MCP registry', run: () => this.discoverMcpServers() },
       { label: 'Add MCP Server', description: 'Add a registry, local command, or remote MCP server', run: () => this.installMcpServer() },
       { label: 'Manage MCP Servers', description: 'Review project and global MCP servers in the package browser', run: () => this.openPackageBrowser('mcp') },
-      { label: 'Manage Lifecycle Workflows', description: 'Inspect and manage APM lifecycle scripts', run: () => this.lifecycleWorkflows() }
+      { label: 'Manage Lifecycle Workflows', description: 'Inspect and manage APM lifecycle scripts', run: () => this.lifecycleWorkflows() },
+      { label: 'Restore Dependencies', description: 'Install all declared dependencies', run: () => this.restoreDependencies(false) },
+      { label: 'Restore Dependencies (Frozen)', description: 'Require the lockfile to match the manifest', run: () => this.restoreDependencies(true) }
     ];
     const selected = await vscode.window.showQuickPick(actions, {
       title: 'More APM actions',
@@ -1416,8 +1419,57 @@ class ApmExtension implements vscode.Disposable {
   async installMcpServer() {
     await this.mcpManager.run('add');
   }
+  async restoreDependencies(frozen: boolean, capturedScope?: Scope) {
+    this.requireTrust();
+    let scope = capturedScope && { ...capturedScope };
+    if (!scope) {
+      const candidates = (await Promise.all(this.state.scopes.map(async candidate =>
+        await hasProjectManifest(candidate.path) ? candidate : undefined))).filter((candidate): candidate is Scope => !!candidate);
+      if (!candidates.length) throw new Error('No workspace or global apm.yml is available to restore.');
+      const picked = await vscode.window.showQuickPick(candidates.map(candidate => ({
+        label: scopeLabel(candidate), description: candidate.path,
+        detail: `${this.hostLabel()}${scopeKey(candidate) === this.state.scopeKey ? ' — Current scope' : ''}`, scope: candidate
+      })), { title: frozen ? 'Frozen dependency restore: destination' : 'Dependency restore: destination',
+        placeHolder: 'Choose the manifest whose dependencies APM should restore' });
+      if (!picked) return;
+      scope = { ...picked.scope };
+    }
+    this.assertMutationScope(scope);
+    if (!await hasProjectManifest(scope.path)) throw new Error(`${scope.label} has no apm.yml to restore.`);
+    const descriptor = descriptors.find(command => command.id === 'install');
+    if (!descriptor) throw new Error('The APM install command is unavailable.');
+    const options = { '--frozen': frozen, ...(scope.kind === 'global' ? { '--global': true } : {}) };
+    const flags = [frozen ? '--frozen' : '--no-frozen', ...(scope.kind === 'global' ? ['--global'] : [])];
+    if (!await this.client(scope).supports(descriptor.command, flags)) {
+      throw new Error(`This APM CLI cannot restore dependencies with ${flags.join(' ')}. Upgrade APM.`);
+    }
+    const args = buildCommandArguments(descriptor, {}, options);
+    const title = `${frozen ? 'Frozen dependency restore' : 'Dependency restore'} — ${scope.label}`;
+    const answer = await vscode.window.showWarningMessage(
+      `${title}? Host: ${this.hostLabel()}. ${redactApmCommand(args)} may download dependencies, change manifests and deployed files, update agent configurations, and execute trusted lifecycle scripts. Only proceed for sources you trust.`,
+      'Restore');
+    if (answer !== 'Restore') return;
+    this.assertMutationScope(scope);
+    if (!await hasProjectManifest(scope.path)) throw new Error(`${scope.label} no longer has an apm.yml. Refresh and retry.`);
+    let result: ExecutionResult;
+    try { result = await this.executeMutation(scope, title, args, true); }
+    catch (error) {
+      if (error instanceof ApmError && error.result) {
+        await this.showTextResult(title, `Exit code: ${error.result.exitCode}\n\n${inspectionOutput(error.result)}`);
+      }
+      throw error;
+    }
+    await this.showTextResult(title, `Exit code: ${result.exitCode}\n\n${inspectionOutput(result)}`);
+    if (result.exitCode !== 0) throw new Error(`${title} failed. Review the result document and APM Output.`);
+    void vscode.window.showInformationMessage(`${title} completed.`);
+  }
+  private assertMutationScope(scope: Scope) {
+    if (scope.kind === 'workspace' && !vscode.workspace.workspaceFolders?.some(folder => folder.uri.scheme === 'file' && folder.uri.fsPath === scope.path)) {
+      throw new Error('The original project is no longer open. Reopen it and retry.');
+    }
+  }
   /** Runs a confirmed APM mutation outside a page, asking for values APM requests, then refreshes the changed scope. */
-  private async executeMutation(scope: Scope, title: string, args: string[]): Promise<ExecutionResult> {
+  private async executeMutation(scope: Scope, title: string, args: string[], requireManifest = false): Promise<ExecutionResult> {
     this.requireTrust();
     const client = this.client(scope), controller = new AbortController();
     const operation: PanelContext = { mode: 'native', scope, extra: {}, controller };
@@ -1425,6 +1477,9 @@ class ApmExtension implements vscode.Disposable {
     try {
       return await this.serialize('apm-mutations', async () => {
         this.requireTrust();
+        this.assertMutationScope(scope);
+        if (requireManifest && !await hasProjectManifest(scope.path)) throw new Error(`${scope.label} no longer has an apm.yml. Refresh and retry.`);
+        this.assertMutationScope(scope);
         this.output.appendLine(`\n$ ${redactApmCommand(args)} (${scope.label})`);
         return vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title: `${title}…`, cancellable: true }, async (_progress, cancellation) => {
           const subscription = cancellation.onCancellationRequested(() => controller.abort());
@@ -2376,6 +2431,8 @@ export function activate(context: vscode.ExtensionContext) {
     ['apm.marketplace.health', () => extension.marketplaceHealth()],
     ['apm.mcp.discover', () => extension.discoverMcpServers()],
     ['apm.mcp.install', () => extension.installMcpServer()],
+    ['apm.restore', () => extension.restoreDependencies(false)],
+    ['apm.restoreFrozen', () => extension.restoreDependencies(true)],
     ['apm.lifecycle', () => extension.lifecycleWorkflows()],
     ['apm.reports.dependencies', () => extension.dependencyReports()],
     ['apm.refresh', () => extension.refreshAll()],

@@ -36,6 +36,18 @@ To install a package that is already installed in one scope into another, choose
 
 Installs leave target selection to APM and the project's `apm.yml`; the extension does not pass target overrides. To change the default targets, see [Deployment targets](projects.md#deployment-targets).
 
+## Restore declared dependencies
+
+| Where | What to do |
+| --- | --- |
+| Command Palette | Run **APM: Restore Dependencies** or **APM: Restore Dependencies (Frozen)**. |
+| More APM Actions | Choose **Restore Dependencies** or **Restore Dependencies (Frozen)**. |
+| Package browser | On **MCP servers**, choose **Install declared servers** for the project or global group. |
+
+Choose a project or global manifest independently of the view's scope filter, then confirm. Normal restore runs `apm install --no-frozen`; frozen restore runs `apm install --frozen` and fails if the lockfile is missing or out of sync. Global restore also uses `--global`. Both may download dependencies, change deployed files and agent configurations, and execute trusted lifecycle scripts. The result opens in a read-only document.
+
+After upgrading to APM 0.39.4, run a normal restore once to re-render sibling-skill links; otherwise APM may report them as audit drift.
+
 ## Choose a version
 
 - **Install version…** on a package that is not installed, or **Change version…** on an installed package, opens a version picker.

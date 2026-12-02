@@ -20,7 +20,7 @@ interface Input { title: string; validateInput?: (value: string) => string | und
 
 function harness(project: Scope | undefined, global: Scope, options: { picks?: string[]; inputs?: string[]; confirm?: boolean; exitCode?: number; rejectWithResult?: boolean } = {}) {
   const picks = [...options.picks ?? []], inputs = [...options.inputs ?? []];
-  const choices: string[][] = [], warnings: string[] = [], commands: { scope: Scope; args: string[] }[] = [], results: string[] = [];
+  const choices: string[][] = [], warnings: string[] = [], commands: { scope: Scope; args: string[] }[] = [], results: string[] = [], restored: Scope[] = [];
   let changed = 0;
   const vscode = {
     Uri: { file: (fsPath: string) => ({ scheme: 'file', fsPath }) },
@@ -61,6 +61,7 @@ function harness(project: Scope | undefined, global: Scope, options: { picks?: s
   const host = {
     project: () => project, workspaces: () => project ? [project] : [], global: () => global, hostLabel: () => 'Local',
     supports: async () => true,
+    restore: async (scope: Scope) => { restored.push(scope); },
     execute: async (scope: Scope, _title: string, args: string[]) => {
       commands.push({ scope, args });
       if (options.rejectWithResult) {
@@ -85,7 +86,7 @@ function harness(project: Scope | undefined, global: Scope, options: { picks?: s
   const constructor = module.exports.McpManager;
   if (typeof constructor !== 'function') throw new Error('McpManager was not exported.');
   const manager = Reflect.construct(constructor, [host]) as McpManager;
-  return { manager, choices, warnings, commands, results, changes: () => changed };
+  return { manager, choices, warnings, commands, results, restored, changes: () => changed };
 }
 
 async function fixture(manifest = 'name: demo\n') {
@@ -166,21 +167,12 @@ test('removing edits apm.yml in place, then reinstalls so APM clears agent confi
   } finally { await rm(root, { recursive: true, force: true }); }
 });
 
-test('installing declared servers confirms, runs apm install for the scope, and reports failures', async () => {
+test('installing declared servers delegates to dependency restore with the selected scope', async () => {
   const { root, project, global } = await fixture();
   try {
-    await writeFile(join(global.path, 'apm.yml'), 'name: user\n');
     const h = harness(project, global);
     await h.manager.run('install', 'global');
-    assert.match(h.warnings[0], /Install the dependencies declared in your user manifest .*apm install --global/);
-    assert.deepEqual(plain(h.commands[0]), { scope: global, args: ['install', '--global'] });
-
-    const declined = harness(project, global, { confirm: false });
-    await declined.manager.run('install', 'project');
-    assert.equal(declined.commands.length, 0);
-
-    const failed = harness(project, global, { exitCode: 1 });
-    await assert.rejects(failed.manager.run('install', 'project'), /apm install failed/);
-    assert.match(failed.results[0], /Exit code: 1/);
+    await h.manager.run('install', 'project');
+    assert.deepEqual(plain(h.restored), [global, project]);
   } finally { await rm(root, { recursive: true, force: true }); }
 });
