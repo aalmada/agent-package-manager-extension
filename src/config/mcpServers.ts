@@ -44,7 +44,7 @@ function describe(name: string, entry: Record<string, unknown>, origin?: McpServ
   const args = Array.isArray(entry.args) ? entry.args.filter((arg): arg is string | number => typeof arg === 'string' || typeof arg === 'number').map(String) : [];
   const command = text(entry.command);
   const url = text(entry.url);
-  const detail = command ? redactArgs([command, ...args]).join(' ') : url ?? (typeof registry === 'string' ? registry : undefined);
+  const detail = command ? redactArgs([command, ...args], true).join(' ') : url ?? (typeof registry === 'string' ? registry : undefined);
   const settings = [...keys(entry.env), ...keys(entry.headers)];
   const version = text(entry.version);
   return {

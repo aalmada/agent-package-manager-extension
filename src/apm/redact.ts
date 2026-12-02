@@ -102,15 +102,26 @@ function redactEmbedded(arg: string): string {
 
 const commandStringSwitch = /^(?:-c|-lc|-ec|-e|--eval|--command|--encodedcommand|\/c)$/i;
 
-/** Masks values of sensitive options in an argument vector, as `--api-key value`, `--api-key=value`, or within a wrapped command. */
-export function redactArgs(args: readonly string[]): string[] {
+// Common flags that take no value, so the next argument (such as a package name) stays readable.
+const booleanFlag = /^(?:-[yqvit]+|--(?:yes|quiet|verbose|interactive|tty|rm|init|offline|no-install|prefer-offline|debug|help|version))$/i;
+
+/**
+ * Masks option values in an argument vector. Before `--`, only sensitive options such as `--api-key value` are masked.
+ * A server command (after `--`, or with `command`) can use any option name for a secret, so every option value is masked
+ * there except after known boolean flags; wrapped command strings such as `sh -c "..."` are masked option by option.
+ */
+export function redactArgs(args: readonly string[], command = false): string[] {
   const option = /^--?([^=\s]+)$/;
+  let strict = command;
   return args.map((arg, index) => {
+    if (!strict && arg === '--') { strict = true; return arg; }
     const assigned = /^(--?[^=\s]+)=(.+)$/.exec(arg);
-    if (assigned && sensitiveName.test(assigned[1])) return `${assigned[1]}=[redacted]`;
-    const previous = index ? option.exec(args[index - 1]) : null;
+    if (assigned && (strict || sensitiveName.test(assigned[1]))) return `${assigned[1]}=[redacted]`;
+    const before = index ? args[index - 1] : '';
+    const previous = option.exec(before);
     if (previous && sensitiveName.test(previous[1])) return '[redacted]';
-    return index > 0 && commandStringSwitch.test(args[index - 1]) ? redactEmbedded(arg) : arg;
+    if (commandStringSwitch.test(before) && (!strict || /\s/.test(arg))) return redactEmbedded(arg);
+    return strict && previous && before !== '--' && !booleanFlag.test(before) && !arg.startsWith('-') ? '[redacted]' : arg;
   });
 }
 

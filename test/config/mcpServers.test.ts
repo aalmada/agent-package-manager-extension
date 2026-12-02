@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { declaredMcpServerOffset, describeMcpServers, parseCommandLine, removeDeclaredMcpServer, validateCommandLine, validateServerName, validateServerUrl } from '../../src/config/mcpServers';
 import { parseMessage } from '../../src/protocol';
+import { redactArgs } from '../../src/apm/redact';
 
 const manifest = `name: demo
 dependencies:
@@ -88,6 +89,15 @@ test('wrapped stdio commands redact all option values', () => {
   assert.equal(describe(`[-c, 'srv --verbose --auth -opaque-d -k "opaque e" --x=opaque-f']`), 'sh -c srv --verbose --auth [redacted] -k "[redacted]" --x=[redacted]');
   assert.equal(describe(`[-c, 'server --auth "opaque-prefix --x=a sensitive-suffix"']`), 'sh -c server --auth "[redacted]"');
   assert.equal(describe(`['npx -y @scope/server']`), 'sh npx -y @scope/server');
+});
+
+test('direct stdio commands redact values of any option name', () => {
+  const describe = (command: string, args: string) => describeMcpServers('demo', `dependencies:\n  mcp:\n    - name: direct\n      command: ${command}\n      args: ${args}\n`, undefined).servers[0].detail;
+  assert.equal(describe('npx', `[-y, '@scope/server', --auth, opaque-a, -k, opaque-b, --x=opaque-c, --verbose, --port, '3']`),
+    'npx -y @scope/server --auth [redacted] -k [redacted] --x=[redacted] --verbose --port [redacted]');
+  assert.equal(describe('docker', `[run, -i, --rm, -e, FOO=opaque-d, image]`), 'docker run -i --rm -e [redacted] image');
+  assert.deepEqual(redactArgs(['install', '--mcp', 'srv', '--transport', 'stdio', '--', 'npx', '-y', 'srv', '-k', 'opaque-e', '--x=opaque-f']),
+    ['install', '--mcp', 'srv', '--transport', 'stdio', '--', 'npx', '-y', 'srv', '-k', '[redacted]', '--x=[redacted]']);
 });
 
 test('MCP server offsets point at the declaration', () => {
