@@ -45,7 +45,7 @@ Each row offers icon buttons for these actions. Hover over or focus a button to 
 | **Check access** | Checks repository access over the network. | Same as project. |
 | **Remove** | Removes the declaration from `apm.yml`. | Runs `apm marketplace remove`. |
 
-Removing, and copying over an existing marketplace with the same name, ask for confirmation first. `apm.yml` must have no unsaved changes before the extension edits it. A user marketplace registered with a custom catalog path cannot be copied to a project, because `apm.yml` cannot declare that path.
+Removing, and copying over an existing marketplace with the same name, ask for confirmation first. `apm.yml` must have no unsaved changes before the extension edits it. Edit anchored marketplace declarations manually when the extension cannot safely change them without affecting YAML aliases. A user marketplace registered with a custom catalog path cannot be copied to a project, because `apm.yml` cannot declare that path.
 
 Rows show these labels:
 

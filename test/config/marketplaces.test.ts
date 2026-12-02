@@ -182,6 +182,109 @@ test('project marketplace edits keep CRLF line endings and create the list when 
   assert.equal(declaredMarketplaces('', home).length, 0);
 });
 
+test('marketplace mutations leave unrelated YAML byte-for-byte unchanged and retain comments', () => {
+  const prefix = '---\r\n# Project header\r\nname :   "demo"\r\ndescription: >-\r\n    preserve  spaces\r\n# Marketplaces heading\r\n';
+  const section = 'marketplaces: # field comment\r\n  # first entry\r\n  - name: team # team name\r\n    source: acme/catalog # source note\r\n    # ref note\r\n    ref: v1 # pinned\r\n  - name: docs\r\n    source: acme/docs\r\n';
+  const suffix = '# Dependency heading\r\ndependencies : { apm : [one,   two] }\r\n...\r\n';
+  const text = prefix + section + suffix;
+  const changes = [
+    addDeclaredMarketplace(text, { name: 'third', source: 'acme/third' }, home),
+    addDeclaredMarketplace(text, { name: 'team', source: 'acme/replacement' }, home, true),
+    setDeclaredMarketplaceRef(text, 'team', 'v2', home),
+    setDeclaredMarketplaceRef(text, 'team', '', home),
+    removeDeclaredMarketplace(text, 'team', home)
+  ];
+  for (const changed of changes) {
+    assert.ok(changed.startsWith(prefix), 'Content before the marketplace value is untouched');
+    assert.ok(changed.endsWith(suffix), 'Content after the marketplace value is untouched');
+    assert.ok(!/[^\r]\n/.test(changed), 'Every line ending remains CRLF');
+    for (const comment of ['# field comment', '# first entry', '# team name', '# source note', '# ref note', '# pinned']) {
+      assert.equal(changed.split(comment).length - 1, 1, `${comment} must survive exactly once`);
+    }
+  }
+  assert.deepEqual(declaredMarketplaces(changes[0], home).map(item => item.name), ['team', 'docs', 'third']);
+  assert.equal(declaredMarketplaces(changes[1], home)[0].source, 'acme/replacement');
+  assert.equal(declaredMarketplaces(changes[2], home)[0].ref, 'v2');
+  assert.equal(declaredMarketplaces(changes[3], home)[0].ref, undefined);
+  assert.deepEqual(declaredMarketplaces(changes[4], home).map(item => item.name), ['docs']);
+  const emptied = removeDeclaredMarketplace(changes[4], 'docs', home);
+  assert.ok(emptied.startsWith(prefix));
+  assert.ok(emptied.endsWith(suffix));
+  assert.doesNotMatch(emptied, /marketplaces:/);
+  for (const comment of ['# field comment', '# first entry', '# team name', '# source note', '# ref note', '# pinned']) {
+    assert.equal(emptied.split(comment).length - 1, 1);
+  }
+});
+
+test('marketplace edits support empty and flow lists without rewriting surrounding YAML', () => {
+  const empty = 'name : "demo"\r\nmarketplaces: [] # inline\r\nother : {nested: [a,  b]}\r\n';
+  const filled = addDeclaredMarketplace(empty, { name: 'team', source: 'acme/catalog' }, home);
+  assert.ok(filled.startsWith('name : "demo"\r\nmarketplaces: '));
+  assert.ok(filled.endsWith(' # inline\r\nother : {nested: [a,  b]}\r\n'));
+  assert.deepEqual(declaredMarketplaces(filled, home).map(item => item.name), ['team']);
+  const nullValue = 'marketplaces: # field comment\nother : [ a,  b ]\n';
+  const addedNull = addDeclaredMarketplace(nullValue, { name: 'team', source: 'acme/catalog' }, home);
+  assert.ok(addedNull.endsWith(' # field comment\nother : [ a,  b ]\n'));
+  assert.equal(declaredMarketplaces(addedNull, home)[0].name, 'team');
+  const flow = '{ name : "demo", marketplaces: [{name: team, source: acme/catalog}], other : [x,  y] }\n';
+  const addedFlow = addDeclaredMarketplace(flow, { name: 'docs', source: 'acme/docs' }, home);
+  assert.ok(addedFlow.startsWith('{ name : "demo", marketplaces: '));
+  assert.ok(addedFlow.endsWith(', other : [x,  y] }\n'));
+  assert.deepEqual(declaredMarketplaces(addedFlow, home).map(item => item.name), ['team', 'docs']);
+  for (const text of [
+    flow,
+    '{ marketplaces: [{name: team, source: acme/catalog}], other : [x,  y] }\n',
+    '{ other : [x,  y], marketplaces: [{name: team, source: acme/catalog}] }\n',
+    '{ marketplaces: [{name: team, source: acme/catalog}] }\n',
+    '{ marketplaces: [{name: team, source: acme/catalog}], }\n'
+  ]) {
+    const removed = removeDeclaredMarketplace(text, 'team', home);
+    assert.doesNotMatch(removed, /marketplaces/);
+    assert.equal(declaredMarketplaces(removed, home).length, 0);
+    if (text.includes('other')) assert.match(removed, /other : \[x, {2}y\]/);
+  }
+  const flowComments = '{ first: 1, marketplaces: [\n  # team note\n  {name: team, source: acme/catalog}\n], last: [x,  y] }\n';
+  const removed = removeDeclaredMarketplace(flowComments, 'team', home);
+  assert.match(removed, /# team note/);
+  assert.match(removed, /last: \[x, {2}y\]/);
+  assert.equal(declaredMarketplaces(removed, home).length, 0);
+});
+
+test('adding marketplace lists preserves document boundaries and flow mappings', () => {
+  for (const text of [
+    '---\nname : "demo"\n# trailing note\n...\n',
+    '---\n# empty document\n...\n',
+    '{ name : "demo", other : [x,  y] }\n',
+    '{ name : "demo" # keep with name\n}\n',
+    '{ name : "demo", # keep with name\n}\n'
+  ]) {
+    const added = addDeclaredMarketplace(text, { name: 'team', source: 'acme/catalog' }, home);
+    assert.equal(declaredMarketplaces(added, home)[0].name, 'team');
+    if (text.includes('# trailing')) assert.ok(added.endsWith('# trailing note\n...\n'));
+    if (text.includes('# empty')) assert.ok(added.startsWith('---\n# empty document\n'));
+    if (text.includes('other')) assert.match(added, /name : "demo", other : \[x, {2}y\]/);
+    if (text.includes('# keep')) assert.match(added, /name : "demo", # keep with name\n/);
+  }
+});
+
+test('marketplace edits refuse changes that could alter YAML aliases', () => {
+  const sequenceAnchor = 'marketplaces: &catalogs\n  - name: team\n    source: acme/catalog\nother: *catalogs\n';
+  assert.throws(() => addDeclaredMarketplace(sequenceAnchor, { name: 'other', source: 'acme/other' }, home), /anchored/);
+  assert.throws(() => removeDeclaredMarketplace(sequenceAnchor, 'team', home), /anchored/);
+  assert.throws(() => setDeclaredMarketplaceRef(sequenceAnchor, 'team', 'v2', home), /anchored/);
+  const entryAnchor = 'marketplaces:\n  - &team\n    name: team\n    source: acme/catalog\nother: *team\n';
+  assert.throws(() => removeDeclaredMarketplace(entryAnchor, 'team', home), /anchored/);
+  assert.throws(() => addDeclaredMarketplace(entryAnchor, { name: 'team', source: 'acme/new' }, home, true), /anchored/);
+  assert.throws(() => setDeclaredMarketplaceRef(entryAnchor, 'team', 'v2', home), /anchored/);
+  const refAnchor = 'marketplaces:\n  - name: team\n    source: acme/catalog\n    ref: &pin v1\nother: *pin\n';
+  assert.throws(() => setDeclaredMarketplaceRef(refAnchor, 'team', '', home), /anchored/);
+  const externalAnchor = 'source: &repo acme/catalog\nmarketplaces:\n  - name: team\n    source: *repo\nother: { preserve : [a,  b] }\n';
+  const added = addDeclaredMarketplace(externalAnchor, { name: 'docs', source: 'acme/docs' }, home);
+  assert.ok(added.startsWith('source: &repo acme/catalog\nmarketplaces:\n'));
+  assert.match(added, /source: \*repo/);
+  assert.ok(added.endsWith('other: { preserve : [a,  b] }\n'));
+});
+
 test('project marketplace input follows APM declaration rules', () => {
   assert.match(validateDeclaredSource('./vendor') ?? '', /absolute path or a ~\/ path/);
   assert.match(validateDeclaredSource('https://user:secret@host.test/org/repo') ?? '', /passwords or access tokens/);
