@@ -87,6 +87,20 @@ test('marketplace replacement preserves and verifies the registered catalog path
   assert.equal(matches(entry, gh('acme', 'catalog', { ref: 'v2' })), false);
 });
 
+test('marketplace registration verification uses the effective and recorded hosts', () => {
+  const previous = process.env.GITHUB_HOST;
+  process.env.GITHUB_HOST = 'git.enterprise.test';
+  try {
+    const entry = parseEntry('catalog=acme/catalog');
+    assert.equal(matches(entry, { name: 'catalog', source: 'https://git.enterprise.test/acme/catalog', host: 'git.enterprise.test' }), true);
+    assert.equal(matches(entry, { name: 'catalog', source: 'acme/catalog', host: 'git.enterprise.test' }), true);
+    assert.equal(matches(entry, gh('acme', 'catalog')), false);
+    assert.equal(matches(parseEntry('https://github.com/acme/catalog'), gh('acme', 'catalog')), true);
+  } finally {
+    if (previous === undefined) delete process.env.GITHUB_HOST; else process.env.GITHUB_HOST = previous;
+  }
+});
+
 test('CLI configuration keys exclude self-update and map values in both directions', () => {
   assert.ok(!cliSettings.some(s => s.key.startsWith('self-update')));
   const target = cliSettings.find(s => s.key === 'target')!, temp = cliSettings.find(s => s.key === 'temp-dir')!, auto = cliSettings.find(s => s.key === 'auto-integrate')!;
