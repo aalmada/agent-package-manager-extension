@@ -222,6 +222,28 @@ test('real baseline package workflows browse, install and read full metadata', {
     const marketplaceInstalled = await client.getInstalled({ kind: 'workspace', path: project, label: 'project' });
     assert.equal(marketplaceInstalled[0].marketplace, 'local', JSON.stringify(marketplaceInstalled));
     assert.equal(marketplaceInstalled[0].id, 'local::sample');
+    const devProject = join(home, 'dev-project'); await mkdir(devProject);
+    await writeFile(join(devProject, 'apm.yml'), 'name: dev-project\nversion: 1.0.0\ntargets: [copilot]\ndependencies:\n  apm: []\n');
+    const devClient = new ApmClient({ executable: executable!, cwd: devProject, home });
+    const beforePreview = await readFile(join(devProject, 'apm.yml'), 'utf8');
+    const previewDev = await devClient.execute(['install', '--dry-run', '--dev', 'sample@local']);
+    assert.equal(previewDev.exitCode, 0, previewDev.stdout + previewDev.stderr);
+    assert.equal(await readFile(join(devProject, 'apm.yml'), 'utf8'), beforePreview);
+    const installDev = await devClient.execute(['install', '--dev', 'sample@local']);
+    assert.equal(installDev.exitCode, 0, installDev.stdout + installDev.stderr);
+    const manifest = parseDocument(await readFile(join(devProject, 'apm.yml'), 'utf8'));
+    const devDependencies = manifest.getIn(['devDependencies', 'apm'], true);
+    const dependencies = manifest.getIn(['dependencies', 'apm'], true);
+    assert.ok(isSeq(devDependencies));
+    assert.ok(isSeq(dependencies));
+    assert.equal(devDependencies.items.length, 1);
+    assert.deepEqual(dependencies.toJSON(), []);
+    const globalDev = await devClient.execute(['install', '--dev', '--global', 'sample@local']);
+    assert.equal(globalDev.exitCode, 0, globalDev.stdout + globalDev.stderr);
+    const globalManifest = parseDocument(await readFile(join(home, '.apm', 'apm.yml'), 'utf8'));
+    const globalDevDependencies = globalManifest.getIn(['devDependencies', 'apm'], true);
+    assert.ok(isSeq(globalDevDependencies));
+    assert.equal(globalDevDependencies.items.length, 1);
   } finally { await rm(home, { recursive: true }); }
 });
 

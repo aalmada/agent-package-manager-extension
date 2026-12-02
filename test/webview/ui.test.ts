@@ -991,6 +991,8 @@ test('plugin page buttons run package actions and show results in place', async 
   page.update();
   const labels = [...page.document.querySelectorAll('.toolbar button')].map(b => b.textContent);
   assert.deepEqual(labels.slice(0, 2), ['Install', 'Install version…']);
+  click('Install as dev…');
+  assert.equal(JSON.stringify(page.messages.at(-1)), '{"type":"packageAction","action":"installDev"}');
   assert.equal(labels.includes('Audit'), false);
 });
 

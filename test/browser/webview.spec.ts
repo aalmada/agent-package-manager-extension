@@ -533,6 +533,11 @@ for (const theme of ['dark', 'light', 'high-contrast']) {
     await expect(page.getByRole('link', { name: 'Example author' })).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
     await page.screenshot({ path: testInfo.outputPath(`plugin-details-${theme}.png`), fullPage: true });
+    const devInstall = page.getByRole('button', { name: 'Install as dev…' });
+    await expect(devInstall).toBeVisible();
+    await devInstall.focus();
+    await page.keyboard.press('Enter');
+    await expect(page.locator('html')).toHaveAttribute('data-last-message', '{"type":"packageAction","action":"installDev"}');
     await page.getByRole('link', { name: 'Example author' }).click();
     await expect(page.locator('html')).toHaveAttribute('data-last-message', '{"type":"external","url":"https://example.com/author"}');
 
@@ -555,6 +560,7 @@ for (const theme of ['dark', 'light', 'high-contrast']) {
     await expectBorderlessBadges(page);
     await expect(installationTags.first()).toHaveCSS('font-weight', '600');
     await expect(page.locator('#app')).not.toContainText('My project');
+    await expect(page.getByRole('button', { name: 'Install as dev…' })).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
     await page.screenshot({ path: testInfo.outputPath(`plugin-installations-${theme}.png`), fullPage: true });
     await installationTags.first().focus();

@@ -1,7 +1,7 @@
 import type { Marketplace, PackageItem } from './types';
 import { record, stringFields } from './adapters';
 
-export const packageActions = ['install', 'installWithOptions', 'uninstall', 'update', 'audit', 'previewInstall', 'previewUpdate', 'previewWithOptions', 'applyPreview'] as const;
+export const packageActions = ['install', 'installWithOptions', 'installDev', 'uninstall', 'update', 'audit', 'previewInstall', 'previewUpdate', 'previewWithOptions', 'applyPreview'] as const;
 export type PackageAction = typeof packageActions[number];
 
 export interface VersionRef { name: string; type: string; commit: string }

@@ -1215,7 +1215,8 @@ function renderDetails(container: HTMLElement) {
     toolbar.append(dependencies);
     toolbar.append(packageAction('Install in…', 'install', 'secondary'));
   } else toolbar.append(packageAction('Install', 'install'), packageAction('Install version…', 'installWithOptions', 'secondary'));
-  toolbar.append(packageAction('Preview install', 'previewInstall', 'secondary'), packageAction('Preview version…', 'previewWithOptions', 'secondary'));
+  toolbar.append(packageAction('Preview install', 'previewInstall', 'secondary'), packageAction('Preview version…', 'previewWithOptions', 'secondary'),
+    packageAction('Install as dev…', 'installDev', 'secondary'));
   if (state.actionResult?.preview && state.actionResult.status === 'success') toolbar.append(packageAction('Review and apply preview options', 'applyPreview'));
   container.append(toolbar);
   appendActionResult(container);

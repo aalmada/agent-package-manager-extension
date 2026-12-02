@@ -54,7 +54,7 @@ interface Harness {
   dispose(): void;
   packageAction(action: PackageAction, context: Panel, scopeChosen?: boolean): Promise<void>;
   workflow(workflow: Workflow, uri?: unknown, scope?: Scope): Promise<void>;
-  installPackage(scope?: Scope, preview?: boolean): Promise<void>;
+  installPackage(scope?: Scope, preview?: boolean, fixed?: boolean, development?: boolean): Promise<void>;
   showTargets(context?: Panel): Promise<void>;
   reviewExecutableTrust(): Promise<void>;
   manageExecutableTrust(): Promise<void>;
@@ -82,7 +82,7 @@ function harness(options: { failStart?: boolean; finishDuringStart?: boolean; fi
   tasks?: { definition: { workflow: string; script?: string }; scope: { uri: { fsPath: string } } }[];
   output?: (args: string[]) => { stdout: string; stderr: string; exitCode: number };
   supported?: boolean; rejectWithResult?: boolean;
-  waitForVersions?: boolean;
+  waitForVersions?: boolean; versionRef?: string;
   savePath?: string;
   scope?: Scope } = {}) {
   const processListeners = new Set<(event: { execution: Execution; exitCode?: number }) => void>();
@@ -162,7 +162,7 @@ function harness(options: { failStart?: boolean; finishDuringStart?: boolean; fi
       },
       createQuickPick: () => {
         const picker = {
-          title: '', selectedItems: [{ ref: 'v2' }], items: [], value: '', busy: false,
+          title: '', selectedItems: [{ ref: options.versionRef ?? 'v2' }], items: [], value: '', busy: false,
           show() {}, dispose() {},
           onDidAccept: (listener: () => void) => { if (options.waitForVersions) setImmediate(listener); else queueMicrotask(listener); return { dispose() {} }; },
           onDidHide: () => ({ dispose() {} })
@@ -1989,8 +1989,13 @@ test('More APM actions picker exposes recently added workflows', async () => {
     'Dependency Reports', 'View Dependency Tree', 'Explain Dependency', 'Find File Owner',
     'Review Executable Trust', 'Manage Executable Trust', 'Explain Package Policy',
     'Check Marketplace Health', 'Discover MCP Servers', 'Add MCP Server', 'Manage MCP Servers',
-    'Manage Lifecycle Workflows', 'Restore Dependencies', 'Restore Dependencies (Frozen)'
+    'Manage Lifecycle Workflows', 'Restore Dependencies', 'Restore Dependencies (Frozen)', 'Install Development Dependency'
   ]);
+  const dev = harness({ picks: [14] });
+  let devArgs: unknown[] = [];
+  Reflect.set(dev.extension, 'installPackage', async (...args: unknown[]) => { devArgs = args; });
+  await dev.extension.moreActions();
+  assert.deepEqual(devArgs, [undefined, false, false, true]);
 });
 
 test('dependency links navigate to the package scope in the existing browser without running a tree command', async () => {
@@ -2149,6 +2154,70 @@ test('version installs and previews leave target resolution to the manifest', as
       await host.extension.packageAction('applyPreview', host.panel);
       assert.deepEqual(Array.from(host.argv[2]), ['install', 'sample@one#v2']);
     }
+  }
+});
+
+test('development dependency preview retains the chosen scope and ref when applied', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'apm-dev-preview-'));
+  try {
+    await writeFile(join(root, 'apm.yml'), 'name: project\n');
+    const item: PackageItem = { id: 'one::sample', name: 'sample', marketplace: 'one', version: '1', installed: false };
+    const host = harness({ root, picks: [1, 0], catalog: [item], marketplaces: [{ name: 'one', source: 'org/one' }] });
+    host.panel.mode = 'details'; host.panel.item = item; host.panel.scope = host.extension.state.scopes[0];
+    await host.extension.packageAction('installDev', host.panel);
+    assert.deepEqual(host.choices[0].labels, ['Workspace: project', 'Global (user)']);
+    assert.deepEqual(host.choices[1].labels, ['Preview development dependency', 'Install development dependency']);
+    assert.deepEqual(Array.from(host.argv[1]), ['install', '--dry-run', '--dev', '--global', 'sample@one#v2']);
+    assert.equal(host.executionScopes[1]?.kind, 'global');
+    assert.equal(host.confirmations.length, 0);
+    assert.equal(host.panel.extra.actionResult?.preview, true);
+    assert.ok(host.capabilityChecks[0].flags.includes('--dev'));
+
+    await host.extension.packageAction('applyPreview', host.panel);
+    assert.deepEqual(Array.from(host.argv[2]), ['install', '--dev', '--global', 'sample@one#v2']);
+    assert.equal(host.executionScopes[2]?.kind, 'global');
+    assert.match(host.confirmations[0], /development dependency.*Scope: Global \(user\)/);
+    assert.match(host.confirmations[0], /move an existing declaration from dependencies to devDependencies/);
+    assert.equal(host.prompts.length, 2, 'Applying does not ask for a different scope or operation');
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+test('native development installs support direct sources and preserve an existing ref', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'apm-dev-native-'));
+  try {
+    await writeFile(join(root, 'apm.yml'), 'name: project\n');
+    const host = harness({ root, picks: [0, 0, 1], inputs: ['org/example#custom'], versionRef: '' });
+    await host.extension.installPackage(undefined, false, false, true);
+    assert.deepEqual(Array.from(host.argv[1]), ['install', '--dev', 'org/example#custom']);
+    assert.equal(host.executionScopes[1]?.kind, 'workspace');
+    assert.match(host.confirmations[0], /development dependency.*devDependencies/);
+    assert.equal(host.notices.length, 1);
+
+    const preview = harness({ root, picks: [1, 0, 0], inputs: ['org/example#custom'], versionRef: '' });
+    await preview.extension.installPackage(undefined, false, false, true);
+    assert.deepEqual(Array.from(preview.argv[1]), ['install', '--dry-run', '--dev', '--global', 'org/example#custom']);
+    assert.equal(preview.previews.length, 1);
+    assert.equal(preview.notices.length, 0);
+    assert.equal(preview.confirmations.length, 0);
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+test('development installs honor cancellation, trust, and CLI capabilities', async () => {
+  const item: PackageItem = { id: 'one::sample', name: 'sample', marketplace: 'one', version: '1', installed: false };
+  const scenarios: { options: Parameters<typeof harness>[0]; expected: string }[] = [
+    { options: { picks: [] }, expected: 'cancelled' },
+    { options: { picks: [1], cancelConfirmation: true }, expected: 'declined' },
+    { options: { picks: [1], supported: false }, expected: 'unsupported' },
+    { options: { trusted: false }, expected: 'untrusted' }
+  ];
+  for (const { options, expected } of scenarios) {
+    const host = harness(options);
+    host.panel.mode = 'details'; host.panel.item = item;
+    if (expected === 'unsupported') await assert.rejects(host.extension.packageAction('installDev', host.panel, true), /--dev.*Upgrade APM/);
+    else if (expected === 'untrusted') await assert.rejects(host.extension.packageAction('installDev', host.panel, true), /Trust this workspace/);
+    else await host.extension.packageAction('installDev', host.panel, true);
+    assert.equal(host.argv.some(args => args[0] === 'install'), false, expected);
+    if (expected === 'unsupported') assert.ok(host.capabilityChecks[0].flags.includes('--dev'));
   }
 });
 

@@ -36,6 +36,16 @@ To install a package that is already installed in one scope into another, choose
 
 Installs leave target selection to APM and the project's `apm.yml`; the extension does not pass target overrides. To change the default targets, see [Deployment targets](projects.md#deployment-targets).
 
+## Install a development dependency
+
+| Where | What to do |
+| --- | --- |
+| Package page | Choose **Install as dev…**. |
+| Command Palette | Run **APM: Install Development Dependency** and choose a catalog package or enter a source. |
+| More APM Actions | Choose **Install Development Dependency**. |
+
+Choose a destination, then choose **Preview development dependency** or **Install development dependency** and select a version or ref. The extension runs `apm install --dev` in that scope. APM writes the package to `devDependencies` and may move an existing declaration there from `dependencies`; review the confirmation before installing. A preview from a package page can be applied with **Review and apply preview options**, retaining the destination, version, and `--dev`. A Command Palette preview opens a read-only report.
+
 ## Restore declared dependencies
 
 | Where | What to do |
@@ -51,6 +61,7 @@ After upgrading to APM 0.39.4, run a normal restore once to re-render sibling-sk
 ## Choose a version
 
 - **Install version…** on a package that is not installed, or **Change version…** on an installed package, opens a version picker.
+- **Install as dev…** also opens the picker after you choose whether to preview or install.
 - The picker lists tags and branches reported by `apm view <package> versions`. Choose **Default** for the version pinned by the marketplace (or the default branch), or **Enter a ref…** to type a tag, branch, or commit SHA.
 
 Listing versions can access the network using your configured repository authentication. If the lookup fails, the picker still offers **Default** and manual ref entry; review **APM** output for the diagnostic.

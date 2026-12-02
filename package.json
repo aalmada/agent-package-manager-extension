@@ -231,6 +231,10 @@
         "icon": "$(add)"
       },
       {
+        "command": "apm.installDev",
+        "title": "APM: Install Development Dependency"
+      },
+      {
         "command": "apm.setup",
         "title": "APM: Install or Upgrade CLI"
       },
