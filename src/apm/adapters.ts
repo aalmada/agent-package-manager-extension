@@ -1,4 +1,4 @@
-import type { PackageItem, UpdateRow, UpdateStatus } from './types';
+import type { ExecutionResult, PackageItem, UpdateRow, UpdateStatus } from './types';
 
 export function stripAnsi(text: string): string {
   // CSI escapes are emitted by some APM versions even when piped.
@@ -88,6 +88,14 @@ export function parseVariablePrompt(output: string, pending: string): VariablePr
 
 export function record(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+export function hasControlCharacters(value: string): boolean {
+  return [...value].some(character => character.charCodeAt(0) < 32 || character.charCodeAt(0) === 127);
+}
+
+export function summarizeOutput(result: ExecutionResult): string {
+  return (result.stderr || result.stdout).replace(/\[[x*i+!]\]\s*/g, '').replace(/\s+/g, ' ').trim();
 }
 
 export function stringFields<K extends string>(value: Record<string, unknown>, keys: readonly K[]): Partial<Record<K, string>> {

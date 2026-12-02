@@ -1,6 +1,6 @@
 import * as vscode from 'vscode';
 import { projectManifestPath, readProjectManifest } from './apm/manifest';
-import { redact, redactArgs } from './apm/redact';
+import { redact, redactApmCommand } from './apm/redact';
 import type { ExecutionResult, Scope } from './apm/types';
 import {
   declaredMcpServerOffset, declaredMcpServers, parseCommandLine, removeDeclaredMcpServer,
@@ -116,20 +116,17 @@ export class McpManager {
     if (name === undefined) return;
     const server = name.trim();
     const args = ['install', '--mcp', server];
+    const serverInput = (prompt: string, placeHolder: string, validateInput: (value: string) => string | undefined) =>
+      vscode.window.showInputBox({ title: step(2), ignoreFocusOut: true, prompt, placeHolder, validateInput });
     if (kind.server === 'stdio') {
-      const line = await vscode.window.showInputBox({
-        title: step(2), ignoreFocusOut: true,
-        prompt: 'Command that starts the server. APM saves it in apm.yml; do not include secrets.',
-        placeHolder: 'npx -y @modelcontextprotocol/server-fetch', validateInput: validateCommandLine
-      });
+      const line = await serverInput('Command that starts the server. APM saves it in apm.yml; do not include secrets.',
+        'npx -y @modelcontextprotocol/server-fetch', validateCommandLine);
       if (line === undefined) return;
       args.push('--transport', 'stdio', ...(scope.kind === 'global' ? ['--global'] : []), '--', ...parseCommandLine(line));
     } else {
       if (kind.server === 'remote') {
-        const url = await vscode.window.showInputBox({
-          title: step(2), ignoreFocusOut: true, prompt: 'Server URL. Add authentication headers to apm.yml, not the URL.',
-          placeHolder: 'https://example.com/mcp', validateInput: validateServerUrl
-        });
+        const url = await serverInput('Server URL. Add authentication headers to apm.yml, not the URL.',
+          'https://example.com/mcp', validateServerUrl);
         if (url === undefined) return;
         const transport = await vscode.window.showQuickPick([
           { label: 'Detect automatically', transport: '' },
@@ -145,7 +142,7 @@ export class McpManager {
     const separator = args.indexOf('--');
     const flags = (separator < 0 ? args : args.slice(0, separator)).filter(arg => arg.startsWith('--'));
     if (!await this.host.supports(scope, flags)) throw new Error('This APM CLI cannot add MCP servers with these options. Upgrade APM.');
-    const command = `apm ${redact(redactArgs(args).join(' '))}`;
+    const command = redactApmCommand(args);
     const local = kind.server === 'stdio' ? ' The server command runs on this computer whenever an agent starts it.' : '';
     const answer = await vscode.window.showWarningMessage(
       `Add MCP server "${server}" to ${where}? Host: ${this.host.hostLabel()}. APM updates the manifest and your agent configuration files.${local} Only add servers you trust.\n${command}`, 'Add');

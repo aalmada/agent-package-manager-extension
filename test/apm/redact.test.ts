@@ -1,6 +1,12 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { containsUrlCredentials, redact, safePayload } from '../../src/apm/redact';
+import { containsUrlCredentials, redact, redactApmCommand, safePayload } from '../../src/apm/redact';
+
+test('formatted APM commands redact option values and URL credentials', () => {
+  assert.equal(redactApmCommand(['install', '--mcp', 'server', '--env', 'FOO=opaque-env',
+    '--header', 'Cookie: opaque-cookie', '--url', 'https://host.test/mcp?token=opaque-url']),
+  'apm install --mcp server --env FOO=[redacted] --header Cookie: [redacted] --url https://host.test/mcp?token=[redacted]');
+});
 
 test('logs and nested metadata remove credentials before reaching UI', () => {
   for (const text of ['https://user:password@host/repo', 'Authorization: Bearer abc123secret', '{"access_token":"sensitive-value"}', 'GITHUB_APM_PAT=value123', 'github_pat_0123456789']) {

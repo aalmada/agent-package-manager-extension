@@ -4,7 +4,7 @@ import { Document, isMap, isNode, isScalar, isSeq, parseDocument } from 'yaml';
 import { descriptors } from './apm/commands';
 import { containsUrlCredentials } from './apm/redact';
 import { parseTargets } from './apm/actions';
-import { yamlCompletion, yamlDefinition, yamlHover, yamlIssues } from './apm/yamlAssistance';
+import { formatYamlComments, renderYamlSequence, trailingFlowComma, yamlCompletion, yamlDefinition, yamlHover, yamlIssues } from './apm/yamlAssistance';
 import packageManifest from '../package.json';
 
 export const manifestFields: Record<string, string> = Object.fromEntries(
@@ -159,19 +159,12 @@ export function registerManifestAssistance(callbacks: { details(dependency: stri
         target.value.items = items;
         const first = items[0];
         if (isNode(first) && displacedComments.length) first.commentBefore = [...displacedComments, first.commentBefore].filter(Boolean).join('\n');
-        const sequence = target.value.clone();
-        sequence.commentBefore = undefined; sequence.comment = undefined; sequence.anchor = undefined; sequence.tag = undefined;
-        const value = new Document(sequence).toString({ lineWidth: 0, verifyAliasOrder: false }).replace(/\n$/, '');
-        const column = startOffset - (text.lastIndexOf('\n', startOffset - 1) + 1);
-        replacement = value.replace(/\n/g, `${eol}${' '.repeat(column)}`);
+        replacement = renderYamlSequence(target.value, text, startOffset, eol);
       } else {
         startOffset = target.key.range[0];
         const index = yaml.contents.items.findIndex(pair => pair.key === target.key);
         const other = index > 0 ? target.pair : yaml.contents.items[index + 1];
-        const token = yaml.contents.srcToken;
-        const trailing = token?.type === 'flow-collection' ? token.items.at(-1) : undefined;
-        const comma = other?.srcToken?.start.find(part => part.type === 'comma')?.offset ??
-          (trailing && !trailing.key && !trailing.value ? trailing.start.find(part => part.type === 'comma')?.offset : undefined);
+        const comma = other?.srcToken?.start.find(part => part.type === 'comma')?.offset ?? trailingFlowComma(yaml.contents);
         if (yaml.contents.items.length > 1 && comma === undefined) throw new Error('Cannot safely remove targets from this flow mapping.');
         const comments = [target.key.comment, target.value.commentBefore, ...displacedComments].filter((comment): comment is string => !!comment);
         replacement = comments.length ? ` ${comments.flatMap(comment => comment.split('\n').map(part => `#${part}`)).join(`${eol} `)}${eol} ` : '';
@@ -196,7 +189,7 @@ export function registerManifestAssistance(callbacks: { details(dependency: stri
       replacement = section.toString().split('\n').map(line => line ? `${fieldIndent}${line}` : line).join(eol);
     } else {
       const comments = [target.value.commentBefore, ...displacedComments, target.value.comment].filter((comment): comment is string => !!comment);
-      replacement = comments.flatMap(comment => comment.split('\n').map(part => `${fieldIndent}#${part}${eol}`)).join('');
+      replacement = formatYamlComments(comments, fieldIndent, eol);
     }
     const startOffset = text.lastIndexOf('\n', target.key.range[0] - 1) + 1;
     const start = document.positionAt(startOffset);

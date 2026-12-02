@@ -1,5 +1,5 @@
 import { repositoryFromSource, type Repository, type RepositoryHost } from '../auth/repositories';
-import { record } from './adapters';
+import { hasControlCharacters, record } from './adapters';
 import type { Marketplace } from './types';
 
 export interface RemoteSource { repository: Repository; path: string; ref: string }
@@ -8,8 +8,6 @@ const maxTreeBytes = 5 * 1024 * 1024;
 const maxTreeEntries = 50_000;
 const maxTreePages = 100;
 const maxFrontmatterBytes = 64 * 1024;
-const hasControlCharacters = (value: string) => [...value].some(character => character.charCodeAt(0) < 32 || character.charCodeAt(0) === 127);
-
 export function repositoryPath(path: string): string {
   if (path.startsWith('/')) throw new Error('The plugin source contains an unsafe repository path.');
   const normalized = path.replace(/^\.\//, '').replace(/\/+$/, '');

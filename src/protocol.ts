@@ -1,5 +1,5 @@
 import type { CommandDescriptor, Marketplace, PackageItem, Scope } from './apm/types';
-import { record } from './apm/adapters';
+import { hasControlCharacters, record } from './apm/adapters';
 import { packageActions, type ActionResult, type PackageAction } from './apm/actions';
 import { isWorkflow, type Workflow, type ResolvedTarget } from './apm/workflows';
 import type { DependencyTreeNode } from './apm/dependencyTree';
@@ -170,7 +170,7 @@ export function parseMessage(value: unknown): Message {
   }
   if (value.type === 'mcp' && mcpActions.includes(value.action as McpAction) &&
     (value.scope === undefined || value.scope === 'project' || value.scope === 'global') &&
-    (value.name === undefined || (typeof value.name === 'string' && value.name.length <= 256 && !value.name.startsWith('-') && /^\S+$/.test(value.name) && ![...value.name].some(character => character.charCodeAt(0) < 32 || character.charCodeAt(0) === 127)))) {
+    (value.name === undefined || (typeof value.name === 'string' && value.name.length <= 256 && !value.name.startsWith('-') && /^\S+$/.test(value.name) && !hasControlCharacters(value.name)))) {
     const targeted = value.action === 'remove' || value.action === 'reveal' || value.action === 'details';
     if (targeted && (value.scope === undefined || value.name === undefined)) throw new Error('Invalid MCP server request.');
     return { type: 'mcp', action: value.action as McpAction,

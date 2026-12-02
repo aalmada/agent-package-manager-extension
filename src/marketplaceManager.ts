@@ -1,4 +1,5 @@
 import * as vscode from 'vscode';
+import { summarizeOutput } from './apm/adapters';
 import type { ApmClient } from './apm/client';
 import { parseProjectMarketplaces, projectManifestPath, readProjectManifest } from './apm/manifest';
 import { copyBlocked } from './config/marketplaceRows';
@@ -31,7 +32,7 @@ export interface MarketplaceHost {
 }
 
 function summary(result: ExecutionResult) {
-  return redact((result.stderr || result.stdout).replace(/\[[x*i+!]\]\s*/g, '').replace(/\s+/g, ' ').trim()) || `exit code ${result.exitCode}`;
+  return redact(summarizeOutput(result)) || `exit code ${result.exitCode}`;
 }
 
 const isJsonUrl = (source: string) => /^https?:\/\//i.test(source) && /\.json(?:[?#]|$)/i.test(source);
@@ -48,14 +49,11 @@ export class MarketplaceManager {
       case 'remove': await this.remove(this.scope(scope), this.required(name)); break;
       case 'ref': await this.changeRef(this.scope(scope), this.required(name)); break;
       case 'copy': await this.copy(this.scope(scope), this.required(name)); break;
-      case 'auth': {
-        const marketplace = this.scope(scope) === 'user' ? await this.registration(this.required(name)) : await this.projectMarketplace(this.project(), this.required(name));
-        await this.host.authenticate(marketplace);
-        break;
-      }
+      case 'auth':
       case 'checkAccess': {
         const marketplace = this.scope(scope) === 'user' ? await this.registration(this.required(name)) : await this.projectMarketplace(this.project(), this.required(name));
-        await this.host.checkAccess(marketplace);
+        if (action === 'auth') await this.host.authenticate(marketplace);
+        else await this.host.checkAccess(marketplace);
         break;
       }
       case 'accounts': await this.host.accounts(); break;

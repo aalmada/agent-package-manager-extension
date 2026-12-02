@@ -9,7 +9,7 @@ import { addArguments, defaultName, location, matches, parseEntry } from '../../
 import { copyBlocked, describeMarketplaces } from '../../src/config/marketplaceRows';
 import {
   addDeclaredMarketplace, declaredMarketplaceOffset, declaredMarketplaces, removeDeclaredMarketplace, setDeclaredMarketplaceRef,
-  validateDeclaredRef, validateDeclaredSource
+  splitDeclaredMarketplaceRef, validateDeclaredRef, validateDeclaredSource
 } from '../../src/config/projectMarketplaces';
 import { cliSettings, direction, normalize, pushArguments, sameCliValue, settingValue } from '../../src/config/cliConfig';
 import { parseMessage } from '../../src/protocol';
@@ -302,6 +302,8 @@ test('marketplace edits refuse changes that could alter YAML aliases', () => {
 
 test('project marketplace input follows APM declaration rules', () => {
   assert.match(validateDeclaredSource('./vendor') ?? '', /absolute path or a ~\/ path/);
+  assert.deepEqual(splitDeclaredMarketplaceRef('.catalog#tag'), { source: '.catalog#tag' });
+  assert.deepEqual(splitDeclaredMarketplaceRef('acme/catalog#tag'), { source: 'acme/catalog', ref: 'tag' });
   assert.match(validateDeclaredSource('https://user:secret@host.test/org/repo') ?? '', /passwords or access tokens/);
   assert.match(validateDeclaredSource('--evil') ?? '', /not a valid/);
   assert.equal(validateDeclaredSource('acme/catalog'), undefined);

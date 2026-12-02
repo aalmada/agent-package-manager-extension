@@ -136,6 +136,10 @@ export function redactArgs(args: readonly string[], command = false): string[] {
   });
 }
 
+export function redactApmCommand(args: readonly string[]): string {
+  return `apm ${redact(redactArgs(args).join(' '))}`;
+}
+
 export function safePayload(value: unknown): unknown {
   return JSON.parse(JSON.stringify(value, (key, entry: unknown) =>
     sensitiveName.test(key) && typeof entry === 'string' ? '[redacted]' :
