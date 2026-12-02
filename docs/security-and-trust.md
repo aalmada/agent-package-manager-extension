@@ -67,8 +67,8 @@ To allow HTTPS images, enable `apm.allowRemoteImages` in Settings on the host wh
 
 ## Credentials and privacy
 
-- Tokens are stored only in VS Code SecretStorage, never in settings, marketplace URLs, or project files. See [Private repositories](private-repositories.md).
+- Repository tokens added through the extension are stored in VS Code SecretStorage, not settings, marketplace URLs, or project files. See [Private repositories](private-repositories.md).
 - Tokens injected into APM are masked in the **APM** output channel and result documents.
 - Values you enter for package MCP servers are hidden as you type, and verbatim echoes are redacted from captured output.
-- The extension refuses URLs that contain credentials in package sources, marketplace sources, and the MCP registry setting.
+- The extension rejects HTTP userinfo, password-bearing userinfo, and recognized credential query parameters in package sources, marketplace sources, and the MCP registry setting. Keep all credentials out of URLs, including parameters the extension cannot recognize.
 - Package pages render README content through a sanitizer with a strict content security policy.

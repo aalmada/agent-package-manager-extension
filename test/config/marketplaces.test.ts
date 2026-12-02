@@ -46,12 +46,15 @@ test('marketplace entries accept the chat marketplace syntax plus APM name and m
 });
 
 test('marketplace sources and MCP settings reject URL credentials and unsafe registrations cannot be copied', () => {
-  for (const source of ['https://example-user@host.test/org/repo', 'named=HTTP://example-user@host.test/repo', 'ssh://git:example-value@host.test/repo']) {
+  for (const source of ['https://example-user@host.test/org/repo', 'named=HTTP://example-user@host.test/repo',
+    'ssh://git:example-value@host.test/repo', 'https://host.test/marketplace.json?api_key=synthetic-value']) {
     assert.throws(() => parseEntry(source), /passwords or access tokens/);
   }
   assert.equal(copyBlocked({ name: 'unsafe', source: 'https://example-user@host.test/org/repo' }), 'Its source contains credentials.');
+  assert.match(validateDeclaredSource('https://host.test/marketplace.json?api_key=synthetic-value') ?? '', /passwords or access tokens/);
   const registry = cliSettings.find(setting => setting.key === 'mcp-registry-url')!;
   assert.throws(() => normalize(registry, 'https://example-user@host.test/registry'), /Do not put credentials/);
+  assert.throws(() => normalize(registry, 'https://host.test/registry?api_key=synthetic-value'), /Do not put credentials/);
   assert.equal(normalize(registry, 'https://host.test/registry'), 'https://host.test/registry');
 });
 

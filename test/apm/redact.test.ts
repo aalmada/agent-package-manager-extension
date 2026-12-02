@@ -21,3 +21,19 @@ test('URL redaction covers token-only HTTP userinfo and passwords without hiding
     assert.equal(redact(source), source);
   }
 });
+
+test('credential query parameters and API key fields are rejected or redacted', () => {
+  for (const name of ['api_key', '%61pi%5Fkey', 'access_token', 'X-Amz-Signature', 'sig']) {
+    const url = `https://host.test/marketplace.json?${name}=synthetic-value&channel=stable`;
+    assert.equal(containsUrlCredentials(url), true, name);
+    assert.doesNotMatch(redact(url), /synthetic-value/);
+    assert.match(redact(url), /channel=stable/);
+  }
+  const publicUrl = 'https://host.test/marketplace.json?channel=stable';
+  assert.equal(containsUrlCredentials(publicUrl), false);
+  assert.equal(redact(publicUrl), publicUrl);
+  assert.deepEqual(safePayload({ env: { API_KEY: 'synthetic-value', ACCESS_KEY: 'synthetic-value', REGION: 'west' } }),
+    { env: { API_KEY: '[redacted]', ACCESS_KEY: '[redacted]', REGION: 'west' } });
+  assert.equal(redact('API_KEY=synthetic-value'), 'API_KEY=[redacted]');
+  assert.equal(redact('{"api_key":"synthetic-value"}'), '{"api_key":"[redacted]"}');
+});

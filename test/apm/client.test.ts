@@ -48,6 +48,7 @@ test('process runner answers APM variable prompts through the prompt handler', a
 test('process runner refuses URL credentials without starting the executable', async () => {
   const client = new ApmClient({ executable: process.execPath, cwd: process.cwd() });
   await assert.rejects(client.execute(['https://example-user@host.test/repo']), /Do not put credentials in URLs/);
+  await assert.rejects(client.execute(['https://host.test/repo?api_key=synthetic-value']), /Do not put credentials in URLs/);
 });
 test('marketplace registry reads both current and legacy shapes without writing', async () => {
   const home = await mkdtemp(join(tmpdir(), 'apm-registry-test-'));
