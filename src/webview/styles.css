@@ -148,6 +148,7 @@ button.badge.update-type[aria-pressed="false"] { font-weight: normal; }
 .gallery-filter-option input:checked + span { font-weight: 600; }
 .gallery-filter-option span { min-width: 0; }
 .gallery-workspace { display: flex; flex-direction: column; gap: 6px; margin-top: 8px; font-size: 12px; }
+.management-workspace { max-width: 360px; margin-top: 16px; }
 .gallery-main { min-height: 0; overflow-y: auto; background: var(--vscode-editor-background); border: 1px solid var(--vscode-widget-border, var(--vscode-panel-border, transparent)); border-radius: 6px; scrollbar-color: var(--vscode-scrollbarSlider-background) transparent; }
 .gallery-content { max-width: 820px; margin: 0 auto; padding: 28px 32px 40px; }
 .gallery-header { display: flex; align-items: flex-start; gap: 12px; }

@@ -19,7 +19,7 @@ Open the **MCP servers** section from any of these places:
 | Command Palette | Run **APM: Manage MCP Servers**. |
 | More APM Actions | Choose **Manage MCP Servers**. |
 
-The project group uses the selected workspace folder, or the first workspace folder while the global scope is selected. The page reads only local `apm.yml` and `apm.lock.yaml` files; it does not run APM or contact the registry. Changes require a trusted workspace.
+The project group uses the selected workspace folder, or the first workspace folder while the global scope is selected. In a multi-root workspace, use **Workspace folder** on this page to switch projects; changing folders refreshes package and marketplace data and may use the network. The MCP lists themselves read only local `apm.yml` and `apm.lock.yaml` files and do not query the MCP registry. Changes require a trusted workspace.
 
 ![Project and global MCP servers with compact action buttons](images/mcp-servers.png)
 

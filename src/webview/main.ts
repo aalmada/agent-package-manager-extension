@@ -550,8 +550,15 @@ function renderGallery() {
   else if (current === 'mcp') renderMcpServers(content);
   else renderGalleryList(content, current);
 }
-const marketplaceSend = (action: MarketplaceAction, scope?: MarketplaceScope, name?: string) =>
-  send({ type: 'marketplace', action, ...(scope ? { scope } : {}), ...(name ? { name } : {}) });
+function managementProjectKey() {
+  const project = state.scopes.find(scope => scope.kind === 'workspace' && scopeKey(scope) === state.scopeKey)
+    ?? state.scopes.find(scope => scope.kind === 'workspace');
+  return project && scopeKey(project);
+}
+const marketplaceSend = (action: MarketplaceAction, scope?: MarketplaceScope, name?: string) => {
+  const projectKey = scope === 'project' || (scope === 'user' && (action === 'copy' || action === 'add')) ? managementProjectKey() : undefined;
+  send({ type: 'marketplace', action, ...(scope ? { scope } : {}), ...(name ? { name } : {}), ...(projectKey ? { projectKey } : {}) });
+};
 function managementRow(kind: 'marketplace' | 'mcp', scope: MarketplaceScope | McpScope, name: string) {
   const node = el('li', kind === 'mcp' ? 'marketplace-row mcp-row' : 'marketplace-row');
   node.id = `${kind}-${scope}-${name}`;
@@ -649,6 +656,8 @@ function appendGalleryProgress(content: HTMLElement, label: string, management =
 function appendManagementHeader(content: HTMLElement, title: string, subtitle: string, controls: HTMLElement[], label: 'marketplaces' | 'MCP servers') {
   content.append(galleryHeader(title, subtitle, [...controls, galleryRefresh(`Refresh ${label}`, true)]));
   appendGalleryProgress(content, `Refreshing ${label}`, true);
+  const selector = workspaceSelector();
+  if (selector) { selector.classList.add('management-workspace'); content.append(selector); }
 }
 function labelledList(className: string, heading: HTMLElement) {
   const list = el('ul', className);
@@ -678,7 +687,11 @@ function manifestError(error: string) {
 function projectManagementEmpty(project: { label: string; manifest: boolean; error?: string } | undefined, kind: 'marketplaces' | 'MCP servers') {
   if (!project) return [el('p', 'empty', `Open a local workspace folder to declare project ${kind}.`)];
   if (project.error) return [manifestError(project.error)];
-  if (!project.manifest) return [el('p', 'empty', `${project.label} has no apm.yml yet.`), workflowButton('Initialize APM project', 'initialize')];
+  if (!project.manifest) {
+    const key = managementProjectKey();
+    return [el('p', 'empty', `${project.label} has no apm.yml yet.`),
+      button('Initialize APM project', () => send({ type: 'workflow', workflow: 'initialize', ...(key ? { scopeKey: key } : {}) }))];
+  }
   return [el('p', 'empty', `This project declares no ${kind}.`)];
 }
 function marketplaceGroup(content: HTMLElement, id: string, title: string, description: string, rows: HTMLElement[], empty: HTMLElement[], addScope?: MarketplaceScope) {
@@ -694,7 +707,7 @@ function renderMarketplaces(content: HTMLElement) {
     'Repository accounts: connect GitHub accounts, add repository tokens, manage approved hosts, or remove saved authentication.');
   appendManagementHeader(content, title, subtitle, [add, accounts], 'marketplaces');
   const config = state.marketplaceConfig;
-  if (!config) { content.append(el('p', 'empty', 'Loading marketplaces…')); return; }
+  if (!config) { content.append(el('p', 'empty', state.busy ? 'Loading marketplaces…' : 'Could not load marketplaces. Refresh or review APM Output.')); return; }
   const project = config.project;
   if (!project) {
     marketplaceGroup(content, 'project', 'Project marketplaces', 'Declared in the root apm.yml of a workspace folder and shared with everyone who uses the project.', [],
@@ -710,8 +723,10 @@ function renderMarketplaces(content: HTMLElement) {
     config.userError ? [] : config.user.map(row => marketplaceRow('user', row, projectAvailable)),
     [el('p', config.userError ? 'empty error' : 'empty', config.userError ? `Could not read registered marketplaces: ${config.userError}` : 'No user marketplaces registered.')], 'user');
 }
-const mcpSend = (action: McpAction, scope?: McpScope, name?: string) =>
-  send({ type: 'mcp', action, ...(scope ? { scope } : {}), ...(name ? { name } : {}) });
+const mcpSend = (action: McpAction, scope?: McpScope, name?: string) => {
+  const projectKey = scope === 'project' ? managementProjectKey() : undefined;
+  send({ type: 'mcp', action, ...(scope ? { scope } : {}), ...(name ? { name } : {}), ...(projectKey ? { projectKey } : {}) });
+};
 const mcpOrigins: Record<McpServerRow['origin'], [string, string]> = {
   registry: ['Registry', 'Resolved from the configured MCP registry.'],
   customRegistry: ['Custom registry', 'Resolved from a registry declared in apm.yml.'],
@@ -775,7 +790,7 @@ function renderMcpServers(content: HTMLElement) {
     managementControl('mcp-registry', 'MCP registry settings', 'settings', () => mcpSend('registry'), 'MCP registry settings: choose the registry APM queries.')
   ], 'MCP servers');
   const config = state.mcpConfig;
-  if (!config) { content.append(el('p', 'empty', 'Loading MCP servers…')); return; }
+  if (!config) { content.append(el('p', 'empty', state.busy ? 'Loading MCP servers…' : 'Could not load MCP servers. Refresh or review APM Output.')); return; }
   const project = config.project;
   if (!project) {
     mcpGroup(content, 'project', 'Project MCP servers', 'Declared in the root apm.yml of a workspace folder and shared with everyone who uses the project.', undefined,
@@ -1072,6 +1087,21 @@ function galleryFilterGroup(title: string, key: 'sort' | 'scope' | 'marketplace'
   }
   return group;
 }
+function workspaceSelector() {
+  const folders = state.scopes.filter(scope => scope.kind === 'workspace');
+  if (folders.length < 2) return undefined;
+  const label = el('label', 'gallery-workspace');
+  label.append(el('span', '', 'Workspace folder'));
+  const select = el('select'); select.id = 'gallery-workspace';
+  select.append(...folders.map(folder => new Option(
+    folders.some(other => other !== folder && other.label === folder.label) ? `${folder.label} (${folder.path})` : folder.label, scopeKey(folder))));
+  select.value = scopeKey(folders.find(folder => scopeKey(folder) === state.scopeKey) ?? folders[0]);
+  select.disabled = state.busy;
+  select.title = 'Changing the workspace folder refreshes packages and marketplaces and may use the network.';
+  select.addEventListener('change', () => send({ type: 'scope', key: select.value }));
+  label.append(select);
+  return label;
+}
 function galleryFilterPanel(section: GallerySection) {
   const panel = el('aside', 'gallery-filters');
   panel.setAttribute('aria-label', 'Package filters');
@@ -1089,16 +1119,8 @@ function galleryFilterPanel(section: GallerySection) {
     { label: 'Workspace', value: 'workspace', disabled: !folders.length },
     { label: 'Global', value: 'global', disabled: !state.scopes.some(scope => scope.kind === 'global') }
   ], tokens.scope);
-  if (folders.length > 1) {
-    const label = el('label', 'gallery-workspace');
-    label.append(el('span', '', 'Workspace folder'));
-    const select = el('select'); select.id = 'gallery-workspace';
-    select.append(...folders.map(folder => new Option(folder.label, scopeKey(folder))));
-    select.value = scopeKey(folders.find(folder => scopeKey(folder) === state.scopeKey) ?? folders[0]);
-    select.disabled = state.busy;
-    select.addEventListener('change', () => send({ type: 'scope', key: select.value }));
-    label.append(select); scope.append(label);
-  }
+  const workspace = workspaceSelector();
+  if (workspace) scope.append(workspace);
   panel.append(scope);
   const names = [...new Set(state.marketplaces.map(marketplace => marketplace.name))].sort((a, b) => a.localeCompare(b));
   if (tokens.marketplace && !names.includes(tokens.marketplace)) names.push(tokens.marketplace);

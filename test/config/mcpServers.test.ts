@@ -147,12 +147,14 @@ test('MCP inputs are tokenized and validated before reaching APM', () => {
 });
 
 test('MCP webview messages require a valid action, scope, and server name', () => {
-  assert.deepEqual(parseMessage({ type: 'mcp', action: 'remove', scope: 'project', name: 'io.github.example/server' }),
-    { type: 'mcp', action: 'remove', scope: 'project', name: 'io.github.example/server' });
+  assert.deepEqual(parseMessage({ type: 'mcp', action: 'remove', scope: 'project', name: 'io.github.example/server', projectKey: 'workspace:/project' }),
+    { type: 'mcp', action: 'remove', scope: 'project', name: 'io.github.example/server', projectKey: 'workspace:/project' });
   assert.deepEqual(parseMessage({ type: 'mcp', action: 'add' }), { type: 'mcp', action: 'add' });
   assert.deepEqual(parseMessage({ type: 'mcpServers' }), { type: 'mcpServers' });
   for (const message of [
     { type: 'mcp', action: 'run' },
+    { type: 'mcp', action: 'install', scope: 'project' },
+    { type: 'mcp', action: 'add', scope: 'project', projectKey: 123 },
     { type: 'mcp', action: 'remove', scope: 'project' },
     { type: 'mcp', action: 'reveal', scope: 'other', name: 'a' },
     { type: 'mcp', action: 'details', scope: 'global', name: '-rf' },

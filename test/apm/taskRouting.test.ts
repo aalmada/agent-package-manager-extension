@@ -1604,6 +1604,45 @@ test('MCP commands delegate to the manager and run mutations serialized with pro
   assert.equal(untrusted.argv.length, 0);
 });
 
+test('management page actions reject stale projects and scoped initialization keeps its destination', async () => {
+  const host = harness();
+  Reflect.set(host.extension, 'scope', () => host.extension.state.scopes.find(scope =>
+    `${scope.kind}:${scope.path}` === host.extension.state.scopeKey));
+  const mcp: unknown[][] = [], marketplaces: unknown[][] = [], workflows: unknown[][] = [];
+  Reflect.set(host.extension, 'mcpManager', { run: async (...args: unknown[]) => { mcp.push(args); } });
+  Reflect.set(host.extension, 'marketplaceManager', { run: async (...args: unknown[]) => { marketplaces.push(args); } });
+  Reflect.set(host.extension, 'workflow', async (...args: unknown[]) => { workflows.push(args); });
+  const panel: Panel = { mode: 'gallery', gallery: true, extra: {} };
+  const mcpAction = parseMessage({ type: 'mcp', action: 'install', scope: 'project', projectKey: 'workspace:/project' });
+  const copy = parseMessage({ type: 'marketplace', action: 'copy', scope: 'user', name: 'team', projectKey: 'workspace:/project' });
+  await host.extension.handle(mcpAction, panel);
+  await host.extension.handle(copy, panel);
+  assert.equal(mcp.length, 1);
+  assert.equal(marketplaces.length, 1);
+
+  host.extension.state.mcpConfig = { global: { label: 'Global', manifest: false, servers: [] } };
+  host.extension.state.marketplaceConfig = { user: [] };
+  await host.extension.handle({ type: 'scope', key: 'workspace:/other' }, panel);
+  assert.equal(host.extension.state.mcpConfig, undefined);
+  assert.equal(host.extension.state.marketplaceConfig, undefined);
+  await assert.rejects(host.extension.handle(mcpAction, panel), /selected project changed/i);
+  await assert.rejects(host.extension.handle(copy, panel), /selected project changed/i);
+  assert.equal(mcp.length, 1);
+  assert.equal(marketplaces.length, 1);
+
+  await host.extension.handle(parseMessage({ type: 'workflow', workflow: 'initialize', scopeKey: 'workspace:/project' }), panel);
+  assert.equal((workflows[0][2] as Scope).path, '/project');
+  await assert.rejects(host.extension.handle({ type: 'workflow', workflow: 'initialize', scopeKey: 'workspace:/closed' }, panel), /no longer open/);
+  assert.throws(() => parseMessage({ type: 'workflow', workflow: 'initialize', scopeKey: 123 }));
+
+  host.extension.state.mcpConfig = { global: { label: 'Global', manifest: false, servers: [] } };
+  host.extension.state.marketplaceConfig = { user: [] };
+  host.vscode.workspace.workspaceFolders.splice(0, 1);
+  Reflect.get(host.extension, 'rebuildScopes').call(host.extension);
+  assert.equal(host.extension.state.mcpConfig, undefined);
+  assert.equal(host.extension.state.marketplaceConfig, undefined);
+});
+
 test('dependency restore selects and captures an initialized destination and reports output', async () => {
   const root = await mkdtemp(join(tmpdir(), 'apm-restore-'));
   const global = join(root, '.apm');

@@ -132,11 +132,13 @@ test('webview protocol accepts scoped marketplace actions and rejects removed pa
   assert.throws(() => parseMessage({ type: 'removeMarketplace', name: 'x' }));
   assert.deepEqual(parseMessage({ type: 'marketplaces' }), { type: 'marketplaces' });
   assert.deepEqual(parseMessage({ type: 'marketplace', action: 'add' }), { type: 'marketplace', action: 'add' });
-  assert.deepEqual(parseMessage({ type: 'marketplace', action: 'copy', scope: 'user', name: 'team.catalog' }),
-    { type: 'marketplace', action: 'copy', scope: 'user', name: 'team.catalog' });
+  assert.deepEqual(parseMessage({ type: 'marketplace', action: 'copy', scope: 'user', name: 'team.catalog', projectKey: 'workspace:/project' }),
+    { type: 'marketplace', action: 'copy', scope: 'user', name: 'team.catalog', projectKey: 'workspace:/project' });
   assert.deepEqual(parseMessage({ type: 'marketplace', action: 'accounts' }), { type: 'marketplace', action: 'accounts' });
-  assert.deepEqual(parseMessage({ type: 'marketplace', action: 'checkAccess', scope: 'project', name: 'team' }),
-    { type: 'marketplace', action: 'checkAccess', scope: 'project', name: 'team' });
+  assert.deepEqual(parseMessage({ type: 'marketplace', action: 'checkAccess', scope: 'project', name: 'team', projectKey: 'workspace:/project' }),
+    { type: 'marketplace', action: 'checkAccess', scope: 'project', name: 'team', projectKey: 'workspace:/project' });
+  assert.throws(() => parseMessage({ type: 'marketplace', action: 'copy', scope: 'user', name: 'team' }));
+  assert.throws(() => parseMessage({ type: 'marketplace', action: 'add', scope: 'project', projectKey: 123 }));
   assert.throws(() => parseMessage({ type: 'marketplace', action: 'checkAccess', name: 'team' }));
   assert.throws(() => parseMessage({ type: 'marketplace', action: 'auth', scope: 'project' }));
   assert.throws(() => parseMessage({ type: 'marketplace', action: 'remove', scope: 'user' }));

@@ -47,7 +47,10 @@ test('marketplace icon actions keep details readable and accessible at narrow wi
   await page.addScriptTag({ path: 'dist/webview.js' });
   const state: State = {
     mode: 'gallery', gallery: true, trusted: true, busy: false, version: '0.39.2', errors: [],
-    scopes: [{ kind: 'workspace', label: 'project', path: '/project' }], scopeKey: 'workspace:/project',
+    scopes: [
+      { kind: 'workspace', label: 'project', path: '/project' },
+      { kind: 'workspace', label: 'other project', path: '/other' }
+    ], scopeKey: 'workspace:/project',
     commands: descriptors, availableCommands: [], marketplaces: [], catalog: [], installed: [],
     marketplaceConfig: {
       project: { label: 'project', manifest: true, entries: [{
@@ -62,6 +65,11 @@ test('marketplace icon actions keep details readable and accessible at narrow wi
   };
   await postMessage(page, { type: 'state', state });
   await page.locator('#gallery-nav-marketplaces').click();
+  const workspace = page.getByLabel('Workspace folder');
+  await expect(workspace).toHaveValue('workspace:/project');
+  await workspace.selectOption('workspace:/other');
+  await expect(page.locator('html')).toHaveAttribute('data-last-message', '{"type":"scope","key":"workspace:/other"}');
+  await workspace.selectOption('workspace:/project');
   const project = page.locator('#marketplace-project-intelligentium');
   const controls = project.locator('.marketplace-actions button');
   await expect(controls).toHaveCount(6);
@@ -105,7 +113,7 @@ test('marketplace icon actions keep details readable and accessible at narrow wi
   await expect(project.getByRole('button', { name: 'Copy intelligentium to user marketplaces' })).toBeFocused();
   await expect(tooltip).toHaveText('Copy to user');
   await page.keyboard.press('Enter');
-  await expect(page.locator('html')).toHaveAttribute('data-last-message', '{"type":"marketplace","action":"copy","scope":"project","name":"intelligentium"}');
+  await expect(page.locator('html')).toHaveAttribute('data-last-message', '{"type":"marketplace","action":"copy","scope":"project","name":"intelligentium","projectKey":"workspace:/project"}');
   const blocked = page.getByRole('button', { name: 'Copy team to project' });
   await expect(blocked).toBeDisabled();
   await blocked.hover();
@@ -122,12 +130,25 @@ test('marketplace icon actions keep details readable and accessible at narrow wi
 
   await page.setViewportSize({ width: 340, height: 800 });
   await page.locator('#gallery-main').evaluate(element => { element.scrollTop = 0; });
+  await expect(workspace).toBeVisible();
   await page.screenshot({ path: testInfo.outputPath('marketplace-icons-narrow.png') });
   await expect(page.getByText('GitHub repository: https://github.com/org/team')).toBeVisible();
   await expect(page.getByText('Last access check: account: Example (2026-01-01T12:00:00.000Z)')).toBeVisible();
   await page.getByRole('button', { name: 'Check repository access for team' }).click();
   await expect(page.locator('html')).toHaveAttribute('data-last-message', '{"type":"marketplace","action":"checkAccess","scope":"user","name":"team"}');
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+  expect(await page.locator('#gallery-main').evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
+
+  state.mcpConfig = {
+    project: { label: 'project', manifest: true, servers: [] },
+    global: { label: 'Global (user)', manifest: false, servers: [] }
+  };
+  await postMessage(page, { type: 'state', state });
+  await page.locator('#gallery-nav-mcp').click();
+  await expect(page.getByLabel('Workspace folder')).toBeVisible();
+  await page.getByRole('button', { name: 'Install declared project MCP servers' }).click();
+  await expect(page.locator('html')).toHaveAttribute('data-last-message', '{"type":"mcp","action":"install","scope":"project","projectKey":"workspace:/project"}');
+  await page.screenshot({ path: testInfo.outputPath('mcp-multi-root-narrow.png') });
   expect(await page.locator('#gallery-main').evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
 });
 

@@ -237,6 +237,7 @@ class ApmExtension implements vscode.Disposable {
       { kind: 'global', path: join(homedir(), '.apm'), label: 'Global (user)' }
     ];
     this.state.scopeKey = this.state.scopes.some(s => scopeKey(s) === previous) ? previous! : scopeKey(this.state.scopes[0]);
+    this.state.marketplaceConfig = undefined; this.state.mcpConfig = undefined;
   }
   /** Reads MCP declarations and lockfile records locally; it never runs APM. */
   private async describeMcpConfig(): Promise<McpConfig> {
@@ -1468,6 +1469,12 @@ class ApmExtension implements vscode.Disposable {
       throw new Error('The original project is no longer open. Reopen it and retry.');
     }
   }
+  private assertManagementProject(key?: string) {
+    if (key === undefined) return;
+    const project = this.marketplaceProject();
+    if (!project || scopeKey(project) !== key) throw new Error('The selected project changed. Refresh and retry this action.');
+    this.assertMutationScope(project);
+  }
   /** Runs a confirmed APM mutation outside a page, asking for values APM requests, then refreshes the changed scope. */
   private async executeMutation(scope: Scope, title: string, args: string[], requireManifest = false): Promise<ExecutionResult> {
     this.requireTrust();
@@ -1642,6 +1649,7 @@ class ApmExtension implements vscode.Disposable {
     this.epoch++; this.refreshController?.abort(); if (this.refreshing) this.refreshAgain = true;
     this.state.scopeKey = key; this.state.catalog = []; this.state.installed = []; this.state.checkedAt = undefined;
     this.state.projectPresent = undefined;
+    this.state.marketplaceConfig = undefined; this.state.mcpConfig = undefined;
     if (this.sidebar) this.sidebar.extra.targets = undefined;
     await this.context.workspaceState.update('scopeKey', key);
     this.updateFilterContext();
@@ -1797,7 +1805,12 @@ class ApmExtension implements vscode.Disposable {
         break;
       }
       case 'chooseScope': await this.chooseAnyScope(); break;
-      case 'workflow': await this.workflow(message.workflow, undefined, { ...this.scope(context) }); break;
+      case 'workflow': {
+        const scope = message.scopeKey === undefined ? this.scope(context) : this.state.scopes.find(candidate => scopeKey(candidate) === message.scopeKey);
+        if (!scope) throw new Error('This project is no longer open. Refresh and retry.');
+        this.assertMutationScope(scope);
+        await this.workflow(message.workflow, undefined, { ...scope }); break;
+      }
       case 'targets': await this.showTargets(context); break;
       case 'configureTargets': await this.configureTargets(context); break;
       case 'openTarget': await this.openTarget(message.target, context); break;
@@ -1819,8 +1832,8 @@ class ApmExtension implements vscode.Disposable {
       case 'updateAll': await this.updateAll(context, message.scopeKey); break;
       case 'marketplaces': await this.openPackageBrowser('marketplaces'); break;
       case 'mcpServers': await this.openPackageBrowser('mcp'); break;
-      case 'mcp': await this.mcpManager.run(message.action, message.scope, message.name); break;
-      case 'marketplace': await this.marketplaceManager.run(message.action, message.scope, message.name); break;
+      case 'mcp': this.assertManagementProject(message.projectKey); await this.mcpManager.run(message.action, message.scope, message.name); break;
+      case 'marketplace': this.assertManagementProject(message.projectKey); await this.marketplaceManager.run(message.action, message.scope, message.name); break;
       case 'setup': await this.setup(); break;
       case 'output': this.output.show(); break;
       case 'trust': await vscode.commands.executeCommand('workbench.trust.manage'); break;
