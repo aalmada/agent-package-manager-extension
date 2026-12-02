@@ -105,8 +105,17 @@ const commandStringSwitch = /^(?:-c|-lc|-ec|-e|--eval|--command|--encodedcommand
 // Common flags that take no value, so the next argument (such as a package name) stays readable.
 const booleanFlag = /^(?:-[yqvit]+|--(?:yes|quiet|verbose|interactive|tty|rm|init|offline|no-install|prefer-offline|debug|help|version))$/i;
 
+// APM options whose values carry a readable key followed by a secret, such as `--env KEY=value` or `--header "Name: value"`.
+const keyedOption: Record<string, string> = { '--env': '=', '--header': ':' };
+
+function maskKeyed(value: string, separator: string): string {
+  const split = value.indexOf(separator);
+  return split === -1 ? value : `${value.slice(0, split + 1)}${separator === ':' ? ' ' : ''}[redacted]`;
+}
+
 /**
- * Masks option values in an argument vector. Before `--`, only sensitive options such as `--api-key value` are masked.
+ * Masks option values in an argument vector. Before `--`, only sensitive options such as `--api-key value` and the values
+ * of `--env KEY=value` and `--header "Name: value"` are masked.
  * A server command (after `--`, or with `command`) can use any option name for a secret, so every option value is masked
  * there except after known boolean flags; wrapped command strings such as `sh -c "..."` are masked option by option.
  */
@@ -116,8 +125,10 @@ export function redactArgs(args: readonly string[], command = false): string[] {
   return args.map((arg, index) => {
     if (!strict && arg === '--') { strict = true; return arg; }
     const assigned = /^(--?[^=\s]+)=(.+)$/.exec(arg);
+    if (!strict && assigned && keyedOption[assigned[1]]) return `${assigned[1]}=${maskKeyed(assigned[2], keyedOption[assigned[1]])}`;
     if (assigned && (strict || sensitiveName.test(assigned[1]))) return `${assigned[1]}=[redacted]`;
     const before = index ? args[index - 1] : '';
+    if (!strict && keyedOption[before]) return maskKeyed(arg, keyedOption[before]);
     const previous = option.exec(before);
     if (previous && sensitiveName.test(previous[1])) return '[redacted]';
     if (commandStringSwitch.test(before) && (!strict || /\s/.test(arg))) return redactEmbedded(arg);

@@ -100,6 +100,13 @@ test('direct stdio commands redact values of any option name', () => {
     ['install', '--mcp', 'srv', '--transport', 'stdio', '--', 'npx', '-y', 'srv', '-k', '[redacted]', '--x=[redacted]']);
 });
 
+test('APM --env and --header values are redacted while keeping their names', () => {
+  assert.deepEqual(redactArgs(['install', '--mcp', 'srv', '--env', 'DB_URL=opaque-a', '--env=SLACK=opaque-b', '--env', 'PASSTHROUGH',
+    '--header', 'X-Api: opaque-c', '--header=Cookie:opaque-d', '--url', 'https://example.com/mcp']),
+  ['install', '--mcp', 'srv', '--env', 'DB_URL=[redacted]', '--env=SLACK=[redacted]', '--env', 'PASSTHROUGH',
+    '--header', 'X-Api: [redacted]', '--header=Cookie: [redacted]', '--url', 'https://example.com/mcp']);
+});
+
 test('MCP server offsets point at the declaration', () => {
   const offset = declaredMcpServerOffset(manifest, 'fetch');
   assert.equal(manifest.slice(offset, offset! + 'name: fetch'.length), 'name: fetch');

@@ -1236,7 +1236,7 @@ class ApmExtension implements vscode.Disposable {
     const context: PanelContext = { mode: 'native', scope: capturedScope, controller, extra: {} };
     this.nativeOperations.add(context);
     try {
-      this.output.appendLine(`\n$ apm ${redact(args.join(' '))} (${capturedScope.label})`);
+      this.output.appendLine(`\n$ apm ${redact(redactArgs(args).join(' '))} (${capturedScope.label})`);
       const result = await vscode.window.withProgress({
         location: vscode.ProgressLocation.Notification, title, cancellable: true
       }, async (_progress, cancellation) => {
@@ -2060,7 +2060,7 @@ class ApmExtension implements vscode.Disposable {
       if (descriptor.options.some(o => o.name === '--yes') && await client.supports(descriptor.command, ['--yes'])) argv = buildCommandArguments(descriptor, args, { ...options, '--yes': true });
     }
     const controller = context.controller ?? new AbortController();
-    const command = `apm ${redact(argv.join(' '))}`;
+    const command = `apm ${redact(redactArgs(argv).join(' '))}`;
     if (preview) {
       const applyOptions = { ...options };
       delete applyOptions['--dry-run'];
@@ -2248,7 +2248,7 @@ class ApmExtension implements vscode.Disposable {
         context.extra.busy = true; context.extra.result = undefined; this.send(context);
         try {
           const ticket = descriptor.id === 'audit' && options['--format'] === 'json' ? this.diagnostics.begin(scope.path) : undefined;
-          this.output.appendLine(`\n$ apm ${redact(args.join(' '))} (${scope.label})`);
+          this.output.appendLine(`\n$ apm ${redact(redactArgs(args).join(' '))} (${scope.label})`);
           const result = await vscode.window.withProgress({ location: context.webview ? vscode.ProgressLocation.Window : vscode.ProgressLocation.Notification, title: descriptor.label, cancellable: true }, async (_progress, cancellation) => {
             const subscription = cancellation.onCancellationRequested(() => controller.abort());
             try { return await client.execute(args, { signal: controller.signal, timeoutMs: 30 * 60_000,
@@ -2261,7 +2261,7 @@ class ApmExtension implements vscode.Disposable {
             if (!audit) throw new Error('Unrecognized APM JSON audit report. Review APM Output.');
             if (result.exitCode !== 0) audit.passed = false;
             await this.publishAudit(context, scope, audit, ticket);
-            context.extra.actionResult = { action: 'audit', title: 'Workspace audit', command: `apm ${redact(args.join(' '))}`,
+            context.extra.actionResult = { action: 'audit', title: 'Workspace audit', command: `apm ${redact(redactArgs(args).join(' '))}`,
               status: audit.passed ? 'success' : 'failed', audit, exitCode: result.exitCode, summary: audit.stale ? 'Files changed or a newer audit started. Run the audit again.' : audit.coverage?.complete === false ? 'Audit coverage is incomplete.' : `${audit.findings.length} findings.` };
           }
           if (result.exitCode !== 0) context.extra.error = `APM exited with code ${result.exitCode}. Review the result; diagnostic commands can report findings through a nonzero exit status.`;
