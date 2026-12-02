@@ -157,7 +157,8 @@ export function removeDeclaredMcpServer(source: string, name: string): string {
   const found = find(document, name);
   if (!found) throw new Error(`apm.yml does not declare MCP server "${name}".`);
   const { section, list, index } = found;
-  const expected: unknown = document.toJS();
+  // toJS shares aliased nodes; a deep copy lets verification detect edits that change other references to an anchor.
+  const expected: unknown = JSON.parse(JSON.stringify(document.toJS()));
   if (!record(expected) || !record(expected[section]) || !Array.isArray(expected[section].mcp)) throw new Error(unsafeEdit);
   (expected[section].mcp as unknown[]).splice(index, 1);
   const item = list.items[index];

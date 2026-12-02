@@ -77,6 +77,8 @@ test('removing an MCP server preserves comments and the rest of the manifest', (
   assert.equal(removeDeclaredMcpServer(only, 'fetch'), 'name: demo\ndependencies:\n  mcp: []\n  apm: [acme/tools]\n');
   assert.equal(removeDeclaredMcpServer('dependencies:\r\n  mcp: [a, b]\r\n', 'a'), 'dependencies:\r\n  mcp: [b]\r\n');
   assert.throws(() => removeDeclaredMcpServer(manifest, 'missing'), /does not declare/);
+  const shared = 'dependencies:\n  mcp: &shared\n    - a\n    - b\ndevDependencies:\n  mcp: *shared\n';
+  assert.throws(() => removeDeclaredMcpServer(shared, 'a'), /Cannot safely change/);
 });
 
 test('MCP server offsets point at the declaration', () => {
