@@ -74,6 +74,7 @@ function harness(options: { failStart?: boolean; finishDuringStart?: boolean; tr
   errorChoice?: string; errorWait?: Promise<void>;
   inputs?: (string | undefined)[]; picks?: (number | number[] | undefined)[]; scriptsEnabled?: boolean; token?: string;
   installed?: PackageItem[];
+  catalog?: PackageItem[];
   marketplaces?: Marketplace[];
   tasks?: { definition: { workflow: string; script?: string }; scope: { uri: { fsPath: string } } }[];
   output?: (args: string[]) => { stdout: string; stderr: string; exitCode: number };
@@ -89,7 +90,7 @@ function harness(options: { failStart?: boolean; finishDuringStart?: boolean; tr
   const progressLocations: unknown[] = [];
   const pickers: { title: string }[] = [];
   const prompts: string[] = [], notices: string[] = [], previews: { title: string; content: string }[] = [], opened: string[] = [], commands: string[] = [];
-  const choices: { title: string; labels: string[] }[] = [];
+  const choices: { title: string; labels: string[]; details: (string | undefined)[] }[] = [];
   const executionScopes: (Scope | undefined)[] = [];
   const contexts = new Map<string, unknown>();
   const saved = new Map<string, unknown>();
@@ -137,8 +138,8 @@ function harness(options: { failStart?: boolean; finishDuringStart?: boolean; tr
         prompts.push(input.title);
         return options.savePath ? { scheme: 'file', fsPath: options.savePath } : undefined;
       },
-      showQuickPick: async (items: { label?: string }[], input: { title: string }) => {
-        prompts.push(input.title); choices.push({ title: input.title, labels: Array.from(items, item => item.label ?? '') });
+      showQuickPick: async (items: { label?: string; detail?: string }[], input: { title: string }) => {
+        prompts.push(input.title); choices.push({ title: input.title, labels: Array.from(items, item => item.label ?? ''), details: Array.from(items, item => item.detail) });
         const index = picks.shift(); return Array.isArray(index) ? index.map(i => items[i]) : index === undefined ? undefined : items[index];
       },
       showInformationMessage: async (message: string, ...actions: unknown[]) => {
@@ -213,7 +214,10 @@ function harness(options: { failStart?: boolean; finishDuringStart?: boolean; tr
     requireTrust: () => { if (options.trusted === false) throw new Error('Trust this workspace'); },
     scope: (panel?: Panel) => panel?.scope ?? options.scope ?? ({ kind: 'workspace', label: 'project', path: root }),
     client: (scope?: Scope) => ({
+      home: '/home/test',
       supports: async () => true,
+      getMarketplaces: async () => options.marketplaces ?? [],
+      getCatalog: async () => ({ items: options.catalog ?? [], errors: [] }),
       getInstalled: async () => options.installed ?? [],
       execute: async (args: string[], execution?: { inputLines?: readonly string[] }) => {
         argv.push(args); executionInputs.push(execution?.inputLines); executionScopes.push(scope);
@@ -1910,11 +1914,75 @@ test('without a manifest installation defaults to global and does not initialize
   } finally { await rm(root, { recursive: true, force: true }); }
 });
 
+test('install choices and package previews resolve the destination marketplace across scopes', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'apm-install-project-'));
+  const other = await mkdtemp(join(tmpdir(), 'apm-install-other-'));
+  const userSource = 'https://github.com/acme/user';
+  const projectSource = 'https://github.com/acme/project';
+  const otherSource = 'https://github.com/acme/other';
+  const entry = (source: string): PackageItem => ({
+    id: 'shared::sample', name: 'sample', marketplace: 'shared', version: '1', installed: false,
+    description: source === userSource ? 'User catalog' : source === projectSource ? 'Project catalog' : 'Other project catalog',
+    sourceIdentity: source, metadata: { installExpression: 'sample@shared' }
+  });
+  try {
+    await writeFile(join(root, 'apm.yml'), `marketplaces:\n  - name: shared\n    source: ${projectSource}\n`);
+    await writeFile(join(other, 'apm.yml'), `marketplaces:\n  - name: shared\n    source: ${otherSource}\n`);
+    const setup = (picks: number[], missing = false) => {
+      const host = harness({ root, picks });
+      host.extension.state.scopes[1] = { kind: 'workspace', label: 'other', path: other };
+      host.extension.state.catalog = [entry(projectSource)];
+      const originalClient = Reflect.get(host.extension, 'client') as (scope?: Scope) => object;
+      Reflect.set(host.extension, 'client', (scope: Scope) => ({
+        ...originalClient(scope), home: root,
+        getMarketplaces: async () => [{ name: 'shared', source: userSource }],
+        getCatalog: async ([marketplace]: Marketplace[]) => ({
+          items: missing && marketplace.source === userSource ? [] : [entry(marketplace.source)], errors: []
+        })
+      }));
+      return host;
+    };
+
+    for (const [destination, description] of [[2, 'User catalog'], [1, 'Other project catalog']] as const) {
+      const host = setup([destination, 1]);
+      await host.extension.installPackage();
+      assert.equal(host.choices[1].details[1], description);
+      assert.equal(host.executionScopes[0]?.path, destination === 1 ? other : '/home/test/.apm');
+      assert.deepEqual(Array.from(host.argv[0]), destination === 1 ? ['install', 'sample@shared'] : ['install', '--global', 'sample@shared']);
+    }
+
+    for (const [destination, description] of [[2, 'User catalog'], [1, 'Other project catalog']] as const) {
+      const host = setup([destination]);
+      host.panel.mode = 'details';
+      host.panel.scope = host.extension.state.scopes[0];
+      host.panel.item = entry(projectSource);
+      let displayed = '';
+      Reflect.set(host.extension, 'loadDetails', async (panel: Panel) => { displayed = panel.item?.description ?? ''; });
+      await host.extension.packageAction('previewInstall', host.panel);
+      assert.equal(displayed, description);
+      await host.extension.packageAction('applyPreview', host.panel);
+      const flags = destination === 2 ? ['--global'] : [];
+      assert.deepEqual(Array.from(host.argv[0]), ['install', '--dry-run', ...flags, 'sample@shared']);
+      assert.deepEqual(Array.from(host.argv[1]), ['install', ...flags, 'sample@shared']);
+      assert.equal(host.executionScopes[1]?.path, destination === 1 ? other : '/home/test/.apm');
+      assert.equal(host.prompts.length, 1);
+    }
+
+    const missing = setup([2], true);
+    missing.panel.mode = 'details';
+    missing.panel.scope = missing.extension.state.scopes[0];
+    missing.panel.item = entry(projectSource);
+    await assert.rejects(missing.extension.packageAction('previewInstall', missing.panel), /not available in Global/);
+    assert.equal(missing.argv.length, 0);
+  } finally { await rm(root, { recursive: true, force: true }); await rm(other, { recursive: true, force: true }); }
+});
+
 test('package install previews choose a destination but applying and uninstalling never switch scopes', async () => {
   const root = await mkdtemp(join(tmpdir(), 'apm-preview-scopes-'));
   try {
     await writeFile(join(root, 'apm.yml'), 'name: project\n');
-    const host = harness({ root, picks: [1] });
+    const host = harness({ root, picks: [1], marketplaces: [{ name: 'one', source: 'org/one' }],
+      catalog: [{ id: 'one::sample', name: 'sample', marketplace: 'one', version: '1', installed: false }] });
     host.panel.mode = 'details';
     host.panel.panel = {};
     host.panel.item = { id: 'one::sample', name: 'sample', marketplace: 'one', version: '1', installed: false };

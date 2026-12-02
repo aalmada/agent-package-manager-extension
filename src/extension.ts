@@ -63,6 +63,7 @@ interface PanelContext {
   gallery?: boolean;
   panel?: vscode.WebviewPanel;
   scope?: Scope;
+  marketplaces?: Marketplace[];
   item?: PackageItem;
   controller?: AbortController;
   detailsController?: AbortController;
@@ -493,7 +494,7 @@ class ApmExtension implements vscode.Disposable {
     return probe;
   }
   private async refreshCatalog(client: ApmClient, marketplaces: Marketplace[],
-    onProgress?: (result: CatalogResult, marketplace: Marketplace, issues: string[]) => void) {
+    onProgress?: (result: CatalogResult, marketplace: Marketplace, issues: string[]) => void, prune = true) {
     const results = new Map<string, CatalogResult>(), keys = new Set<string>();
     const names = new Set<string>(), duplicates = new Set<string>();
     const pending: { marketplace: Marketplace; key: string }[] = [];
@@ -564,7 +565,7 @@ class ApmExtension implements vscode.Disposable {
       if (epoch === this.epoch) this.catalogSnapshots.set(key, { at, ...result });
       publish(marketplace, result);
     }
-    if (epoch === this.epoch) for (const key of this.catalogSnapshots.keys()) if (!keys.has(key)) this.catalogSnapshots.delete(key);
+    if (prune && epoch === this.epoch) for (const key of this.catalogSnapshots.keys()) if (!keys.has(key)) this.catalogSnapshots.delete(key);
     return collect();
   }
   private async refreshUpdates(client: ApmClient, scope: Scope, installed: PackageItem[], previous: PackageItem[]) {
@@ -1307,9 +1308,10 @@ class ApmExtension implements vscode.Disposable {
   async installPackage(capturedScope?: Scope, preview = false) {
     const scope = await this.installScope(capturedScope);
     if (!scope) return;
+    const catalog = await this.installCatalog(scope);
     const choices = [
       { label: '$(edit) Enter plugin or package source...', description: 'Repository or direct source', item: undefined as PackageItem | undefined },
-      ...this.state.catalog.map(item => ({ label: item.name, description: item.marketplace ?? item.source, detail: item.description, item }))
+      ...catalog.items.map(item => ({ label: item.name, description: item.marketplace ?? item.source, detail: item.description, item }))
     ];
     const picked = await vscode.window.showQuickPick(choices, { title: preview ? 'Preview package installation' : 'Install APM package',
       placeHolder: `Choose a package for ${scope.label}`, matchOnDescription: true, matchOnDetail: true });
@@ -1323,7 +1325,7 @@ class ApmExtension implements vscode.Disposable {
       if (source === undefined) return;
       item = { id: source, name: source, source, marketplace: '', version: '', installed: false };
     }
-    const context: PanelContext = { mode: 'details', scope, item, extra: {} };
+    const context: PanelContext = { mode: 'details', scope, marketplaces: catalog.marketplaces, item, extra: {} };
     this.nativeOperations.add(context);
     try { await this.packageAction(preview ? 'previewInstall' : 'install', context, true); }
     finally { this.nativeOperations.delete(context); }
@@ -1342,6 +1344,29 @@ class ApmExtension implements vscode.Disposable {
         if (choice) void this.openPackageDetails(context.item ?? item, scope).catch(error => this.report(error));
       });
     }
+  }
+  private async installCatalog(scope: Scope): Promise<{ items: PackageItem[]; marketplaces: Marketplace[]; installed: PackageItem[] }> {
+    if (this.refreshing) await this.refreshing;
+    if (scopeKey(scope) === this.state.scopeKey) return {
+      items: this.state.catalog.filter(item => !item.metadata?.stale), marketplaces: this.state.marketplaces,
+      installed: this.state.installed.filter(item => inScope(item, scope))
+    };
+    const client = this.client(scope);
+    return this.serialize('apm-mutations', async () => {
+      const registered = await client.getMarketplaces();
+      const marketplaces = scope.kind === 'global' ? registered :
+        mergeProjectMarketplaces(registered, await readProjectMarketplaces(scope.path, client.home));
+      const [catalog, scanned] = await Promise.all([
+        this.refreshCatalog(client, marketplaces, undefined, false), client.getInstalled(scope)
+      ]);
+      if (catalog.errors.length) {
+        this.output.appendLine(`\nCatalog for ${scope.label}:\n${catalog.errors.join('\n')}`);
+        void vscode.window.showWarningMessage(`Some marketplaces could not be loaded for ${scope.label}. Review APM Output.`, 'Show APM Output')
+          .then(choice => { if (choice) this.output.show(); });
+      }
+      const installed = enrichInstalled(scanned, scope, catalog.items, marketplaces);
+      return { items: withInstallations(catalog.items.filter(item => !item.metadata?.stale), installed), marketplaces, installed };
+    });
   }
   async installMcpServer() {
     const scope = await this.installScope();
@@ -1547,7 +1572,7 @@ class ApmExtension implements vscode.Disposable {
   private resetPackagePage(context: PanelContext, mode: 'gallery' | 'details') {
     this.invalidateDetails(context);
     context.detailsController = undefined;
-    Object.assign(context, { mode, scope: undefined, item: undefined, extra: {}, navigation: undefined, retry: undefined, forceUpdate: undefined,
+    Object.assign(context, { mode, scope: undefined, marketplaces: undefined, item: undefined, extra: {}, navigation: undefined, retry: undefined, forceUpdate: undefined,
       preview: undefined, refreshError: undefined, authenticationRepository: undefined });
   }
   private async openPackageDetails(item: PackageItem, scope: Scope) {
@@ -1792,13 +1817,19 @@ class ApmExtension implements vscode.Disposable {
       if (!scopeChosen && ['install', 'installWithOptions', 'previewInstall', 'previewWithOptions'].includes(action)) {
         const target = await this.installScope(this.scope(context));
         if (!target || context.controller.signal.aborted) return;
-        if (!isSameScope(target, this.scope(context))) {
-          const catalog = this.state.catalog.find(item => item.id === context.item!.id);
-          const installed = findInstalledPackage({ ...context.item, scope: target }, this.state.installed);
-          const item = installed ?? { ...(catalog ?? context.item), scope: target, installed: false,
+        if (!isSameScope(target, this.scope(context)) || scopeKey(target) !== this.state.scopeKey) {
+          const original = context.item;
+          const catalog = await this.installCatalog(target);
+          if (context.controller.signal.aborted) return;
+          const available = original.marketplace ? catalog.items.find(item => item.name === original.name &&
+            item.marketplace.toLowerCase() === original.marketplace.toLowerCase()) : original;
+          if (!available) throw new Error(`${original.name}@${original.marketplace} is not available in ${target.label}. Choose a package from that destination.`);
+          const installed = findInstalledPackage({ ...available, scope: target }, catalog.installed);
+          const item = installed ?? { ...available, scope: target, installed: false,
             updateStatus: undefined, latestVersion: undefined, updateStale: undefined };
           this.resetPackagePage(context, 'details');
           context.scope = target;
+          context.marketplaces = catalog.marketplaces;
           context.item = item;
           await this.loadDetails(context);
           if (context.controller.signal.aborted) return;
@@ -1889,7 +1920,7 @@ class ApmExtension implements vscode.Disposable {
     ];
     quickPick.items = fixed; quickPick.busy = true; quickPick.show();
     const controller = new AbortController();
-    void client.execute(['view', versionSource(item, installed, this.state.marketplaces), 'versions', ...(scope.kind === 'global' ? ['--global'] : [])], { signal: controller.signal, timeoutMs: 60_000 })
+    void client.execute(['view', versionSource(item, installed, context.marketplaces ?? this.state.marketplaces), 'versions', ...(scope.kind === 'global' ? ['--global'] : [])], { signal: controller.signal, timeoutMs: 60_000 })
       .then(result => {
         const refs = parseVersions(result.stdout);
         const tags = refs.filter(r => r.type === 'tag').sort((a, b) => b.name.localeCompare(a.name, undefined, { numeric: true }));

@@ -9,7 +9,7 @@ Packages can be installed in two scopes:
 - **Workspace**: an initialized workspace folder with an `apm.yml` manifest. [Initialize a project](projects.md#initialize-a-project) first if the folder has none.
 - **Global (user)**: your user-level APM installation, available without a workspace manifest.
 
-Every install, install preview, and [MCP server installation](mcp-servers.md#install-an-mcp-server) asks for a destination first. The picker defaults to an initialized workspace when one is available, and to **Global (user)** otherwise. The view's scope filter does not choose the destination.
+Every install, install preview, and [MCP server installation](mcp-servers.md#install-an-mcp-server) asks for a destination first. The picker defaults to an initialized workspace when one is available, and to **Global (user)** otherwise. The view's scope filter does not choose the destination. Package choices and details use the destination's marketplaces, including any project overrides.
 
 A package installed in both scopes appears as two separate entries, each with its own version, status, and actions. Once an operation starts, it keeps the scope it started with.
 
