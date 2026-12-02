@@ -47,6 +47,7 @@ function harness() {
   const module = { exports: {} };
   runInNewContext(source, {
     module, exports: module.exports, URL, Headers, Buffer, Date, AbortSignal,
+    process: { ...process, env: { ...process.env, GITHUB_HOST: 'github.com' } },
     require: (id: string) => id === 'vscode' ? {
       EventEmitter: class {
         listeners = new Set<() => void>();
