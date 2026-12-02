@@ -19,7 +19,7 @@ Open the **Marketplaces** section from any of these places:
 | APM view | Choose **Add marketplace** when no marketplaces are registered. |
 | Command Palette | Run **APM: Manage Marketplaces**. |
 
-When APM has no user marketplaces, the extension registers the default `netfabric/intelligentium` marketplace once, as `intelligentium`, the first time it runs in a trusted workspace. It never adds it again, so you can remove it like any other user marketplace.
+When APM has no user marketplaces, the extension attempts to register the default `netfabric/intelligentium` marketplace as `intelligentium` during its first trusted synchronization, unless you used the retired marketplace setting. If registration fails, a full refresh, successful CLI setup, or a new session retries it. Once the registry has been seeded or an existing marketplace was found, the extension does not re-add the default if you remove it.
 
 The project group uses the selected workspace folder, or the first workspace folder while the global scope is selected. Changes require a trusted workspace.
 
