@@ -6,7 +6,7 @@ import { parse as parseYaml } from 'yaml';
 import { parseCatalog, parseInstalled, parseOutdated, parseVariablePrompt, record, stripAnsi, type VariablePrompt } from './adapters';
 import { baseline, descriptors } from './commands';
 import { declaredContents, mergeContents } from './contents';
-import { marketplaceManifest, readMarketplaces, resolveContained } from './manifest';
+import { marketplaceManifest, readMarketplaces, readProjectMarketplaces, resolveContained } from './manifest';
 import { remoteSource, inspectBarePackage, inspectRemotePackage, inspectLocalPackage, inspectDeployedPackage, deployedContentKind, type PackageMetadata } from './packageMetadata';
 import { containsUrlCredentials } from './redact';
 import { remotePackageIdentity } from './remoteMetadata';
@@ -306,10 +306,13 @@ export class ApmClient {
     let plugin = record(item.metadata?.plugin) ? item.metadata.plugin : undefined;
     let packageMetadata: PackageMetadata | undefined;
     if (item.marketplace) {
-      const declared = item.metadata?.projectMarketplace;
-      const marketplace = record(declared) && typeof declared.name === 'string' && typeof declared.source === 'string'
+      const matches = (marketplace: Marketplace) => marketplace.name.toLowerCase() === item.marketplace.toLowerCase();
+      const declared = scope.kind === 'workspace' ? item.metadata?.projectMarketplace : undefined;
+      const projectMarketplace = record(declared) && typeof declared.name === 'string' && typeof declared.source === 'string' &&
+        declared.projectDeclared === true && declared.name.toLowerCase() === item.marketplace.toLowerCase()
         ? { ...declared, name: declared.name, source: declared.source }
-        : (await this.getMarketplaces()).find(m => m.name === item.marketplace);
+        : scope.kind === 'workspace' ? (await readProjectMarketplaces(scope.path, this.home)).find(matches) : undefined;
+      const marketplace = projectMarketplace ?? (await this.getMarketplaces()).find(matches);
       if (marketplace) {
         try {
           const snapshot = await marketplaceManifest(marketplace, this.home);

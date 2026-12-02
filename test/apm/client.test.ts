@@ -98,6 +98,29 @@ test('catalog details use the plugin repository fetcher without requiring a glob
   } finally { await rm(home, { recursive: true, force: true }); }
 });
 
+test('installed package details use the marketplace for their workspace or global scope', async t => {
+  const home = await mkdtemp(join(tmpdir(), 'apm-scoped-details-'));
+  try {
+    const project = join(home, 'project'), projectCatalog = join(home, 'project-catalog'), userCatalog = join(home, 'user-catalog');
+    await Promise.all([project, projectCatalog, userCatalog, join(home, '.apm')].map(path => mkdir(path)));
+    await writeFile(join(project, 'apm.yml'), `marketplaces:\n  - name: shared\n    source: ${projectCatalog}\n`);
+    await writeFile(join(home, '.apm', 'marketplaces.json'), JSON.stringify({ marketplaces: [{ name: 'shared', url: userCatalog }] }));
+    await writeFile(join(projectCatalog, 'marketplace.json'), JSON.stringify({ plugins: [{ name: 'sample', description: 'Project metadata', keywords: ['project'] }] }));
+    await writeFile(join(userCatalog, 'marketplace.json'), JSON.stringify({ plugins: [{ name: 'sample', description: 'User metadata', keywords: ['user'] }] }));
+    const client = new ApmClient({ executable: '/must-not-start', cwd: project, home });
+    t.mock.method(client, 'execute', async () => ({ stdout: '', stderr: '', exitCode: 0 }));
+    const item = { id: 'shared::sample', name: 'sample', marketplace: 'shared', version: '1', installed: true };
+    const workspace = await client.getDetails(item, { kind: 'workspace', label: 'project', path: project });
+    assert.equal((workspace.plugin as { description: string }).description, 'Project metadata');
+    assert.deepEqual((workspace.plugin as { keywords: string[] }).keywords, ['project']);
+    const global = await client.getDetails({ ...item, metadata: { projectMarketplace: {
+      name: 'shared', source: projectCatalog, projectDeclared: true
+    } } }, { kind: 'global', label: 'Global', path: join(home, '.apm') });
+    assert.equal((global.plugin as { description: string }).description, 'User metadata');
+    assert.deepEqual((global.plugin as { keywords: string[] }).keywords, ['user']);
+  } finally { await rm(home, { recursive: true, force: true }); }
+});
+
 test('local catalogs read live manifests without APM calls while remote catalogs still update', async t => {
   const home = await mkdtemp(join(tmpdir(), 'apm-local-catalog-test-'));
   try {

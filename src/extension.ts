@@ -45,9 +45,12 @@ function enrichInstalled(items: readonly PackageItem[], scope: Scope, catalog: r
   const relevant = catalogsFor(catalog, marketplaces);
   const contextual = items.map(item => {
     const marketplace = item.marketplace && marketplaces.find(entry => entry.name.toLowerCase() === item.marketplace.toLowerCase());
-    return { ...item, scope, ...(item.marketplace ? {
-      metadata: { ...item.metadata, catalogContext: marketplace ? marketplaceCatalogKey(marketplace) : null }
-    } : {}) };
+    const metadata = { ...item.metadata };
+    if (item.marketplace) metadata.catalogContext = marketplace ? marketplaceCatalogKey(marketplace) : null;
+    else delete metadata.catalogContext;
+    if (scope.kind === 'workspace' && marketplace && marketplace.projectDeclared) metadata.projectMarketplace = marketplace;
+    else delete metadata.projectMarketplace;
+    return { ...item, scope, ...(item.metadata || item.marketplace ? { metadata } : {}) };
   });
   return applyCatalogVersions(withCatalogInfo(contextual, relevant, marketplaces), relevant);
 }

@@ -678,8 +678,10 @@ test('refresh enriches each installation from its scope-specific marketplace', a
       const globalItem = host.extension.state.installed.find(item => item.scope?.kind === 'global')!;
       assert.equal(projectItem.latestVersion, '4.0.0');
       assert.equal(projectItem.description, 'Project catalog');
+      assert.equal((projectItem.metadata?.projectMarketplace as Marketplace).source, 'https://github.com/acme/project');
       assert.equal(globalItem.latestVersion, '2.0.0');
       assert.equal(globalItem.description, 'User catalog');
+      assert.equal(globalItem.metadata?.projectMarketplace, undefined);
       assert.equal(host.extension.state.catalog[0].version, selectedKind === 'workspace' ? '4.0.0' : '2.0.0');
       assert.deepEqual(Array.from(host.extension.state.catalog[0].installations ?? [], item => item.scope?.kind), [selectedKind]);
       assert.deepEqual(calls.sort(), ['project', 'user']);
