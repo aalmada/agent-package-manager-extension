@@ -6,7 +6,7 @@ import { platform } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import { parse as parseYaml } from 'yaml';
+import { isAlias, isNode, parseDocument, visit } from 'yaml';
 import { gitPortSuffix, record } from './adapters';
 import type { Marketplace } from './types';
 
@@ -67,7 +67,14 @@ export async function readProjectMarketplaces(root: string, home: string): Promi
 }
 
 export function parseProjectMarketplaces(text: string, home: string): Marketplace[] {
-  const manifest: unknown = parseYaml(text);
+  const document = parseDocument(text);
+  if (document.errors.length) throw document.errors[0];
+  visit(document, (_key, node) => {
+    if (isAlias(node) || (isNode(node) && 'anchor' in node && node.anchor)) {
+      throw new Error('APM does not support YAML anchors or aliases in apm.yml. Expand them and retry.');
+    }
+  });
+  const manifest: unknown = document.toJS();
   if (!record(manifest) || manifest.marketplaces === undefined) return [];
   if (!Array.isArray(manifest.marketplaces)) throw new Error('The project marketplaces field must be a list.');
   const names = new Set<string>();

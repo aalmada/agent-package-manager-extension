@@ -7,6 +7,7 @@ export interface DeclaredMarketplace { name: string; source: string; ref?: strin
 
 const NAME = /^[A-Za-z0-9._-]+$/;
 const KEY = 'marketplaces';
+const ANCHOR_GUIDANCE = 'APM does not support YAML anchors or aliases in apm.yml; expand them first.';
 const control = (value: string) => [...value].some(character => character.charCodeAt(0) < 32 || character.charCodeAt(0) === 127);
 const isJsonUrl = (source: string) => /^https?:\/\//i.test(source) && /\.json(?:[?#]|$)/i.test(source);
 const isLocal = (source: string) => source.startsWith('/') || source.startsWith('~') || source.startsWith('file://') || source.startsWith('\\\\') ||
@@ -87,7 +88,7 @@ function requireUnanchored(node: unknown) {
   if (!isNode(node)) return;
   visit(node, (_key, current) => {
     if (isNode(current) && 'anchor' in current && current.anchor) {
-      throw new Error('Cannot safely change anchored marketplace declarations. Edit apm.yml manually.');
+      throw new Error(`Cannot safely change anchored marketplace declarations. ${ANCHOR_GUIDANCE}`);
     }
   });
 }
@@ -202,7 +203,7 @@ export function addDeclaredMarketplace(text: string, entry: DeclaredMarketplace,
   if (error) throw new Error(error);
   const document = load(text);
   const sequence = list(document, true)!;
-  if (sequence.anchor) throw new Error('Cannot safely change an anchored marketplaces list. Edit apm.yml manually.');
+  if (sequence.anchor) throw new Error(`Cannot safely change an anchored marketplaces list. ${ANCHOR_GUIDANCE}`);
   const value = { name: entry.name, source: entry.source.trim(), ...(entry.ref?.trim() ? { ref: entry.ref.trim() } : {}) };
   const node = document.createNode(value);
   const index = findIndex(sequence, entry.name);
@@ -222,7 +223,7 @@ export function removeDeclaredMarketplace(text: string, name: string, home: stri
   const sequence = list(document, false);
   const index = findIndex(sequence, name);
   if (index < 0) throw new Error(`apm.yml does not declare a marketplace named "${name}".`);
-  if (sequence!.anchor) throw new Error('Cannot safely change an anchored marketplaces list. Edit apm.yml manually.');
+  if (sequence!.anchor) throw new Error(`Cannot safely change an anchored marketplaces list. ${ANCHOR_GUIDANCE}`);
   const removed = sequence!.items[index];
   requireUnanchored(removed);
   const displaced = comments(removed);
@@ -238,9 +239,9 @@ export function setDeclaredMarketplaceRef(text: string, name: string, ref: strin
   const sequence = list(document, false);
   const index = findIndex(sequence, name);
   if (index < 0) throw new Error(`apm.yml does not declare a marketplace named "${name}".`);
-  if (sequence!.anchor) throw new Error('Cannot safely change an anchored marketplaces list. Edit apm.yml manually.');
+  if (sequence!.anchor) throw new Error(`Cannot safely change an anchored marketplaces list. ${ANCHOR_GUIDANCE}`);
   const entry = sequence!.items[index] as YAMLMap;
-  if (entry.anchor) throw new Error('Cannot safely change an anchored marketplace declaration. Edit apm.yml manually.');
+  if (entry.anchor) throw new Error(`Cannot safely change an anchored marketplace declaration. ${ANCHOR_GUIDANCE}`);
   const sourceNode: unknown = entry.get('source', true);
   if (!isScalar(sourceNode) || typeof sourceNode.value !== 'string') throw new Error(`Marketplace "${name}" has no valid source.`);
   const current = splitDeclaredMarketplaceRef(sourceNode.value);

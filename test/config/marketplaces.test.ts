@@ -294,10 +294,10 @@ test('marketplace edits refuse changes that could alter YAML aliases', () => {
   const refAnchor = 'marketplaces:\n  - name: team\n    source: acme/catalog\n    ref: &pin v1\nother: *pin\n';
   assert.throws(() => setDeclaredMarketplaceRef(refAnchor, 'team', '', home), /anchored/);
   const externalAnchor = 'source: &repo acme/catalog\nmarketplaces:\n  - name: team\n    source: *repo\nother: { preserve : [a,  b] }\n';
-  const added = addDeclaredMarketplace(externalAnchor, { name: 'docs', source: 'acme/docs' }, home);
-  assert.ok(added.startsWith('source: &repo acme/catalog\nmarketplaces:\n'));
-  assert.match(added, /source: \*repo/);
-  assert.ok(added.endsWith('other: { preserve : [a,  b] }\n'));
+  assert.throws(() => addDeclaredMarketplace(externalAnchor, { name: 'docs', source: 'acme/docs' }, home), /anchors or aliases.*expand/i);
+  const aliasEntry = 'shared: &team {name: team, source: acme/catalog}\nmarketplaces:\n  - *team\n';
+  assert.throws(() => declaredMarketplaces(aliasEntry, home), /anchors or aliases.*expand/i);
+  assert.deepEqual(declaredMarketplaces('description: "literal &name and *alias"\nmarketplaces: []\n', home), []);
 });
 
 test('project marketplace input follows APM declaration rules', () => {

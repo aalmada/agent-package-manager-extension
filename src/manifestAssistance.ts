@@ -150,7 +150,7 @@ export function registerManifestAssistance(callbacks: { details(dependency: stri
       return index < 0 ? yaml.createNode(item.label) : remaining.splice(index, 1)[0];
     });
     if (target.key.anchor || target.value.anchor || remaining.some(node => isNode(node) && node.anchor)) {
-      throw new Error('Cannot change anchored targets with the picker. Edit the array manually.');
+      throw new Error('Cannot change anchored targets with the picker. APM does not support YAML anchors or aliases in apm.yml; expand them first.');
     }
     const displacedComments = remaining.flatMap(node => isNode(node) ? [node.commentBefore, node.comment].filter((comment): comment is string => !!comment) : []);
     if (yaml.contents.flow) {
