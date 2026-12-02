@@ -2215,7 +2215,7 @@ class ApmExtension implements vscode.Disposable {
           this.operation = undefined; context.extra.busy = false; this.send(context);
         }
       };
-      if (mutating) await this.serialize('apm-mutations', execute);
+      if (mutating || descriptor.id === 'outdated') await this.serialize('apm-mutations', execute);
       else await execute();
     } finally {
       context.controller = undefined;

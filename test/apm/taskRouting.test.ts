@@ -1642,6 +1642,56 @@ test('dependency reports check outdated packages and export SBOMs in both format
   assert.equal(declined.argv.length, 0, 'Dismissing the SBOM write confirmation does not run APM');
 });
 
+test('explicit outdated reports serialize with marketplace updates without changing cached results', async () => {
+  const host = harness({ picks: [0], output: () => ({ stdout: 'repo  v1  v2  git', stderr: '', exitCode: 0 }) });
+  const prototype = Object.getPrototypeOf(host.extension);
+  Reflect.set(host.extension, 'serialize', prototype.serialize);
+  const snapshots: Map<string, unknown> = Reflect.get(host.extension, 'updateSnapshots');
+  const saved = { at: Date.now(), items: [] };
+  snapshots.set('workspace:/project', saved);
+  const calls: string[] = [];
+  const marketplaceStarted = deferred<void>(), releaseMarketplace = deferred<void>();
+  const reportStarted = deferred<void>(), releaseReport = deferred<void>();
+  const originalClient = Reflect.get(host.extension, 'client') as (scope?: Scope) => {
+    execute(args: string[], options?: object): Promise<{ stdout: string; stderr: string; exitCode: number }>;
+  };
+  Reflect.set(host.extension, 'client', (scope: Scope) => {
+    const client = originalClient(scope);
+    return { ...client, execute: async (args: string[], options?: object) => {
+      calls.push('outdated:start');
+      reportStarted.resolve();
+      await releaseReport.promise;
+      const result = await client.execute(args, options);
+      calls.push('outdated:end');
+      return result;
+    } };
+  });
+  const marketplace: Promise<void> = prototype.serialize.call(host.extension, 'apm-mutations', async () => {
+    calls.push('marketplace:start');
+    marketplaceStarted.resolve();
+    await releaseMarketplace.promise;
+    calls.push('marketplace:end');
+  });
+  await marketplaceStarted.promise;
+  const report = host.extension.dependencyReports();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(calls, ['marketplace:start']);
+  releaseMarketplace.resolve();
+  await reportStarted.promise;
+  const nextMarketplace: Promise<void> = prototype.serialize.call(host.extension, 'apm-mutations', async () => {
+    calls.push('next marketplace');
+  });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(calls, ['marketplace:start', 'marketplace:end', 'outdated:start']);
+  releaseReport.resolve();
+  await Promise.all([marketplace, report, nextMarketplace]);
+  assert.deepEqual(calls, ['marketplace:start', 'marketplace:end', 'outdated:start', 'outdated:end', 'next marketplace']);
+  assert.equal(snapshots.get('workspace:/project'), saved);
+  assert.equal(host.counts().refreshes, 0);
+  assert.equal(host.confirmations.length, 0);
+  assert.match(host.previews[0].content, /repo\s+v1\s+v2/);
+});
+
 test('dependency tree and why reports stay in the selected package scope', async () => {
   const global: Scope = { kind: 'global', label: 'Global (user)', path: '/home/test/.apm' };
   const host = harness({
