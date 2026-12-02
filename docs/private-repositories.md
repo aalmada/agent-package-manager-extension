@@ -79,6 +79,7 @@ APM does not provide enforceable per-repository credential routing across its wh
 - One GitHub account can cover multiple declared repositories.
 - Resolver operations with saved bindings outside their known repository context, mixed origins, or unsupported credential types are blocked conservatively.
 - Mixed-account installs, updates, and transitive dependency resolution need upstream APM support. A newer APM version number alone does not remove this limitation.
+- Extension-managed GitHub credentials require APM 0.39.2 or newer. The extension enables APM's strict-host credential mode and requires the repository origin to match `GITHUB_HOST` (or `github.com` when unset).
 
 Sources without managed credentials keep APM's existing environment and CLI authentication. Local workflows such as compilation and task discovery do not need repository tokens. Project script tasks keep their existing environment and Git or SSH authentication; they do not receive the extension's repository credentials.
 

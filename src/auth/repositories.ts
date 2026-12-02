@@ -18,6 +18,14 @@ export function validOrigin(origin: string): boolean {
   } catch { return false; }
 }
 
+/** APM resolves unqualified GitHub sources against GITHUB_HOST, or github.com. */
+export function defaultGithubOrigin(): string {
+  const host = process.env.GITHUB_HOST || 'github.com';
+  if (!/^[A-Za-z0-9.-]+(?::\d+)?$/.test(host)) throw new Error('GITHUB_HOST must be a hostname, optionally followed by a port.');
+  try { return new URL(`https://${host}`).origin; }
+  catch { throw new Error('GITHUB_HOST must be a valid hostname, optionally followed by a port.'); }
+}
+
 function safePath(path: string, spaces = false): boolean {
   return path.split('/').every(part => !!part && !['.', '..'].includes(part) &&
     (spaces ? /^[\w .-]+$/ : /^[\w.-]+$/).test(part));

@@ -71,6 +71,7 @@ interface Harness {
 }
 
 function harness(options: { failStart?: boolean; finishDuringStart?: boolean; finishExitCode?: number; trusted?: boolean; root?: string;
+  home?: string;
   cancelConfirmation?: boolean; confirmInformation?: boolean; onConfirmation?: () => Promise<void>;
   errorChoice?: string; errorWait?: Promise<void>;
   inputs?: (string | undefined)[]; picks?: (number | number[] | undefined)[]; scriptsEnabled?: boolean; token?: string;
@@ -191,7 +192,8 @@ function harness(options: { failStart?: boolean; finishDuringStart?: boolean; fi
   const module = { exports: { ApmExtension: { prototype: {} } } };
   runInNewContext(bundle, {
     module, exports: module.exports,
-    require: (id: string) => id === 'vscode' ? vscode : nodeRequire(id),
+    require: (id: string) => id === 'vscode' ? vscode : id === 'node:os' && options.home
+      ? { ...nodeRequire(id), homedir: () => options.home } : nodeRequire(id),
     process, Buffer, console, setTimeout, clearTimeout, AbortController, URL, Date
   });
   const extension: Harness = Object.assign(Object.create(module.exports.ApmExtension.prototype), {
@@ -479,6 +481,37 @@ test('background CLI probes are scope-bound, expire after five minutes and do no
   fail = false;
   await host.extension.refreshProbe(client, scope);
   assert.equal(calls, 5, 'A failed probe does not delay recovery');
+});
+
+test('managed CLI credentials use the scoped version probe before an operation starts', async () => {
+  const home = await mkdtemp(join(tmpdir(), 'apm-auth-probe-'));
+  const previous = process.env.GITHUB_HOST;
+  delete process.env.GITHUB_HOST;
+  try {
+    for (const version of ['0.39.1', '0.39.2']) {
+      const host = harness({ root: home, home });
+      let probes = 0;
+      Reflect.set(host.extension, 'authentication', {
+        generation: 1, hosts: () => [], knownRepositories: () => [],
+        credentials: async (repositories: readonly { origin: string; path: string; provider: string }[]) =>
+          repositories.map(repository => ({ repository, token: 'synthetic-token', username: 'token', scheme: 'bearer' }))
+      });
+      Reflect.set(host.extension, 'client', () => ({ probe: async () => { probes++; return { version, commands: ['install'] }; } }));
+      const commandEnvironment = Reflect.get(Object.getPrototypeOf(host.extension), 'commandEnvironment')
+        .bind(host.extension) as (args: string[], cwd: string) => Promise<Record<string, string>>;
+      if (version === '0.39.1') {
+        await assert.rejects(commandEnvironment(['install', 'team/private'], home), /0\.39\.2 or newer/);
+      } else {
+        assert.deepEqual(JSON.parse(JSON.stringify(await commandEnvironment(['install', 'team/private'], home))),
+          { APM_STRICT_HOST_CREDENTIALS: '1', GITHUB_APM_PAT: 'synthetic-token' });
+        await commandEnvironment(['install', 'team/private'], home);
+        assert.equal(probes, 1, 'The successful per-scope probe is reused');
+      }
+    }
+  } finally {
+    if (previous === undefined) delete process.env.GITHUB_HOST; else process.env.GITHUB_HOST = previous;
+    await rm(home, { recursive: true, force: true });
+  }
 });
 
 test('automatic update checks are scoped, bounded and never reuse results for changed revisions', async t => {

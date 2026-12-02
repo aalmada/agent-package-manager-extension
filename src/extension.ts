@@ -228,13 +228,13 @@ class ApmExtension implements vscode.Disposable {
     return context?.scope ?? this.state.scopes.find(s => scopeKey(s) === this.state.scopeKey)!;
   }
   /** `pass` must be supplied only for read-only refresh commands. */
-  private client(scope = this.scope(), signal?: AbortSignal, pass?: AccessPass) {
+  private client(scope = this.scope(), signal?: AbortSignal, pass?: AccessPass): ApmClient {
     const resource = scope.kind === 'workspace' ? vscode.Uri.file(scope.path) : undefined;
     return new ApmClient({
       executable: vscode.workspace.getConfiguration('apm', resource).get<string>('executablePath', 'apm'),
       cwd: scope.kind === 'global' ? homedir() : scope.path,
       signal,
-      environment: (args, cwd, cancellation) => this.commandEnvironment(args, cwd, cancellation, pass),
+      environment: (args, cwd, cancellation) => this.commandEnvironment(args, cwd, cancellation, pass, scope),
       fetcher: (input, init) => this.authentication.fetch(input, { ...init,
         signal: signal && init?.signal ? AbortSignal.any([signal, init.signal]) : signal ?? init?.signal }),
       repositoryHosts: () => this.authentication.hosts(),
@@ -244,10 +244,12 @@ class ApmExtension implements vscode.Disposable {
   private requireTrust() {
     if (!vscode.workspace.isTrusted) throw new Error('Trust this workspace before running APM or reading package sources.');
   }
-  private commandEnvironment(args: readonly string[], cwd: string, signal?: AbortSignal, pass?: AccessPass) {
+  private commandEnvironment(args: readonly string[], cwd: string, signal?: AbortSignal, pass?: AccessPass, executionScope?: Scope): Promise<Record<string, string>> {
     this.requireTrust();
     const generation = this.authentication.generation;
-    return cliEnvironment(this.authentication, args, cwd, homedir(), signal, pass).then(environment => {
+    const scope = executionScope ?? this.state.scopes.find(item => item.kind === 'workspace' && item.path === cwd) ?? this.globalScope();
+    return cliEnvironment(this.authentication, args, cwd, homedir(), signal, pass,
+      async () => (await this.refreshProbe(this.client(scope, signal), scope)).version).then(environment => {
       this.requireTrust();
       signal?.throwIfAborted();
       if (generation !== this.authentication.generation) throw new Error('Repository authentication changed. Run the operation again.');
@@ -2152,7 +2154,7 @@ class ApmExtension implements vscode.Disposable {
       this.requireTrust();
       const executable = vscode.workspace.getConfiguration('apm', scope.kind === 'workspace' ? vscode.Uri.file(scope.path) : undefined).get<string>('executablePath', 'apm');
       const taskScope = scope.kind === 'workspace' ? vscode.workspace.getWorkspaceFolder(vscode.Uri.file(scope.path)) ?? vscode.TaskScope.Workspace : vscode.TaskScope.Global;
-      const env = await this.commandEnvironment(args, scope.kind === 'global' ? homedir() : scope.path);
+      const env = await this.commandEnvironment(args, scope.kind === 'global' ? homedir() : scope.path, undefined, undefined, scope);
       this.requireTrust();
       if (this.commandTasks.has(context)) throw new Error('An APM task is already running on this page. Stop it before running another command.');
       const task = new vscode.Task({ type: 'apm-command', command: descriptor.id }, taskScope, descriptor.label, 'APM',
