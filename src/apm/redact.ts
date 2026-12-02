@@ -57,7 +57,7 @@ export function redactArgs(args: readonly string[]): string[] {
     const assigned = /^(--?[^=\s]+)=(.+)$/.exec(arg);
     if (assigned && sensitiveName.test(assigned[1])) return `${assigned[1]}=[redacted]`;
     const previous = index ? option.exec(args[index - 1]) : null;
-    return previous && sensitiveName.test(previous[1]) && !arg.startsWith('-') ? '[redacted]' : arg;
+    return previous && sensitiveName.test(previous[1]) ? '[redacted]' : arg;
   });
 }
 

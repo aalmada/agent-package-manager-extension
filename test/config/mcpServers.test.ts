@@ -11,7 +11,7 @@ dependencies:
     - name: fetch
       registry: false
       command: npx
-      args: [-y, '@modelcontextprotocol/server-fetch', --api-key, opaque-synthetic-credential, '--token=another-opaque-value']
+      args: [-y, '@modelcontextprotocol/server-fetch', --api-key, '-opaque-synthetic-credential', '--token=another-opaque-value']
       env:
         API_TOKEN: secret-value
     - name: api
