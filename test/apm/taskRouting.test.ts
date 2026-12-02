@@ -1861,6 +1861,9 @@ test('the package browser loads dependency trees in place per scope and reuses t
   await host.extension.handle({ type: 'dependencyTree', scopeKey: key }, { mode: 'browser', extra: {} });
   assert.equal(host.previews.length, 3, 'Outside the package browser window the tree opens as a text report');
   assert.throws(() => parseMessage({ type: 'dependencyTree', scopeKey: 1 }), /Invalid dependency tree request/);
+  assert.deepEqual(parseMessage({ type: 'install', scopeKey: 'global:/home/.apm' }), { type: 'install', scopeKey: 'global:/home/.apm' });
+  assert.deepEqual(parseMessage({ type: 'updateAll' }), { type: 'updateAll' });
+  assert.throws(() => parseMessage({ type: 'updateAll', scopeKey: 1 }), /Invalid package scope request/);
   assert.throws(() => parseMessage({ type: 'dependencyTreeText' }), /Unknown/);
 });
 
@@ -1909,6 +1912,15 @@ test('native install gathers package source and leaves manifest targets unchange
   const script = harness();
   await assert.rejects(script.extension.workflow('runScript'), /includeScripts/);
   assert.equal(script.executions.length, 0);
+});
+
+test('a package browser group installs into its scope without asking for a destination', async () => {
+  const host = harness({ picks: [0], inputs: ['owner/repo'] });
+  const global = host.extension.state.scopes.find(scope => scope.kind === 'global')!;
+  await host.extension.handle({ type: 'install', scopeKey: `global:${global.path}` }, host.panel);
+  assert.deepEqual(host.prompts, ['Install APM package', 'Install APM package']);
+  assert.deepEqual(Array.from(host.argv[0]), ['install', '--global', 'owner/repo']);
+  await assert.rejects(host.extension.handle({ type: 'install', scopeKey: 'workspace:/closed' }, host.panel), /no longer open/);
 });
 
 test('installation explains CLI-rejected Git subpaths from stdout or stderr without prevalidating hosts', async () => {
@@ -2534,6 +2546,15 @@ test('Update All respects the scope filter and cancellation prevents mutations',
 
   assert.deepEqual(host.argv.map(args => Array.from(args)), [['update', '--yes', '--global']]);
   assert.equal(host.executionScopes[0]?.kind, 'global');
+
+  const only = harness();
+  only.extension.state.installed = [{ ...item, scope: only.extension.state.scopes.find(scope => scope.kind === 'workspace' && scope.path === '/project')! },
+    { ...item, id: 'global::sample', scope: only.extension.state.scopes.find(scope => scope.kind === 'global')! }];
+  Reflect.set(only.extension, 'search', '@scope:global');
+  only.panel.mode = 'browser';
+  refreshUpdatedScope(only);
+  await only.extension.handle({ type: 'updateAll', scopeKey: 'workspace:/project' }, only.panel);
+  assert.deepEqual(only.argv.map(args => Array.from(args)), [['update', '--yes']], 'A group scope overrides the scope filter');
 
   const cancelled = harness({ cancelConfirmation: true });
   cancelled.extension.state.installed = [{ ...item, scope: cancelled.extension.state.scopes[0] }];

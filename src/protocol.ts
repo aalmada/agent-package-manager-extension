@@ -118,8 +118,10 @@ export interface State {
   dependencyTrees?: Record<string, DependencyTreeView>;
 }
 export type Message =
-  | { type: 'ready' | 'refresh' | 'install' | 'updateAll' | 'dependencies' | 'actions' | 'marketplaces' | 'mcpServers' | 'setup' | 'output' | 'trust' | 'settings' | 'readmeImageSettings' | 'cancel' | 'chooseScope' | 'targets' | 'configureTargets' | 'retry' | 'back' }
+  | { type: 'ready' | 'refresh' | 'dependencies' | 'actions' | 'marketplaces' | 'mcpServers' | 'setup' | 'output' | 'trust' | 'settings' | 'readmeImageSettings' | 'cancel' | 'chooseScope' | 'targets' | 'configureTargets' | 'retry' | 'back' }
   | { type: 'scope'; key: string }
+  /** With `scopeKey`, installs into or updates only that scope instead of asking for a destination or using the scope filter. */
+  | { type: 'install' | 'updateAll'; scopeKey?: string }
   /** Without `scopeKey`, or outside the package browser window, opens the text report for the page's scope. */
   | { type: 'dependencyTree'; scopeKey?: string }
   | { type: 'dependencyTreeText'; scopeKey: string }
@@ -136,9 +138,13 @@ export type Message =
 
 export function parseMessage(value: unknown): Message {
   if (!record(value) || typeof value.type !== 'string') throw new Error('Invalid webview message.');
-  const simple = ['ready', 'refresh', 'install', 'updateAll', 'dependencies', 'actions', 'marketplaces', 'mcpServers', 'setup', 'output', 'trust', 'settings', 'readmeImageSettings', 'cancel',
+  const simple = ['ready', 'refresh', 'dependencies', 'actions', 'marketplaces', 'mcpServers', 'setup', 'output', 'trust', 'settings', 'readmeImageSettings', 'cancel',
     'chooseScope', 'targets', 'configureTargets', 'retry', 'back'];
   if (simple.includes(value.type)) return { type: value.type } as Message;
+  if (value.type === 'install' || value.type === 'updateAll') {
+    if (value.scopeKey !== undefined && typeof value.scopeKey !== 'string') throw new Error('Invalid package scope request.');
+    return { type: value.type, ...(typeof value.scopeKey === 'string' ? { scopeKey: value.scopeKey } : {}) };
+  }
   if (value.type === 'dependencyTree') {
     if (value.scopeKey !== undefined && typeof value.scopeKey !== 'string') throw new Error('Invalid dependency tree request.');
     return { type: 'dependencyTree', ...(typeof value.scopeKey === 'string' ? { scopeKey: value.scopeKey } : {}) };

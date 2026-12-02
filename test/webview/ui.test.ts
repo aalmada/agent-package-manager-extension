@@ -1142,6 +1142,7 @@ test('package browser groups cards by marketplace, filters in place and opens de
   try {
     page.state.installed.push({ id: 'direct::tool', name: 'tool', marketplace: '', version: '3.0.0', installed: true, description: 'Direct install',
       scope: { kind: 'global', path: '/home/.apm', label: 'Global (user)' } });
+    page.state.scopes.push({ kind: 'global', path: '/home/.apm', label: 'Global (user)' });
     Object.assign(page.state, { mode: 'gallery', gallery: true, browserSearch: '' });
     page.update();
     const root = page.document.querySelector<HTMLElement>('#app')!;
@@ -1172,8 +1173,24 @@ test('package browser groups cards by marketplace, filters in place and opens de
     assert.ok(galleryInstall?.querySelector('svg'));
     galleryInstall!.click();
     assert.equal(JSON.stringify(page.messages.at(-1)), '{"type":"install"}');
-    assert.deepEqual([...page.document.querySelectorAll('.gallery-group-heading > span:first-child')].map(node => node.textContent), ['one', 'Other sources']);
-    assert.match(page.document.querySelector('.gallery-group:last-of-type .package-card')!.textContent!, /tool.*3\.0\.0.*Direct install.*Global/);
+    const headings = (selector: string) => [...page.document.querySelectorAll(`${selector} > span:first-child`)].map(node => node.textContent);
+    assert.deepEqual(headings('h2.gallery-group-heading'), ['Project packages', 'Global packages']);
+    assert.deepEqual(headings('#gallery-scope-group-project ~ .gallery-subgroup h3'), ['one']);
+    assert.deepEqual(headings('#gallery-scope-group-global ~ .gallery-subgroup h3'), ['Other sources']);
+    assert.match(page.document.querySelector('#gallery-scope-group-global ~ .gallery-subgroup .package-card')!.textContent!, /tool.*3\.0\.0.*Direct install/);
+    page.document.querySelector<HTMLButtonElement>('#gallery-install-project')!.click();
+    assert.equal(JSON.stringify(page.messages.at(-1)), '{"type":"install","scopeKey":"workspace:/project"}');
+    page.document.querySelector<HTMLButtonElement>('#gallery-install-global')!.click();
+    assert.equal(JSON.stringify(page.messages.at(-1)), '{"type":"install","scopeKey":"global:/home/.apm"}');
+    page.state.browserSearch = '@scope:global'; page.update();
+    assert.deepEqual(headings('h2.gallery-group-heading'), ['Global packages'], 'The scope filter hides the other group');
+    page.state.browserSearch = ''; page.update();
+    page.document.querySelector<HTMLButtonElement>('#gallery-nav-updates')!.click();
+    assert.deepEqual(headings('h2.gallery-group-heading'), ['Project updates', 'Global updates']);
+    assert.match(page.document.querySelector('#gallery-scope-group-global')!.parentElement!.textContent!, /All packages are up to date/);
+    assert.ok(page.document.querySelector<HTMLButtonElement>('#gallery-update-global')!.disabled, 'Nothing to update globally');
+    page.document.querySelector<HTMLButtonElement>('#gallery-update-project')!.click();
+    assert.equal(JSON.stringify(page.messages.at(-1)), '{"type":"updateAll","scopeKey":"workspace:/project"}');
     page.document.querySelector<HTMLButtonElement>('#gallery-nav-catalog')!.click();
 
     assert.equal(page.document.querySelector('.filter-button'), null, 'The gallery exposes filters instead of a funnel menu');

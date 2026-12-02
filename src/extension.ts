@@ -1347,8 +1347,9 @@ class ApmExtension implements vscode.Disposable {
     const document = await vscode.workspace.openTextDocument(uri);
     await vscode.window.showTextDocument(document, { preview: true });
   }
-  async installPackage(capturedScope?: Scope, preview = false) {
-    const scope = await this.installScope(capturedScope);
+  /** `fixed` installs into `capturedScope` without asking for a destination. */
+  async installPackage(capturedScope?: Scope, preview = false, fixed = false) {
+    const scope = fixed && capturedScope ? capturedScope : await this.installScope(capturedScope);
     if (!scope) return;
     const catalog = await this.installCatalog(scope);
     const choices = [
@@ -1434,6 +1435,14 @@ class ApmExtension implements vscode.Disposable {
       this.updateSnapshots.delete(scopeKey(scope));
       await this.refresh();
     }
+  }
+  /** Resolves a package browser group's scope; a workspace destination must already have an apm.yml. */
+  private async installDestination(key: string): Promise<Scope> {
+    this.requireTrust();
+    const scope = this.state.scopes.find(candidate => scopeKey(candidate) === key);
+    if (!scope) throw new Error('That installation scope is no longer open. Refresh and retry.');
+    if (scope.kind === 'workspace' && !await hasProjectManifest(scope.path)) throw new Error(`${scope.label} has no apm.yml. Initialize an APM project first.`);
+    return { ...scope };
   }
   private async installScope(preferred = this.scope()): Promise<Scope | undefined> {
     this.requireTrust();
@@ -1746,8 +1755,8 @@ class ApmExtension implements vscode.Disposable {
       }
       case 'details': await this.openDetails(message.id, message.scopeKey, context.gallery ? context : undefined); break;
       case 'back': this.showPackageList(context); break;
-      case 'install': await this.installPackage({ ...this.scope(context) }); break;
-      case 'updateAll': await this.updateAll(context); break;
+      case 'install': await this.installPackage(message.scopeKey ? await this.installDestination(message.scopeKey) : { ...this.scope(context) }, false, !!message.scopeKey); break;
+      case 'updateAll': await this.updateAll(context, message.scopeKey); break;
       case 'marketplaces': await this.openPackageBrowser('marketplaces'); break;
       case 'mcpServers': await this.openPackageBrowser('mcp'); break;
       case 'mcp': await this.mcpManager.run(message.action, message.scope, message.name); break;
@@ -1774,7 +1783,7 @@ class ApmExtension implements vscode.Disposable {
         break;
     }
   }
-  private async updateAll(context: PanelContext) {
+  private async updateAll(context: PanelContext, onlyScopeKey?: string) {
     this.requireTrust();
     if (context.mode !== 'browser') throw new Error('Update All is available from the package updates section.');
     if (context.controller) throw new Error('Another APM action is already running. Wait for it or cancel it.');
@@ -1785,7 +1794,7 @@ class ApmExtension implements vscode.Disposable {
     try {
       const scopeFilter = filterTokens(this.search).scope;
       const scopes = this.state.scopes.filter(scope =>
-        (!scopeFilter || scope.kind === scopeFilter) &&
+        (onlyScopeKey ? scopeKey(scope) === onlyScopeKey : !scopeFilter || scope.kind === scopeFilter) &&
         this.state.installed.some(item => inScope(item, scope) && item.updateStatus === 'outdated')
       );
       if (!scopes.length) throw new Error('No packages with available updates were found in the selected scope(s). Refresh and retry.');

@@ -826,14 +826,76 @@ function renderGalleryList(content: HTMLElement, section: PackageSection) {
   }
   if (section === 'dependencies') { renderDependencies(content); return; }
   const items = filterPackages(sectionPackages(section, state), galleryFilters());
+  if (section !== 'catalog') { renderScopeGroups(content, section, items); return; }
+  renderGalleryGroups(content, section, marketplaceGroups(items).map(([label, items]) => ({ key: section, title: label, items })),
+    () => emptyContent(section, sectionPackages(section, state).length));
+}
+function marketplaceGroups(items: PackageItem[]): [string, PackageItem[]][] {
   const groups = new Map<string, PackageItem[]>();
   for (const item of items) {
     const label = marketplaceLabel(item);
     groups.set(label, [...groups.get(label) ?? [], item]);
   }
-  renderGalleryGroups(content, section, [...groups].sort(([a], [b]) => !a ? 1 : !b ? -1 : a.localeCompare(b))
-    .map(([label, items]) => ({ key: section, title: label || 'Other sources', items })),
-  () => emptyContent(section, sectionPackages(section, state).length));
+  return [...groups].sort(([a], [b]) => !a ? 1 : !b ? -1 : a.localeCompare(b)).map(([label, items]) => [label || 'Other sources', items]);
+}
+/** Installed and Updates show the current project and global installations as separate groups, like Marketplaces and MCP servers. */
+function renderScopeGroups(content: HTMLElement, section: 'installed' | 'updates', items: PackageItem[]) {
+  const total = sectionPackages(section, state).length;
+  if (sectionLoading(section) || (section === 'updates' && !items.length)) {
+    const empty = el('div', 'gallery-empty');
+    empty.append(...emptyContent(section, total));
+    content.append(empty);
+    return;
+  }
+  const filter = filterTokens(search).scope;
+  const selected = state.scopes.find(scope => scopeKey(scope) === state.scopeKey);
+  const project = selected?.kind === 'workspace' ? selected : state.scopes.find(scope => scope.kind === 'workspace');
+  const global = state.scopes.find(scope => scope.kind === 'global') ?? items.find(item => item.scope?.kind === 'global')?.scope;
+  const narrowed = !!withToken(withStatus(search, ''), '@sort:', '');
+  const blocked = state.busy || state.actionResult?.status === 'running' || !state.trusted || !state.version;
+  const key = `gallery:${section}`, limit = limits[key] ?? 200;
+  let remaining = limit;
+  for (const scope of [project, global]) {
+    if (!scope || (filter && filter !== scope.kind)) continue;
+    const kind = scope.kind === 'global' ? 'global' : 'project';
+    const scoped = items.filter(item => (item.scope ?? selected)?.kind === scope.kind);
+    const node = el('section', 'gallery-group marketplace-group');
+    const heading = countHeading('h2', `${kind === 'global' ? 'Global' : 'Project'} ${section === 'updates' ? 'updates' : 'packages'}`,
+      scoped.length, 'gallery-nav-count', 'gallery-group-heading');
+    heading.id = `gallery-scope-group-${kind}`;
+    const command = section === 'installed'
+      ? iconButton(`Install plugin in ${kind === 'global' ? 'global scope' : scope.label}`, 'plug', () => send({ type: 'install', scopeKey: scopeKey(scope) }), 'marketplace-add')
+      : iconButton(`Update all ${kind} packages`, 'cloudDownload', () => send({ type: 'updateAll', scopeKey: scopeKey(scope) }), 'marketplace-add');
+    command.id = `gallery-${section === 'installed' ? 'install' : 'update'}-${kind}`;
+    command.disabled = blocked || (section === 'updates' && !scoped.some(item => item.updateStatus === 'outdated'))
+      || (kind === 'project' && state.projectPresent === false);
+    attachTooltip(command, command.title);
+    heading.append(command);
+    node.append(heading, el('p', 'muted marketplace-group-description', kind === 'global'
+      ? 'Installed in your user scope (~/.apm) and available to your agents in every project.'
+      : `Installed in ${scope.label}/apm.yml and shared with everyone who uses the project.`));
+    if (!scoped.length) {
+      node.append(el('p', 'empty', narrowed ? 'No packages match your filters.'
+        : section === 'updates' ? 'All packages are up to date.'
+          : kind === 'project' && state.projectPresent === false ? `${scope.label} has no apm.yml yet.` : 'No packages installed.'));
+    }
+    for (const [label, group] of marketplaceGroups(scoped)) {
+      if (remaining <= 0) break;
+      const sub = el('section', 'gallery-subgroup');
+      const subheading = countHeading('h3', label, group.length, 'gallery-nav-count', 'gallery-group-heading gallery-subgroup-heading');
+      subheading.id = `gallery-group-${kind}-${label.replace(/[^A-Za-z0-9_-]/g, '-')}`;
+      const list = el('ul', 'package-cards');
+      list.setAttribute('role', 'list'); list.setAttribute('aria-labelledby', subheading.id);
+      for (const item of group.slice(0, remaining)) {
+        const entry = el('li'); entry.append(packageCard(section, item)); list.append(entry);
+      }
+      remaining -= group.length;
+      sub.append(subheading, list);
+      node.append(sub);
+    }
+    content.append(node);
+  }
+  if (items.length > limit) content.append(button(`Show more (${items.length - limit} remaining)`, () => { limits[key] = limit + 200; save(); render(); }, 'secondary gallery-more'));
 }
 function renderDependencies(content: HTMLElement) {
   const views = el('div', 'toolbar dependency-views');
