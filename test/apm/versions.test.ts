@@ -17,6 +17,11 @@ test('compares versions by numeric parts and SemVer prerelease precedence', () =
   assert.equal(compareVersions('1.2.3', '1.2.3-beta'), 1);
   assert.equal(compareVersions('1.2.3-alpha.2', '1.2.3-alpha.10') < 0, true);
   assert.equal(compareVersions('1.2.3-alpha', '1.2.3-alpha.1') < 0, true);
+  assert.equal(compareVersions('1.0.0-Z', '1.0.0-a'), -1);
+  assert.equal(compareVersions('1.0.0-alpha.9007199254740992', '1.0.0-alpha.9007199254740993'), -1);
+  assert.equal(compareVersions('9007199254740992.0.0', '9007199254740993.0.0'), -1);
+  assert.equal(versionUpdateKind('9007199254740992.0.0', '9007199254740993.0.0'), 'major');
+  assert.equal(compareVersions('1.2.3+build.1', '1.2.3+build.2'), 0);
 });
 
 test('orders valid versions before invalid versions and sorts invalid versions lexically', () => {
