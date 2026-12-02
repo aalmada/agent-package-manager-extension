@@ -737,7 +737,7 @@ function mcpGroup(content: HTMLElement, scope: McpScope, title: string, descript
     add.disabled = state.busy || !state.trusted;
     heading.append(add);
   }
-  if (canAdd && group?.servers.some(row => row.origin === 'stale' || (row.origin !== 'dependency' && !row.configured))) {
+  if (canAdd && group?.manifest && !group.error && group.servers.some(row => row.origin !== 'dependency')) {
     const install = iconButton(`Install declared ${scope} MCP servers`, 'cloudDownload', () => mcpSend('install', scope));
     install.id = `mcp-install-${scope}`;
     attachTooltip(install, `Install declared servers: run apm install${scope === 'global' ? ' --global' : ''} so agent configurations match apm.yml.`);

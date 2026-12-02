@@ -158,10 +158,8 @@ export class McpManager {
     if (answer !== 'Install') return;
     this.assertOpen(scope);
     const result = await this.host.execute(scope, 'Installing declared dependencies', ['install', ...(scope.kind === 'global' ? ['--global'] : [])]);
-    if (result.exitCode !== 0) {
-      await this.host.showResult(`MCP server installation: ${scope.label}`, output(result));
-      throw new Error(`${install} failed. Review the result document.`);
-    }
+    await this.host.showResult(`MCP server installation: ${scope.label}`, output(result));
+    if (result.exitCode !== 0) throw new Error(`${install} failed. Review the result document.`);
     void vscode.window.showInformationMessage(`Installed the dependencies declared in ${where}.`);
   }
 
@@ -187,8 +185,8 @@ export class McpManager {
     });
     this.host.changed();
     const result = await this.host.execute(scope, `Removing MCP server ${name}`, ['install', ...(scope.kind === 'global' ? ['--global'] : [])]);
+    await this.host.showResult(`MCP server removal: ${name} — ${scope.label}`, output(result));
     if (result.exitCode !== 0) {
-      await this.host.showResult(`MCP server removal: ${name} — ${scope.label}`, output(result));
       throw new Error(`Removed "${name}" from apm.yml, but ${install} failed, so agent configurations may still list it. Review the result document, fix the problem, and choose Install declared servers on the MCP servers page.`);
     }
     void vscode.window.showInformationMessage(`Removed MCP server "${name}" from ${where}.`);
