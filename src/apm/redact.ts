@@ -50,14 +50,23 @@ export function redact(text: string): string {
   return result;
 }
 
-/** Masks values of sensitive options in an argument vector, as `--api-key value` or `--api-key=value`. */
+const embeddedValue = /(^|\s)(--?([^=\s"']+))(=|\s+)("[^"]*"?|'[^']*'?|\S+)/g;
+
+/** Masks sensitive option values in a command line passed as one argument, such as `sh -c "server --token value"`. */
+function redactEmbedded(arg: string): string {
+  return arg.replace(embeddedValue, (match, lead: string, flag: string, name: string, separator: string) =>
+    sensitiveName.test(name) ? `${lead}${flag}${separator}[redacted]` : match);
+}
+
+/** Masks values of sensitive options in an argument vector, as `--api-key value`, `--api-key=value`, or within a wrapped command. */
 export function redactArgs(args: readonly string[]): string[] {
   const option = /^--?([^=\s]+)$/;
   return args.map((arg, index) => {
     const assigned = /^(--?[^=\s]+)=(.+)$/.exec(arg);
     if (assigned && sensitiveName.test(assigned[1])) return `${assigned[1]}=[redacted]`;
     const previous = index ? option.exec(args[index - 1]) : null;
-    return previous && sensitiveName.test(previous[1]) ? '[redacted]' : arg;
+    if (previous && sensitiveName.test(previous[1])) return '[redacted]';
+    return /\s/.test(arg) ? redactEmbedded(arg) : arg;
   });
 }
 
