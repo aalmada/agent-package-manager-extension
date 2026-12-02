@@ -44,8 +44,9 @@ class Diagnostic {
 const disposable = () => ({ dispose() {} });
 function yamlDocument(text: string, name = 'apm.yml') {
   return {
-    uri: Uri.file(`/project/${name}`), eol: 1, getText: () => text,
-    lineAt: (line: number) => ({ lineNumber: line, text: text.split('\n')[line] }),
+    uri: Uri.file(`/project/${name}`), eol: text.includes('\r\n') ? 2 : 1, version: 1, getText: () => text,
+    update(value: string) { text = value; this.version++; },
+    lineAt: (line: number) => ({ lineNumber: line, text: text.split('\n')[line].replace(/\r$/, '') }),
     offsetAt: (position: { line: number; character: number }) => text.split('\n').slice(0, position.line).reduce((offset, line) => offset + line.length + 1, 0) + position.character,
     positionAt: (offset: number) => {
       const lines = text.slice(0, offset).split('\n');
@@ -108,6 +109,7 @@ function harness(root: string, trusted = true, includeScripts = false) {
     } },
     window: { showQuickPick: async (items: { label: string }[], options: { canPickMany?: boolean }) => {
       providers.quickPick = { items, options };
+      (providers.beforeQuickPick as (() => void) | undefined)?.();
       return options.canPickMany ? items.filter(item => item.label === providers.selectedTarget) : undefined;
     } },
     WorkspaceEdit: class { replace(uri: Uri, range: Range, text: string) { providers.edit = { uri, range, text }; } },
@@ -307,6 +309,49 @@ test('manifest assistance uses YAML ranges and does not select a contract', asyn
   host.providers.selectedTarget = '';
   await commands['apm.selectManifestTargets'](manifest.uri);
   assert.equal((host.providers.edit as { text: string }).text, '', 'Clearing the selection removes the explicit targets field');
+  registration.dispose();
+});
+
+test('target selection preserves comments and refuses edits made while the picker is open', async () => {
+  const host = harness('/project');
+  const registration = host.api.registerManifestAssistance({ async details() {} });
+  const commands = host.providers.commands as Record<string, (uri: Uri) => Promise<void>>;
+  const original = 'name:  demo\r\ntargets: # header\r\n  - copilot # previous target\r\n  - claude # retained target\r\nother:    value\r\n';
+  const manifest = yamlDocument(original);
+  host.providers.manifest = manifest;
+  host.providers.selectedTarget = 'claude';
+  await commands['apm.selectManifestTargets'](manifest.uri);
+  const edit = host.providers.edit as { range: Range; text: string };
+  const start = manifest.offsetAt({ line: edit.range.startLine, character: edit.range.startCharacter });
+  const end = manifest.offsetAt({ line: edit.range.endLine, character: edit.range.endCharacter });
+  const updated = original.slice(0, start) + edit.text + original.slice(end);
+  assert.ok(updated.startsWith('name:  demo\r\n'));
+  assert.ok(updated.endsWith('other:    value\r\n'));
+  assert.match(updated, /# header/);
+  assert.match(updated, /# previous target/);
+  assert.match(updated, /- claude # retained target/);
+  assert.ok(!/[^\r]\n/.test(updated));
+  assert.ok(!/\r\r\n/.test(updated));
+  assert.deepEqual(parseDocument(updated).toJS().targets, ['claude']);
+
+  const inline = yamlDocument('targets: [copilot, claude] # inline comment\nname: demo\n');
+  host.providers.manifest = inline;
+  host.providers.selectedTarget = 'copilot';
+  await commands['apm.selectManifestTargets'](inline.uri);
+  assert.match((host.providers.edit as { text: string }).text, /# inline comment/);
+
+  const empty = yamlDocument('targets: # header\n  - copilot # previous target\nname: demo\n');
+  host.providers.manifest = empty;
+  host.providers.selectedTarget = '';
+  await commands['apm.selectManifestTargets'](empty.uri);
+  assert.match((host.providers.edit as { text: string }).text, /# header/);
+  assert.match((host.providers.edit as { text: string }).text, /# previous target/);
+
+  host.providers.manifest = manifest;
+  host.providers.appliedEdit = undefined;
+  host.providers.beforeQuickPick = () => manifest.update(`description: changed\n${original}`);
+  await assert.rejects(commands['apm.selectManifestTargets'](manifest.uri), /changed while the target picker was open/);
+  assert.equal(host.providers.appliedEdit, undefined);
   registration.dispose();
 });
 

@@ -1,6 +1,6 @@
 import * as vscode from 'vscode';
 import { basename } from 'node:path';
-import { isMap, isNode, isScalar, isSeq, parseDocument, stringify } from 'yaml';
+import { Document, isMap, isNode, isScalar, isSeq, parseDocument } from 'yaml';
 import { descriptors } from './apm/commands';
 import { containsUrlCredentials } from './apm/redact';
 import { parseTargets } from './apm/actions';
@@ -114,13 +114,15 @@ export function registerManifestAssistance(callbacks: { details(dependency: stri
     if (!(uri instanceof vscode.Uri)) throw new Error('Select targets from an apm.yml file.');
     const document = await vscode.workspace.openTextDocument(uri);
     if (!safe(document)) throw new Error('Target selection requires a trusted workspace apm.yml file.');
-    const { document: yaml, errors } = manifestContext(document.getText());
+    const text = document.getText(), version = document.version;
+    const { document: yaml, errors } = manifestContext(text);
     if (errors.length || !isMap(yaml.contents)) throw new Error('Cannot select targets from an invalid apm.yml file.');
     const target = manifestTargets(yaml);
     if (!target?.key.range || !target.value.range) {
       throw new Error('The apm.yml targets array is no longer available.');
     }
     const current = target.value.items.flatMap(item => isScalar(item) && typeof item.value === 'string' ? [item.value] : []);
+    if (current.length !== target.value.items.length) throw new Error('The apm.yml targets array must contain only strings.');
     const available = targetOptions();
     const choices = [...new Set([...available, ...current])].map(value => ({
       label: value,
@@ -133,21 +135,38 @@ export function registerManifestAssistance(callbacks: { details(dependency: stri
       canPickMany: true
     });
     if (!selected) return;
+    if (!safe(document) || document.version !== version || document.getText() !== text) {
+      throw new Error('The apm.yml file changed while the target picker was open. Reopen the picker and try again.');
+    }
+    if (current.length === selected.length && current.every(value => selected.some(item => item.label === value))
+      && selected.every(item => current.includes(item.label))) return;
     const keyPosition = document.positionAt(target.key.range[0]);
     const line = document.lineAt(keyPosition.line);
     const fieldIndent = line.text.slice(0, keyPosition.character);
-    const firstItem = target.value.items[0];
-    const itemIndent = isNode(firstItem) && firstItem.range
-      ? document.lineAt(document.positionAt(firstItem.range[0]).line).text.match(/^\s*/)?.[0] ?? `${fieldIndent}  `
-      : `${fieldIndent}  `;
     const eol = document.eol === vscode.EndOfLine.CRLF ? '\r\n' : '\n';
-    const replacement = selected.length
-      ? `${fieldIndent}targets:${eol}${selected.map(item => `${itemIndent}- ${stringify(item.label).trim()}`).join(eol)}${eol}`
-      : '';
-    const text = document.getText();
+    const remaining = [...target.value.items];
+    const items = selected.map(item => {
+      const index = remaining.findIndex(node => isScalar(node) && node.value === item.label);
+      return index < 0 ? yaml.createNode(item.label) : remaining.splice(index, 1)[0];
+    });
+    if (target.key.anchor || remaining.some(node => isNode(node) && node.anchor) || (!items.length && target.value.anchor)) {
+      throw new Error('Cannot remove anchored targets with the picker. Edit the array manually.');
+    }
+    const displacedComments = remaining.flatMap(node => isNode(node) ? [node.commentBefore, node.comment].filter((comment): comment is string => !!comment) : []);
+    let replacement: string;
+    if (items.length) {
+      target.value.items = items;
+      target.value.commentBefore = [target.value.commentBefore, ...displacedComments].filter(Boolean).join('\n') || undefined;
+      const section = new Document();
+      section.set('targets', target.value);
+      replacement = section.toString().split('\n').map(line => line ? `${fieldIndent}${line}` : line).join(eol);
+    } else {
+      const comments = [target.value.commentBefore, ...displacedComments, target.value.comment].filter((comment): comment is string => !!comment);
+      replacement = comments.flatMap(comment => comment.split('\n').map(part => `${fieldIndent}#${part}${eol}`)).join('');
+    }
     const startOffset = text.lastIndexOf('\n', target.key.range[0] - 1) + 1;
     const start = document.positionAt(startOffset);
-    const end = document.positionAt(target.value.range[1]);
+    const end = document.positionAt(target.value.range[2]);
     const edit = new vscode.WorkspaceEdit();
     edit.replace(uri, new vscode.Range(start.line, start.character, end.line, end.character), replacement);
     if (!await vscode.workspace.applyEdit(edit)) throw new Error('Could not update the apm.yml targets array.');
