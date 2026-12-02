@@ -17,7 +17,7 @@ import { describeMcpServers } from './config/mcpServers';
 import { webviewHtml } from './views/html';
 import { filterTokens, withStatus, withToken, type Ordering } from './webview/filter';
 import { renderMarkdown } from './views/markdown';
-import { containsUrlCredentials, redact, safePayload } from './apm/redact';
+import { containsUrlCredentials, redact, redactArgs, safePayload } from './apm/redact';
 import { detectInstallation, selfUpdateCommand, type InstallMethod } from './apm/installation';
 import { formatWorkspaceAudit, packageIdentity, packageUpdateCommand, parseAudit, parseTargets, parseVersions, tail, verifyPackageUpdate, versionSource, withRef, type ActionResult, type PackageAction } from './apm/actions';
 import { applyCatalogVersions, applyUpdateRows, findInstalledPackage, getUpdateBadge, reconcileDetailContexts, retainUpdateResults, withCatalogInfo, withInstallations } from './apm/packageState';
@@ -1425,7 +1425,7 @@ class ApmExtension implements vscode.Disposable {
     try {
       return await this.serialize('apm-mutations', async () => {
         this.requireTrust();
-        this.output.appendLine(`\n$ apm ${redact(args.join(' '))} (${scope.label})`);
+        this.output.appendLine(`\n$ apm ${redact(redactArgs(args).join(' '))} (${scope.label})`);
         return vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title: `${title}…`, cancellable: true }, async (_progress, cancellation) => {
           const subscription = cancellation.onCancellationRequested(() => controller.abort());
           try {

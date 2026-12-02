@@ -1,6 +1,6 @@
 import * as vscode from 'vscode';
 import { projectManifestPath, readProjectManifest } from './apm/manifest';
-import { redact } from './apm/redact';
+import { redact, redactArgs } from './apm/redact';
 import type { ExecutionResult, Scope } from './apm/types';
 import {
   declaredMcpServerOffset, declaredMcpServers, parseCommandLine, removeDeclaredMcpServer,
@@ -30,6 +30,15 @@ export interface McpHost {
 type Kind = 'registry' | 'stdio' | 'remote';
 
 const output = (result: ExecutionResult) => redact(`Exit code: ${result.exitCode}\n${result.stdout}\n${result.stderr}`);
+
+function capturedResult(error: unknown): ExecutionResult | undefined {
+  if (!error || typeof error !== 'object' || !('result' in error)) return undefined;
+  const result = error.result;
+  if (!result || typeof result !== 'object' || !('exitCode' in result) || typeof result.exitCode !== 'number'
+    || !('stdout' in result) || typeof result.stdout !== 'string'
+    || !('stderr' in result) || typeof result.stderr !== 'string') return undefined;
+  return { exitCode: result.exitCode, stdout: result.stdout, stderr: result.stderr };
+}
 
 /** Adds, removes, and reveals MCP servers declared in a project apm.yml or the user manifest (~/.apm/apm.yml). */
 export class McpManager {
@@ -136,15 +145,14 @@ export class McpManager {
     const separator = args.indexOf('--');
     const flags = (separator < 0 ? args : args.slice(0, separator)).filter(arg => arg.startsWith('--'));
     if (!await this.host.supports(scope, flags)) throw new Error('This APM CLI cannot add MCP servers with these options. Upgrade APM.');
-    const command = `apm ${redact(args.join(' '))}`;
+    const command = `apm ${redact(redactArgs(args).join(' '))}`;
     const local = kind.server === 'stdio' ? ' The server command runs on this computer whenever an agent starts it.' : '';
     const answer = await vscode.window.showWarningMessage(
       `Add MCP server "${server}" to ${where}? Host: ${this.host.hostLabel()}. APM updates the manifest and your agent configuration files.${local} Only add servers you trust.\n${command}`, 'Add');
     if (answer !== 'Add') return;
     this.assertOpen(scope);
     const title = `MCP server installation: ${server} — ${scope.label}`;
-    const result = await this.host.execute(scope, `Adding MCP server ${server}`, args);
-    await this.host.showResult(title, output(result));
+    const result = await this.executeAndReport(scope, `Adding MCP server ${server}`, args, title);
     if (result.exitCode !== 0) throw new Error(`APM could not add MCP server "${server}". Review the result document.`);
     void vscode.window.showInformationMessage(`Added MCP server "${server}" to ${where}.`);
   }
@@ -157,8 +165,7 @@ export class McpManager {
       `Install the dependencies declared in ${where}? Host: ${this.host.hostLabel()}. ${install} updates your agent configurations to match the declared MCP servers and may also install other declared dependencies.`, 'Install');
     if (answer !== 'Install') return;
     this.assertOpen(scope);
-    const result = await this.host.execute(scope, 'Installing declared dependencies', ['install', ...(scope.kind === 'global' ? ['--global'] : [])]);
-    await this.host.showResult(`MCP server installation: ${scope.label}`, output(result));
+    const result = await this.executeAndReport(scope, 'Installing declared dependencies', ['install', ...(scope.kind === 'global' ? ['--global'] : [])], `MCP server installation: ${scope.label}`);
     if (result.exitCode !== 0) throw new Error(`${install} failed. Review the result document.`);
     void vscode.window.showInformationMessage(`Installed the dependencies declared in ${where}.`);
   }
@@ -184,8 +191,14 @@ export class McpManager {
       if (!await vscode.workspace.applyEdit(change) || !await document.save()) throw new Error('Could not update apm.yml.');
     });
     this.host.changed();
-    const result = await this.host.execute(scope, `Removing MCP server ${name}`, ['install', ...(scope.kind === 'global' ? ['--global'] : [])]);
-    await this.host.showResult(`MCP server removal: ${name} — ${scope.label}`, output(result));
+    const title = `MCP server removal: ${name} — ${scope.label}`;
+    let result: ExecutionResult;
+    try {
+      result = await this.executeAndReport(scope, `Removing MCP server ${name}`, ['install', ...(scope.kind === 'global' ? ['--global'] : [])], title);
+    } catch (error) {
+      const recovery = `${install} failed after apm.yml was updated. Agent configurations may still list "${name}". Review ${capturedResult(error) ? 'the result document' : 'APM Output'}, fix the problem, and choose Install declared servers on the MCP servers page.`;
+      throw new Error(`Removed "${name}" from apm.yml, but ${recovery}`, { cause: error });
+    }
     if (result.exitCode !== 0) {
       throw new Error(`Removed "${name}" from apm.yml, but ${install} failed, so agent configurations may still list it. Review the result document, fix the problem, and choose Install declared servers on the MCP servers page.`);
     }
@@ -199,5 +212,17 @@ export class McpManager {
     if (offset === undefined) throw new Error(`apm.yml no longer declares MCP server "${name}". Refresh and retry.`);
     const position = document.positionAt(offset);
     await vscode.window.showTextDocument(document, { selection: new vscode.Range(position, position), preview: false });
+  }
+
+  private async executeAndReport(scope: Scope, title: string, args: string[], reportTitle: string): Promise<ExecutionResult> {
+    try {
+      const result = await this.host.execute(scope, title, args);
+      await this.host.showResult(reportTitle, output(result));
+      return result;
+    } catch (error) {
+      const result = capturedResult(error);
+      if (result) await this.host.showResult(reportTitle, output(result));
+      throw error;
+    }
   }
 }

@@ -849,7 +849,7 @@ function updatesEmptyText(installed: PackageItem[], scope: Scope) {
 /** Installed and Updates show the current project and global installations as separate groups, like Marketplaces and MCP servers. */
 function renderScopeGroups(content: HTMLElement, section: 'installed' | 'updates', items: PackageItem[]) {
   const total = sectionPackages(section, state).length;
-  if (!items.length && (sectionLoading(section) || section === 'updates')) {
+  if (!items.length && sectionLoading(section) && section !== 'updates') {
     const empty = el('div', 'gallery-empty');
     empty.append(...emptyContent(section, total));
     content.append(empty);
@@ -884,10 +884,12 @@ function renderScopeGroups(content: HTMLElement, section: 'installed' | 'updates
       : `Installed in ${scope.label}/apm.yml and shared with everyone who uses the project.`));
     if (!scoped.length) {
       const installed = state.installed.filter(item => (item.scope ?? selected)?.kind === scope.kind);
+      const updateError = section === 'updates' && state.errors.some(error => error.startsWith(`Updates: ${scope.label}:`));
       node.append(el('p', 'empty', sectionLoading(section) ? section === 'updates' ? 'Checking for updates…' : 'Loading installed packages…'
         : narrowed ? 'No packages match your filters.'
           : section === 'updates' ? updatesEmptyText(installed, scope)
             : kind === 'project' && state.projectPresent === false ? `${scope.label} has no apm.yml yet.` : 'No packages installed.'));
+      if (updateError && !narrowed) node.append(action('Show APM Output', 'output'));
     }
     for (const [label, group] of marketplaceGroups(scoped)) {
       if (remaining <= 0) break;

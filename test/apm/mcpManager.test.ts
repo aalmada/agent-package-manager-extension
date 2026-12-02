@@ -18,7 +18,7 @@ const plain = <T>(value: T): T => JSON.parse(JSON.stringify(value));
 
 interface Input { title: string; validateInput?: (value: string) => string | undefined }
 
-function harness(project: Scope | undefined, global: Scope, options: { picks?: string[]; inputs?: string[]; confirm?: boolean; exitCode?: number } = {}) {
+function harness(project: Scope | undefined, global: Scope, options: { picks?: string[]; inputs?: string[]; confirm?: boolean; exitCode?: number; rejectWithResult?: boolean } = {}) {
   const picks = [...options.picks ?? []], inputs = [...options.inputs ?? []];
   const choices: string[][] = [], warnings: string[] = [], commands: { scope: Scope; args: string[] }[] = [], results: string[] = [];
   let changed = 0;
@@ -63,6 +63,13 @@ function harness(project: Scope | undefined, global: Scope, options: { picks?: s
     supports: async () => true,
     execute: async (scope: Scope, _title: string, args: string[]) => {
       commands.push({ scope, args });
+      if (options.rejectWithResult) {
+        const error = Object.assign(new Error('APM operation was cancelled.'), {
+          name: 'ApmError',
+          result: { stdout: 'Partial APM output', stderr: 'Operation cancelled', exitCode: 1 }
+        });
+        throw error;
+      }
       return { stdout: 'APM output', stderr: '', exitCode: options.exitCode ?? 0 };
     },
     showResult: async (_title: string, content: string) => { results.push(content); },
@@ -99,10 +106,12 @@ test('adding builds the canonical install command for each server kind and desti
     assert.deepEqual(plain(registry.commands[0]), { scope: project, args: ['install', '--mcp', 'io.github.example/server'] });
     assert.match(registry.warnings[0], /Add MCP server "io\.github\.example\/server" to demo\/apm\.yml\?/);
 
-    const stdio = harness(project, global, { picks: ['Local command (stdio)'], inputs: ['fetch', 'npx -y "@scope/server fetch"'] });
+    const stdio = harness(project, global, { picks: ['Local command (stdio)'], inputs: ['fetch', 'npx -y "@scope/server fetch" --api-key opaque-synthetic-credential'] });
     await stdio.manager.run('add', 'global');
-    assert.deepEqual(plain(stdio.commands[0].args), ['install', '--mcp', 'fetch', '--transport', 'stdio', '--global', '--', 'npx', '-y', '@scope/server fetch']);
+    assert.deepEqual(plain(stdio.commands[0].args), ['install', '--mcp', 'fetch', '--transport', 'stdio', '--global', '--', 'npx', '-y', '@scope/server fetch', '--api-key', 'opaque-synthetic-credential']);
     assert.match(stdio.warnings[0], /runs on this computer/);
+    assert.match(stdio.warnings[0], /--api-key \[redacted\]/);
+    assert.doesNotMatch(stdio.warnings[0], /opaque-synthetic-credential/);
 
     const remote = harness(project, global, { picks: ['Remote server (HTTP)', 'Server-sent events'], inputs: ['api', 'https://example.com/mcp'] });
     await remote.manager.run('add', 'project');
@@ -122,6 +131,10 @@ test('adding offers only initialized projects, honors a dismissed confirmation, 
     const failed = harness(project, global, { picks: ['From the MCP registry'], inputs: ['server'], exitCode: 1 });
     await assert.rejects(failed.manager.run('add', 'global'), /could not add MCP server "server"/);
     assert.match(failed.results[0], /Exit code: 1/);
+
+    const cancelled = harness(project, global, { picks: ['From the MCP registry'], inputs: ['server'], rejectWithResult: true });
+    await assert.rejects(cancelled.manager.run('add', 'global'), /cancelled/);
+    assert.match(cancelled.results[0], /Partial APM output/);
   } finally { await rm(root, { recursive: true, force: true }); }
 });
 
@@ -135,6 +148,15 @@ test('removing edits apm.yml in place, then reinstalls so APM clears agent confi
     assert.equal(await readFile(join(project.path, 'apm.yml'), 'utf8'), 'name: demo\ndependencies:\n  mcp:\n    # registry server\n    - name: fetch\n      registry: false\n');
     assert.deepEqual(plain(h.commands[0]), { scope: project, args: ['install'] });
     assert.equal(h.changes(), 1);
+
+    const interrupted = await fixture(manifest);
+    try {
+      const partial = harness(interrupted.project, interrupted.global, { rejectWithResult: true });
+      await assert.rejects(partial.manager.run('remove', 'project', 'io.github.example/server'),
+        /agent configurations may still list.*Review the result document/i);
+      assert.match(partial.results[0], /Partial APM output/);
+      assert.doesNotMatch(await readFile(join(interrupted.project.path, 'apm.yml'), 'utf8'), /io\.github\.example\/server/);
+    } finally { await rm(interrupted.root, { recursive: true, force: true }); }
 
     await assert.rejects(h.manager.run('remove', 'project', 'missing'), /no longer declares MCP server "missing"/);
     const declined = harness(project, global, { confirm: false });
