@@ -29,7 +29,7 @@ Every operation that can change files or run code asks for confirmation in a non
 
 - Installing, updating, and uninstalling packages, including applying a previewed operation.
 - Installing an MCP server.
-- Initializing and compiling a project.
+- Initializing and compiling a project, including compile and watch tasks.
 - Running a manifest script or lifecycle event, changing lifecycle trust, and adding or replacing a lifecycle block.
 - Approving or denying executable primitives.
 - Saving an SBOM.

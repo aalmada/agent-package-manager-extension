@@ -100,7 +100,7 @@ To save a task in `.vscode/tasks.json`, use the `apm` task type:
 }
 ```
 
-Supported `workflow` values are `compile`, `watch`, `validate`, `audit`, and `script`. Built-in workflows stream through a managed task terminal that redacts output. Tasks check CLI capabilities when they run. Watch has no time limit and does not block package actions or settings synchronization.
+Supported `workflow` values are `compile`, `watch`, `validate`, `audit`, and `script`. Built-in workflows stream through a managed task terminal that redacts output. Running `compile` or `watch` asks for confirmation naming the workspace and host; `validate` and `audit` do not. Tasks check CLI capabilities when they run. Watch has no time limit and does not block package actions or settings synchronization.
 
 ### Manifest scripts
 

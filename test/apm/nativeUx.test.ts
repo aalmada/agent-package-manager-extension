@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, writeFile, rm, symlink, unlink } from 'node:fs/promises';
+import { mkdtemp, mkdir, readFile, writeFile, rm, symlink, unlink } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { createRequire } from 'node:module';
@@ -63,15 +63,21 @@ function harness(root: string, trusted = true, includeScripts = false) {
     constructor(readonly definition: object, readonly scope: object, readonly name: string, readonly source: string, readonly execution: object) {}
   }
   const vscode = {
-    authentication: { getSession: async () => undefined },
+    authentication: { getSession: async () => undefined }, env: { remoteName: undefined },
     Uri, Range, CodeLens, Diagnostic, DiagnosticSeverity: { Error: 0, Warning: 1, Information: 2 }, EndOfLine: { LF: 1, CRLF: 2 },
     RelativePattern: class { constructor(readonly root: Uri, readonly pattern: string) {} },
-    EventEmitter: class { event = () => disposable(); fire() {} dispose() {} },
+    EventEmitter: class {
+      private listeners = new Set<(value: unknown) => void>();
+      event = (listener: (value: unknown) => void) => { this.listeners.add(listener); return { dispose: () => this.listeners.delete(listener) }; };
+      fire(value: unknown) { for (const listener of this.listeners) listener(value); }
+      dispose() { this.listeners.clear(); }
+    },
     Task, CustomExecution: class { constructor(readonly callback: () => Promise<object>) {} },
     TaskRevealKind: { Always: 1 }, TaskPanelKind: { Dedicated: 2 },
     workspace: {
       isTrusted: trusted, workspaceFolders: [folder], textDocuments: [],
-      getConfiguration: () => ({ get: (_name: string, fallback: unknown) => _name === 'tasks.includeScripts' ? includeScripts : fallback }),
+      getConfiguration: () => ({ get: (name: string, fallback: unknown) => name === 'tasks.includeScripts' ? includeScripts :
+        name === 'executablePath' ? providers.executable ?? fallback : fallback }),
       openTextDocument: async () => providers.manifest,
       applyEdit: async (edit: object) => { providers.appliedEdit = edit; return true; },
       registerTextDocumentContentProvider: (_scheme: string, provider: object) => { providers.decoded = provider; return disposable(); },
@@ -107,11 +113,19 @@ function harness(root: string, trusted = true, includeScripts = false) {
       commands[id] = callback;
       return disposable();
     } },
-    window: { showQuickPick: async (items: { label: string }[], options: { canPickMany?: boolean }) => {
-      providers.quickPick = { items, options };
-      (providers.beforeQuickPick as (() => void) | undefined)?.();
-      return options.canPickMany ? items.filter(item => item.label === providers.selectedTarget) : undefined;
-    } },
+    window: {
+      showQuickPick: async (items: { label: string }[], options: { canPickMany?: boolean }) => {
+        providers.quickPick = { items, options };
+        (providers.beforeQuickPick as (() => void) | undefined)?.();
+        return options.canPickMany ? items.filter(item => item.label === providers.selectedTarget) : undefined;
+      },
+      showWarningMessage: async (message: string, ...actions: unknown[]) => {
+        assert.ok(actions.every(action => typeof action === 'string'));
+        const warnings = (providers.warnings ??= []) as string[];
+        warnings.push(message);
+        return providers.warningWait ? await providers.warningWait : providers.warningAnswer;
+      }
+    },
     WorkspaceEdit: class { replace(uri: Uri, range: Range, text: string) { providers.edit = { uri, range, text }; } },
     Disposable: { from: (...items: { dispose(): void }[]) => ({ dispose() { for (const item of items) item.dispose(); } }) },
     CompletionItemKind: { Property: 1, EnumMember: 2 }, CodeActionKind: { Source: 'source', QuickFix: 'quickfix' },
@@ -274,6 +288,66 @@ test('task discovery refreshes cached manifests and retries failures', async () 
     await Promise.all([obsolete, current]);
     assert.equal(provider.provideTasks(), current, 'Obsolete completion does not replace newer discovery');
   } finally { registration.dispose(); await rm(root, { recursive: true, force: true }); }
+});
+
+test('compile and watch tasks require scoped confirmation before launching APM', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'apm-task-confirm-'));
+  try {
+    await writeFile(join(root, 'apm.yml'), 'name: test\n');
+    await writeFile(join(root, 'compile'), [
+      'const fs = require("node:fs");',
+      'fs.appendFileSync("calls.log", JSON.stringify(process.argv.slice(2)) + "\\n");',
+      'if (process.argv.includes("--help")) console.log("  --watch\\n  --validate");'
+    ].join('\n'));
+    const host = harness(root);
+    host.providers.executable = process.execPath;
+    const registration = host.api.registerApmTaskProvider(message => assert.fail(message));
+    const provider = host.providers.tasks as { provideTasks(): Promise<{
+      definition: { workflow: string }; execution: { callback(): Promise<{
+        open(): void; close(): void; onDidClose(listener: (code: number) => void): void;
+      }> };
+    }[]> };
+    const tasks = await provider.provideTasks();
+    const run = async (workflow: string) => {
+      const terminal = await tasks.find(task => task.definition.workflow === workflow)!.execution.callback();
+      const finished = new Promise<number>(resolve => terminal.onDidClose(resolve));
+      terminal.open();
+      return finished;
+    };
+    for (const workflow of ['compile', 'watch']) {
+      host.providers.warningAnswer = undefined;
+      assert.equal(await run(workflow), 130);
+      await assert.rejects(readFile(join(root, 'calls.log')), { code: 'ENOENT' });
+      const warning = (host.providers.warnings as string[]).at(-1)!;
+      assert.match(warning, /project/);
+      assert.ok(warning.includes(root));
+      assert.match(warning, /Host: Local/);
+    }
+    host.providers.warningAnswer = 'Run';
+    assert.equal(await run('compile'), 0);
+    assert.equal(await run('watch'), 0);
+    const calls = (await readFile(join(root, 'calls.log'), 'utf8')).trim().split('\n').map(line => JSON.parse(line));
+    assert.deepEqual(calls, [['--help'], [], ['--help'], ['--watch']]);
+    const warnings = (host.providers.warnings as string[]).length;
+    assert.equal(await run('validate'), 0);
+    assert.equal((host.providers.warnings as string[]).length, warnings);
+    registration.dispose();
+
+    const cancelled = harness(root);
+    cancelled.providers.executable = process.execPath;
+    let release!: (answer: string) => void, probes = 0;
+    cancelled.providers.warningWait = new Promise<string>(resolve => { release = resolve; });
+    const cancelledRegistration = cancelled.api.registerApmTaskProvider(message => assert.fail(message), operation => operation(),
+      async () => { probes++; return {}; });
+    const cancelledProvider = cancelled.providers.tasks as typeof provider;
+    const terminal = await (await cancelledProvider.provideTasks()).find(task => task.definition.workflow === 'compile')!.execution.callback();
+    terminal.open();
+    terminal.close();
+    release('Run');
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(probes, 0, 'Closing a task while confirmation is open must not start even a CLI probe');
+    cancelledRegistration.dispose();
+  } finally { await rm(root, { recursive: true, force: true }); }
 });
 
 test('manifest assistance uses YAML ranges and does not select a contract', async () => {
