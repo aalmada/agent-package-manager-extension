@@ -11,7 +11,7 @@ const CONFIG = 'apm.sync.config';
 /** State from the removed `apm.marketplaces` setting synchronization. */
 const RETIRED = ['apm.sync.marketplaces', 'apm.sync.legacyMarketplacesMigrated'];
 const SEEDED = 'apm.marketplaces.defaultSeeded';
-const DEFAULT_MARKETPLACE = 'netfabric/intelligentium';
+const DEFAULT_MARKETPLACE = 'https://github.com/netfabric/intelligentium';
 
 function summary(result: ExecutionResult) {
   return (result.stderr || result.stdout).replace(/\[[x*i+!]\]\s*/g, '').replace(/\s+/g, ' ').trim() || `exit code ${result.exitCode}`;

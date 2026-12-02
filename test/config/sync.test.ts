@@ -69,6 +69,20 @@ test('default marketplace retries only on request and never returns after remova
   } finally { await rm(home, { recursive: true, force: true }); }
 });
 
+test('default marketplace always targets GitHub.com when GITHUB_HOST is set', async () => {
+  const home = await mkdtemp(join(tmpdir(), 'apm-seed-host-'));
+  const previous = process.env.GITHUB_HOST;
+  process.env.GITHUB_HOST = 'git.enterprise.test';
+  try {
+    const host = harness(home);
+    await host.sync.sync();
+    assert.deepEqual(host.calls, ['marketplace add https://github.com/netfabric/intelligentium --name intelligentium']);
+  } finally {
+    if (previous === undefined) delete process.env.GITHUB_HOST; else process.env.GITHUB_HOST = previous;
+    await rm(home, { recursive: true, force: true });
+  }
+});
+
 test('an explicit retry waits for an in-flight attempt and queued automatic sync', async () => {
   const home = await mkdtemp(join(tmpdir(), 'apm-seed-race-'));
   try {
