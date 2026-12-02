@@ -176,6 +176,17 @@ const shots: Shot[] = [
       user: [marketplaceRows[0], { ...marketplaceRows[1], shadowed: true }],
       project: { label: workspace.label, manifest: true, entries: [{ ...marketplaceRows[1], ref: 'stable' }] }
     } }) },
+  { file: 'mcp-servers.png', width: 1100, height: 650, saved: { gallerySection: 'mcp' },
+    state: browserState({ mode: 'gallery', gallery: true, browserSearch: '', mcpConfig: {
+      project: { label: workspace.label, manifest: true, servers: [
+        { name: 'io.github.github/github-mcp-server', origin: 'registry', configured: true, targets: ['claude', 'copilot'] },
+        { name: 'fetch', origin: 'selfDefined', transport: 'stdio', detail: 'npx -y @modelcontextprotocol/server-fetch', configured: true, targets: ['copilot'] },
+        { name: 'docs-search', origin: 'dependency', transport: 'http', detail: 'https://mcp.contoso.example/docs', configured: true, targets: ['copilot'], requiredBy: ['contoso/agent-plugins'] }
+      ] },
+      global: { label: 'Global (user)', manifest: true, servers: [
+        { name: 'notes', origin: 'selfDefined', transport: 'stdio', detail: 'uvx notes-mcp', settings: ['NOTES_DIR'], configured: true, targets: ['claude'] }
+      ] }
+    } }) },
   { file: 'package-browser-dependency-tree.png', width: 1100, height: 560, saved: { gallerySection: 'dependencies', dependencyView: 'tree' },
     state: browserState({ mode: 'gallery', gallery: true, browserSearch: '', dependencyTrees: { [`workspace:${workspace.path}`]: { root: workspaceTree } } }) },
   { file: 'search-filters.png', width: 340, height: 360, state: browserState(), search: '@installed @scope:workspace' },

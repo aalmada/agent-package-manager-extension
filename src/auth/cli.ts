@@ -31,10 +31,13 @@ const compatibilityError = 'This APM CLI cannot safely route different repositor
 export async function cliEnvironment(authentication: CliAuthentication, args: readonly string[],
   cwd: string, home: string, signal?: AbortSignal, pass?: AccessPass, cliVersion?: () => Promise<string>): Promise<Record<string, string>> {
   signal?.throwIfAborted();
+  // Arguments after `--` belong to an MCP server command, not to APM.
+  const separator = args.indexOf('--');
+  const options = separator < 0 ? args : args.slice(0, separator);
   const field = args[0] === 'view' ? args.indexOf('versions', 1) : -1;
   const remoteVersions = field > 1 && args.slice(1, field).some(value => !value.startsWith('-')) &&
     !args.some(value => value === '--file' || value.startsWith('--file='));
-  if (!args.length || args.includes('--help') || args.includes('--version') || (localCommands.has(args[0]) && !remoteVersions)) return {};
+  if (!args.length || options.includes('--help') || options.includes('--version') || (localCommands.has(args[0]) && !remoteVersions)) return {};
   // Scripts are project code, not repository authentication clients.
   if (args[0] === 'run') return {};
   if (args[0] === 'marketplace' && !['add', 'update', 'check'].includes(args[1])) return {};
@@ -77,10 +80,12 @@ export async function cliEnvironment(authentication: CliAuthentication, args: re
     if (args[1] === 'add') add(args[2], defaultGithubOrigin());
     else for (const marketplace of registered.filter(entry => !args[2] || entry.name === args[2])) await addMarketplace(marketplace, []);
   } else {
-    const global = args.includes('--global') || args.includes('-g');
+    // MCP installs name servers, not packages.
+    const mcp = options.some(value => value === '--mcp' || value.startsWith('--mcp='));
+    const global = options.includes('--global') || options.includes('-g');
     const root = global ? join(home, '.apm') : cwd;
     const { expressions, defaultOrigin } = await dependencyContext(root);
-    for (const arg of args.slice(1).filter(value => !value.startsWith('-'))) expression(arg, defaultOrigin);
+    if (!mcp) for (const arg of options.slice(1).filter(value => !value.startsWith('-'))) expression(arg, defaultOrigin);
     for (const dependency of expressions) expression(dependency, defaultOrigin);
     const effective = global ? registered : mergeProjectMarketplaces(registered, await readProjectMarketplaces(root, home));
     for (const [name, plugins] of selectedMarketplaces) {

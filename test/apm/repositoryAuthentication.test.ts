@@ -431,6 +431,24 @@ test('direct private subdirectory installs select another authorized account aft
   } finally { await rm(home, { recursive: true, force: true }); }
 });
 
+test('MCP server names, option values, and server command arguments do not select credentials or scope', async () => {
+  const home = await mkdtemp(join(tmpdir(), 'apm-mcp-auth-'));
+  try {
+    const host = harness();
+    host.state.respond = () => new Response('', { status: 200 });
+    for (const args of [
+      ['install', '--mcp', 'org/a', '--transport', 'stdio', '--', 'npx', 'org/b', '-g'],
+      ['install', '--mcp', 'remote', '--transport', 'http', '--url', 'https://github.com/org/c'],
+      ['install', '--mcp=org/d', '--global']
+    ]) assert.deepEqual(await cliEnvironment(host.auth, args, home, home), {}, args.join(' '));
+    assert.deepEqual(host.requests, []);
+    await writeFile(join(home, 'apm.yml'), 'name: demo\ndependencies:\n  apm: [org/a]\n');
+    host.state.respond = (_url, headers) => new Response('', { status: headers.get('Authorization') === 'Bearer token-one' ? 200 : 404 });
+    const environment = await cliEnvironment(host.auth, ['install', '--mcp', 'fetch', '--transport', 'stdio', '--', 'srv', '--version'], home, home);
+    assert.equal(environment.GITHUB_APM_PAT, 'token-one', 'Server arguments cannot skip credential selection for manifest dependencies');
+  } finally { await rm(home, { recursive: true, force: true }); }
+});
+
 test('known private metadata uses one authenticated file request and cached read-only probes', async t => {
   const host = harness();
   let now = 1000;

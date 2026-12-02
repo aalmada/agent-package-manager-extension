@@ -1574,34 +1574,27 @@ test('MCP registry discovery runs only the selected explicit query and preserves
   assert.equal(cancelled.argv.length, 0);
 });
 
-test('MCP installation uses the independent destination picker and confirms the mutation', async () => {
-  const root = await mkdtemp(join(tmpdir(), 'apm-mcp-install-'));
-  try {
-    await writeFile(join(root, 'apm.yml'), 'name: mcp-install\n');
-    const host = harness({
-      root,
-      picks: [0],
-      inputs: ['io.github.example/server'],
-      output: () => ({ stdout: 'Added MCP server to apm.yml.', stderr: '', exitCode: 0 })
-    });
-    await host.extension.installMcpServer();
-    assert.deepEqual(Array.from(host.argv[0]), ['install', '--mcp', 'io.github.example/server']);
-    assert.equal(host.executionScopes[0]?.path, root);
-    assert.match(host.confirmations[0], /apm install in project/);
-    assert.match(host.previews[0].content, /Added MCP server/);
+test('MCP commands delegate to the manager and run mutations serialized with progress and refresh', async () => {
+  const host = harness({ output: () => ({ stdout: 'Added', stderr: '', exitCode: 0 }) });
+  const runs: unknown[][] = [];
+  Reflect.set(host.extension, 'mcpManager', { run: async (...args: unknown[]) => { runs.push(args); } });
+  await host.extension.installMcpServer();
+  await host.extension.handle({ type: 'mcp', action: 'remove', scope: 'global', name: 'fetch' }, { mode: 'gallery', gallery: true, extra: {} });
+  assert.deepEqual(runs, [['add'], ['remove', 'global', 'fetch']]);
 
-    const cancelled = harness({ root, picks: [0], inputs: ['io.github.example/server'], cancelConfirmation: true });
-    await cancelled.extension.installMcpServer();
-    assert.equal(cancelled.argv.length, 0, 'Dismissing the install confirmation does not run APM');
-  } finally { await rm(root, { recursive: true, force: true }); }
+  const global: Scope = { kind: 'global', label: 'Global (user)', path: '/home/test/.apm' };
+  const execute: (scope: Scope, title: string, args: string[]) => Promise<{ exitCode: number }> = Reflect.get(host.extension, 'executeMutation').bind(host.extension);
+  const result = await execute(global, 'Adding MCP server fetch', ['install', '--mcp', 'fetch', '--global']);
+  assert.equal(result.exitCode, 0);
+  assert.deepEqual(Array.from(host.argv[0]), ['install', '--mcp', 'fetch', '--global']);
+  assert.equal(host.executionScopes[0]?.kind, 'global');
+  assert.deepEqual(host.progressLocations, [1]);
+  assert.equal(host.counts().serializations, 1);
+  assert.equal(host.counts().refreshes, 1);
 
-  const global = harness({
-    picks: [0],
-    inputs: ['io.github.example/server']
-  });
-  await global.extension.installMcpServer();
-  assert.deepEqual(Array.from(global.argv[0]), ['install', '--global', '--mcp', 'io.github.example/server']);
-  assert.equal(global.executionScopes[0]?.kind, 'global');
+  const untrusted = harness({ trusted: false });
+  await assert.rejects(Reflect.get(untrusted.extension, 'executeMutation').call(untrusted.extension, global, 'Add', ['install']), /Trust this workspace/);
+  assert.equal(untrusted.argv.length, 0);
 });
 
 test('lifecycle discovery and dry runs stay read-only while execution requires explicit confirmation', async () => {
@@ -1868,6 +1861,9 @@ test('the package browser loads dependency trees in place per scope and reuses t
   await host.extension.handle({ type: 'dependencyTree', scopeKey: key }, { mode: 'browser', extra: {} });
   assert.equal(host.previews.length, 3, 'Outside the package browser window the tree opens as a text report');
   assert.throws(() => parseMessage({ type: 'dependencyTree', scopeKey: 1 }), /Invalid dependency tree request/);
+  assert.deepEqual(parseMessage({ type: 'install', scopeKey: 'global:/home/.apm' }), { type: 'install', scopeKey: 'global:/home/.apm' });
+  assert.deepEqual(parseMessage({ type: 'updateAll' }), { type: 'updateAll' });
+  assert.throws(() => parseMessage({ type: 'updateAll', scopeKey: 1 }), /Invalid package scope request/);
   assert.throws(() => parseMessage({ type: 'dependencyTreeText' }), /Unknown/);
 });
 
@@ -1880,7 +1876,7 @@ test('More APM actions picker exposes recently added workflows', async () => {
   assert.deepEqual(host.choices[0].labels, [
     'Dependency Reports', 'View Dependency Tree', 'Explain Dependency', 'Find File Owner',
     'Review Executable Trust', 'Manage Executable Trust', 'Explain Package Policy',
-    'Check Marketplace Health', 'Discover MCP Servers', 'Install MCP Server',
+    'Check Marketplace Health', 'Discover MCP Servers', 'Add MCP Server', 'Manage MCP Servers',
     'Manage Lifecycle Workflows'
   ]);
 });
@@ -1916,6 +1912,15 @@ test('native install gathers package source and leaves manifest targets unchange
   const script = harness();
   await assert.rejects(script.extension.workflow('runScript'), /includeScripts/);
   assert.equal(script.executions.length, 0);
+});
+
+test('a package browser group installs into its scope without asking for a destination', async () => {
+  const host = harness({ picks: [0], inputs: ['owner/repo'] });
+  const global = host.extension.state.scopes.find(scope => scope.kind === 'global')!;
+  await host.extension.handle({ type: 'install', scopeKey: `global:${global.path}` }, host.panel);
+  assert.deepEqual(host.prompts, ['Install APM package', 'Install APM package']);
+  assert.deepEqual(Array.from(host.argv[0]), ['install', '--global', 'owner/repo']);
+  await assert.rejects(host.extension.handle({ type: 'install', scopeKey: 'workspace:/closed' }, host.panel), /no longer open/);
 });
 
 test('installation explains CLI-rejected Git subpaths from stdout or stderr without prevalidating hosts', async () => {
@@ -2541,6 +2546,15 @@ test('Update All respects the scope filter and cancellation prevents mutations',
 
   assert.deepEqual(host.argv.map(args => Array.from(args)), [['update', '--yes', '--global']]);
   assert.equal(host.executionScopes[0]?.kind, 'global');
+
+  const only = harness();
+  only.extension.state.installed = [{ ...item, scope: only.extension.state.scopes.find(scope => scope.kind === 'workspace' && scope.path === '/project')! },
+    { ...item, id: 'global::sample', scope: only.extension.state.scopes.find(scope => scope.kind === 'global')! }];
+  Reflect.set(only.extension, 'search', '@scope:global');
+  only.panel.mode = 'gallery';
+  refreshUpdatedScope(only);
+  await only.extension.handle({ type: 'updateAll', scopeKey: 'workspace:/project' }, only.panel);
+  assert.deepEqual(only.argv.map(args => Array.from(args)), [['update', '--yes']], 'A group scope overrides the scope filter');
 
   const cancelled = harness({ cancelConfirmation: true });
   cancelled.extension.state.installed = [{ ...item, scope: cancelled.extension.state.scopes[0] }];

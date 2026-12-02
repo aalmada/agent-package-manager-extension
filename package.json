@@ -150,7 +150,7 @@
       },
       {
         "command": "apm.mcp.install",
-        "title": "APM: Install MCP Server"
+        "title": "APM: Add MCP Server"
       },
       {
         "command": "apm.lifecycle",
@@ -177,6 +177,10 @@
       {
         "command": "apm.marketplaces",
         "title": "APM: Manage Marketplaces"
+      },
+      {
+        "command": "apm.mcpServers",
+        "title": "APM: Manage MCP Servers"
       },
       {
         "command": "apm.settings",

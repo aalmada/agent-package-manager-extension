@@ -1077,18 +1077,83 @@ test('package browser manages project and user marketplaces in one section', () 
   } finally { page.dom.window.close(); }
 });
 
+test('package browser manages project and global MCP servers without showing setting values', () => {
+  const page = browser();
+  try {
+    Object.assign(page.state, { mode: 'gallery', gallery: true, browserSearch: '', mcpConfig: {
+      project: { label: 'project', manifest: true, servers: [
+        { name: 'io.github.example/server', origin: 'registry', version: '1.2.0', configured: true, targets: ['claude', 'copilot'] },
+        { name: 'fetch', origin: 'selfDefined', transport: 'stdio', detail: 'npx -y server-fetch', dev: true, settings: ['API_TOKEN'], configured: false, targets: [] },
+        { name: 'from-package', origin: 'dependency', configured: true, targets: ['copilot'], requiredBy: ['acme/plugin'] },
+        { name: 'leftover', origin: 'stale', configured: true, targets: [] }
+      ] },
+      global: { label: 'Global (user)', manifest: false, servers: [] }
+    } });
+    page.update();
+    page.dom.window.dispatchEvent(new page.dom.window.MessageEvent('message', { data: { type: 'showSection', section: 'mcp' } }));
+    const document = page.document;
+    assert.equal(document.querySelector('#gallery-nav-mcp')!.getAttribute('aria-current'), 'page');
+    assert.equal(document.querySelector('#gallery-nav-mcp .gallery-nav-count')!.textContent, '4');
+    assert.equal(document.querySelector('.gallery-header h1')!.textContent, 'MCP servers');
+    assert.equal(document.querySelector('.gallery-filter-panel, .gallery-filters'), null, 'Package filters are hidden');
+    assert.deepEqual([...document.querySelectorAll('.marketplace-group .gallery-group-heading > span:first-child')].map(node => node.textContent),
+      ['Project MCP servers', 'Global MCP servers']);
+    const row = (name: string) => document.getElementById(`mcp-project-${name}`)!;
+    const actions = (name: string) => [...row(name).querySelectorAll<HTMLButtonElement>('.marketplace-actions button')];
+    assert.match(row('io.github.example/server').textContent!, /Registry.*version: 1\.2\.0.*Configured for: claude, copilot/);
+    assert.match(row('fetch').textContent!, /Self-defined.*stdio.*Dev.*Not installed.*npx -y server-fetch.*Settings: API_TOKEN/);
+    assert.match(row('from-package').textContent!, /From a dependency.*Required by acme\/plugin/);
+    assert.match(row('leftover').textContent!, /No longer declared/);
+    assert.deepEqual(actions('io.github.example/server').map(node => node.title), ['Registry details', 'Show in apm.yml', 'Remove']);
+    assert.deepEqual(actions('fetch').map(node => node.title), ['Show in apm.yml', 'Remove']);
+    assert.deepEqual(actions('from-package'), []);
+    assert.deepEqual(actions('leftover'), []);
+    assert.ok(actions('fetch').every(node => node.classList.contains('icon-button') && node.textContent === '' && node.querySelector('svg[aria-hidden="true"]')));
+    for (const [label, action] of [
+      ['Show registry details for io.github.example/server', 'details'], ['Show io.github.example/server in apm.yml', 'reveal'], ['Remove io.github.example/server', 'remove']
+    ]) {
+      actions('io.github.example/server').find(node => node.getAttribute('aria-label') === label)!.click();
+      assert.equal(JSON.stringify(page.messages.at(-1)), JSON.stringify({ type: 'mcp', action, scope: 'project', name: 'io.github.example/server' }));
+    }
+    for (const [id, message] of [
+      ['mcp-add', { type: 'mcp', action: 'add' }], ['mcp-browse', { type: 'mcp', action: 'browse' }], ['mcp-registry', { type: 'mcp', action: 'registry' }],
+      ['mcp-add-project', { type: 'mcp', action: 'add', scope: 'project' }], ['mcp-add-global', { type: 'mcp', action: 'add', scope: 'global' }],
+      ['mcp-install-project', { type: 'mcp', action: 'install', scope: 'project' }]
+    ] as const) {
+      document.querySelector<HTMLButtonElement>(`#${id}`)!.click();
+      assert.equal(JSON.stringify(page.messages.at(-1)), JSON.stringify(message), id);
+    }
+    assert.match(document.querySelector('#mcp-group-global')!.parentElement!.textContent!, /No global MCP servers/);
+    assert.equal(document.querySelector('#mcp-install-global'), null, 'Install needs a declared server');
+
+    page.state.mcpConfig = { ...page.state.mcpConfig!, global: { label: 'Global (user)', manifest: true, servers: [{ name: 'edited', origin: 'selfDefined', configured: true, targets: ['copilot'] }] } };
+    page.update();
+    assert.ok(document.querySelector('#mcp-install-global'), 'Install stays available so edited declarations can be reapplied');
+
+    page.state.mcpConfig = { global: { label: 'Global (user)', manifest: true, servers: [], error: 'bad yaml' }, project: { label: 'project', manifest: false, servers: [] } };
+    page.update();
+    assert.equal(document.querySelector('#mcp-add-project'), null);
+    assert.equal(document.querySelector('#mcp-add-global'), null);
+    assert.match(document.querySelector('#mcp-group-project')!.parentElement!.textContent!, /has no apm\.yml yet/);
+    assert.match(document.querySelector('#mcp-group-global')!.parentElement!.textContent!, /Could not read apm\.yml: bad yaml/);
+    page.state.busy = true; page.update();
+    assert.ok(document.querySelector<HTMLButtonElement>('#mcp-add')!.disabled);
+  } finally { page.dom.window.close(); }
+});
+
 test('package browser groups cards by marketplace, filters in place and opens details with a back button', () => {
   const page = browser();
   try {
     page.state.installed.push({ id: 'direct::tool', name: 'tool', marketplace: '', version: '3.0.0', installed: true, description: 'Direct install',
       scope: { kind: 'global', path: '/home/.apm', label: 'Global (user)' } });
+    page.state.scopes.push({ kind: 'global', path: '/home/.apm', label: 'Global (user)' });
     Object.assign(page.state, { mode: 'gallery', gallery: true, browserSearch: '' });
     page.update();
     const root = page.document.querySelector<HTMLElement>('#app')!;
     assert.equal(root.className, 'gallery');
     assert.deepEqual([...page.document.querySelectorAll('.gallery-nav-item')].map(item =>
       [item.querySelector('.gallery-nav-label')?.textContent, item.querySelector('.gallery-nav-count')?.textContent]),
-    [['Catalog', '2'], ['Installed', '2'], ['Updates', '1'], ['Dependencies', '2'], ['Marketplaces', '0']]);
+    [['Catalog', '2'], ['Installed', '2'], ['Updates', '1'], ['Dependencies', '2'], ['Marketplaces', '0'], ['MCP servers', '0']]);
     assert.equal(page.document.querySelector('#gallery-nav-catalog')!.getAttribute('aria-current'), 'page');
     assert.equal(page.document.querySelector('.gallery-header h1')!.textContent, 'Browse packages');
     assert.deepEqual([...page.document.querySelectorAll('.gallery-group-heading > span:first-child')].map(node => node.textContent), ['one', 'two']);
@@ -1099,9 +1164,9 @@ test('package browser groups cards by marketplace, filters in place and opens de
     press('ArrowDown');
     assert.equal(page.document.activeElement?.id, 'gallery-nav-installed');
     press('End');
-    assert.equal(page.document.activeElement?.id, 'gallery-nav-marketplaces');
+    assert.equal(page.document.activeElement?.id, 'gallery-nav-mcp');
     press('ArrowUp');
-    assert.equal(page.document.activeElement?.id, 'gallery-nav-dependencies');
+    assert.equal(page.document.activeElement?.id, 'gallery-nav-marketplaces');
     press('Home');
     assert.equal(page.document.activeElement?.id, 'gallery-nav-catalog');
 
@@ -1112,8 +1177,50 @@ test('package browser groups cards by marketplace, filters in place and opens de
     assert.ok(galleryInstall?.querySelector('svg'));
     galleryInstall!.click();
     assert.equal(JSON.stringify(page.messages.at(-1)), '{"type":"install"}');
-    assert.deepEqual([...page.document.querySelectorAll('.gallery-group-heading > span:first-child')].map(node => node.textContent), ['one', 'Other sources']);
-    assert.match(page.document.querySelector('.gallery-group:last-of-type .package-card')!.textContent!, /tool.*3\.0\.0.*Direct install.*Global/);
+    const headings = (selector: string) => [...page.document.querySelectorAll(`${selector} > span:first-child`)].map(node => node.textContent);
+    assert.deepEqual(headings('h2.gallery-group-heading'), ['Project packages', 'Global packages']);
+    assert.deepEqual(headings('#gallery-scope-group-project ~ .gallery-subgroup h3'), ['one']);
+    assert.deepEqual(headings('#gallery-scope-group-global ~ .gallery-subgroup h3'), ['Other sources']);
+    assert.match(page.document.querySelector('#gallery-scope-group-global ~ .gallery-subgroup .package-card')!.textContent!, /tool.*3\.0\.0.*Direct install/);
+    page.document.querySelector<HTMLButtonElement>('#gallery-install-project')!.click();
+    assert.equal(JSON.stringify(page.messages.at(-1)), '{"type":"install","scopeKey":"workspace:/project"}');
+    page.document.querySelector<HTMLButtonElement>('#gallery-install-global')!.click();
+    assert.equal(JSON.stringify(page.messages.at(-1)), '{"type":"install","scopeKey":"global:/home/.apm"}');
+    page.state.browserSearch = '@scope:global'; page.update();
+    assert.deepEqual(headings('h2.gallery-group-heading'), ['Global packages'], 'The scope filter hides the other group');
+    page.state.browserSearch = ''; page.state.loading = ['installed', 'updates']; page.update();
+    assert.ok(page.document.querySelector('#gallery-scope-group-global ~ .gallery-subgroup .package-card'), 'Cached cards stay visible while refreshing');
+    page.state.loading = undefined; page.update();
+    page.document.querySelector<HTMLButtonElement>('#gallery-nav-updates')!.click();
+    assert.deepEqual(headings('h2.gallery-group-heading'), ['Project updates', 'Global updates']);
+    const globalUpdates = () => page.document.querySelector('#gallery-scope-group-global')!.parentElement!.textContent!;
+    assert.match(globalUpdates(), /All installed packages are up to date/);
+    const globalItem = page.state.installed.find(item => item.scope?.kind === 'global')!;
+    globalItem.updateStatus = 'failed'; page.update();
+    assert.match(globalUpdates(), /some packages could not be checked/, 'A failed check is not reported as up to date');
+    globalItem.updateStatus = undefined; page.state.errors = ['Updates: project: offline']; page.update();
+    assert.match(globalUpdates(), /All installed packages are up to date/, 'Another scope\'s update error does not affect this group');
+    page.state.errors = ['Updates: Global (user): offline']; page.update();
+    assert.match(globalUpdates(), /Could not check for updates/);
+    globalItem.updateStatus = 'current';
+    const projectItem = page.state.installed.find(item => item.scope?.kind === 'workspace') ?? page.state.installed[0];
+    projectItem.updateStatus = 'current';
+    page.state.errors = ['Updates: project: offline']; page.update();
+    assert.deepEqual(headings('h2.gallery-group-heading'), ['Project updates', 'Global updates'], 'All-current results keep both scope groups');
+    assert.match(page.document.querySelector('#gallery-scope-group-project')!.parentElement!.textContent!, /Could not check for updates/);
+    assert.match(globalUpdates(), /All installed packages are up to date/);
+    page.state.errors = [];
+    projectItem.updateStatus = 'outdated';
+    page.update();
+    page.state.actionResult = { action: 'update', title: 'Update all packages — project', status: 'running', command: 'apm update' }; page.update();
+    assert.match(page.document.querySelector('.gallery .action-result, .action-result')!.textContent!, /Update all packages — project.*Running/);
+    page.document.querySelector<HTMLButtonElement>('.action-result button')!.click();
+    assert.equal(JSON.stringify(page.messages.at(-1)), '{"type":"cancel"}');
+    page.state.actionResult = undefined; page.update();
+    page.messages.length = 0;
+    assert.ok(page.document.querySelector<HTMLButtonElement>('#gallery-update-global')!.disabled, 'Nothing to update globally');
+    page.document.querySelector<HTMLButtonElement>('#gallery-update-project')!.click();
+    assert.equal(JSON.stringify(page.messages.at(-1)), '{"type":"updateAll","scopeKey":"workspace:/project"}');
     page.document.querySelector<HTMLButtonElement>('#gallery-nav-catalog')!.click();
 
     assert.equal(page.document.querySelector('.filter-button'), null, 'The gallery exposes filters instead of a funnel menu');

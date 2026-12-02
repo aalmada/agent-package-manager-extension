@@ -1,6 +1,6 @@
-const sensitiveName = /token|password|secret|authorization|private.?key|credential|(?:api|access)[_-]?key|(?:^|[-_])pat$/i;
+const sensitiveName = /token|password|secret|authorization|(?:^|[-_])auth(?:entication)?(?:$|[-_])|private.?key|credential|(?:api|access)[_-]?key|(?:^|[-_])pat$/i;
 const sensitiveQueryName = new RegExp(`${sensitiveName.source}|(?:^|[-_])sig(?:nature)?$`, 'i');
-const assignment = /(?:token|password|secret|_PAT|(?:api|access)[_-]?key|private[_-]?key|credential)\s*[:=]\s*/.source;
+const assignment = /(?:token|password|secret|_PAT|(?:^|[-_])auth(?:entication)?(?:$|[-_])|(?:api|access)[_-]?key|private[_-]?key|credential)\s*[:=]\s*/.source;
 const urlOrAssignment = new RegExp(`\\b[a-z][a-z0-9+.-]*:\\/\\/[^\\s"'<>]+|(${assignment})[^\\s,;]+`, 'gi');
 const plainAssignment = new RegExp(`(${assignment})[^\\s,;]+`, 'gi');
 const queryAssignment = new RegExp(`(${assignment})[^\\s,;&#]+`, 'gi');
@@ -48,6 +48,92 @@ export function redact(text: string): string {
     if (sensitiveName.test(name) && value && value.length >= 6) result = result.split(value).join('[redacted]');
   }
   return result;
+}
+
+function commandTokenEnd(text: string, start: number): number {
+  const quote = text[start];
+  if (quote === '"' || quote === '\'') {
+    let end = start + 1;
+    while (end < text.length && text[end] !== quote) {
+      if (text[end] === '\\' && end + 1 < text.length) end++;
+      end++;
+    }
+    return end < text.length ? end + 1 : text.length;
+  }
+  let end = start;
+  while (end < text.length && !/\s/.test(text[end])) end++;
+  return end;
+}
+
+/** Masks option values in a command line passed as one argument, including unknown option names. */
+function redactEmbedded(arg: string): string {
+  const ranges: Array<{ start: number; end: number }> = [];
+  const options = /(^|\s)--?[^=\s"'`]+/g;
+  for (const match of arg.matchAll(options)) {
+    const optionEnd = match.index! + match[0].length;
+    let valueStart = optionEnd;
+    const assigned = arg[valueStart] === '=';
+    const name = match[0].trim().replace(/^-+/, '');
+    if (assigned) valueStart++;
+    else {
+      while (/\s/.test(arg[valueStart] ?? '') && valueStart < arg.length) valueStart++;
+    }
+    if (valueStart >= arg.length) continue;
+    if (!assigned && arg[valueStart] === '-' && !sensitiveName.test(name)) continue;
+
+    const tokenEnd = commandTokenEnd(arg, valueStart);
+    const quoted = arg[valueStart] === '"' || arg[valueStart] === '\'';
+    const start = valueStart + (quoted ? 1 : 0);
+    const end = tokenEnd - (quoted && arg[tokenEnd - 1] === arg[valueStart] ? 1 : 0);
+    if (start < end) ranges.push({ start, end });
+  }
+  const merged: Array<{ start: number; end: number }> = [];
+  for (const range of ranges.sort((left, right) => left.start - right.start)) {
+    const previous = merged[merged.length - 1];
+    if (previous && range.start < previous.end) previous.end = Math.max(previous.end, range.end);
+    else merged.push(range);
+  }
+  let result = arg;
+  for (const { start, end } of merged.reverse()) {
+    result = `${result.slice(0, start)}[redacted]${result.slice(end)}`;
+  }
+  return result;
+}
+
+const commandStringSwitch = /^(?:-c|-lc|-ec|-e|--eval|--command|--encodedcommand|\/c)$/i;
+
+// Common flags that take no value, so the next argument (such as a package name) stays readable.
+const booleanFlag = /^(?:-[yqvit]+|--(?:yes|quiet|verbose|interactive|tty|rm|init|offline|no-install|prefer-offline|debug|help|version))$/i;
+
+// APM options whose values carry a readable key followed by a secret, such as `--env KEY=value` or `--header "Name: value"`.
+const keyedOption: Record<string, string> = { '--env': '=', '--header': ':' };
+
+function maskKeyed(value: string, separator: string): string {
+  const split = value.indexOf(separator);
+  return split === -1 ? value : `${value.slice(0, split + 1)}${separator === ':' ? ' ' : ''}[redacted]`;
+}
+
+/**
+ * Masks option values in an argument vector. Before `--`, only sensitive options such as `--api-key value` and the values
+ * of `--env KEY=value` and `--header "Name: value"` are masked.
+ * A server command (after `--`, or with `command`) can use any option name for a secret, so every option value is masked
+ * there except after known boolean flags; wrapped command strings such as `sh -c "..."` are masked option by option.
+ */
+export function redactArgs(args: readonly string[], command = false): string[] {
+  const option = /^--?([^=\s]+)$/;
+  let strict = command;
+  return args.map((arg, index) => {
+    if (!strict && arg === '--') { strict = true; return arg; }
+    const assigned = /^(--?[^=\s]+)=(.+)$/.exec(arg);
+    if (!strict && assigned && keyedOption[assigned[1]]) return `${assigned[1]}=${maskKeyed(assigned[2], keyedOption[assigned[1]])}`;
+    if (assigned && (strict || sensitiveName.test(assigned[1]))) return `${assigned[1]}=[redacted]`;
+    const before = index ? args[index - 1] : '';
+    if (!strict && keyedOption[before]) return maskKeyed(arg, keyedOption[before]);
+    const previous = option.exec(before);
+    if (previous && sensitiveName.test(previous[1])) return '[redacted]';
+    if (commandStringSwitch.test(before) && (!strict || /\s/.test(arg))) return redactEmbedded(arg);
+    return strict && previous && before !== '--' && !booleanFlag.test(before) && !arg.startsWith('-') ? '[redacted]' : arg;
+  });
 }
 
 export function safePayload(value: unknown): unknown {

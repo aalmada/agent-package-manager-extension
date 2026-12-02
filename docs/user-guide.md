@@ -29,7 +29,7 @@ Most operations have more than one entry point. Use whichever fits your workflow
 - [Marketplaces](marketplaces.md): add marketplaces, source formats, and marketplace health checks.
 - [APM projects](projects.md): initialize, edit manifests, compile, validate, audit, targets, tasks, and lifecycle scripts.
 - [Dependencies](dependencies.md): dependency mode, required-by parents, the dependency tree, explanations, file owners, and SBOMs.
-- [MCP servers](mcp-servers.md): discover and install MCP servers, and use a private registry.
+- [MCP servers](mcp-servers.md): manage project and global MCP servers, discover servers in the registry, and use a private registry.
 - [Private repositories](private-repositories.md): GitHub accounts, tokens, enterprise hosts, and rate limits.
 - [Security and trust](security-and-trust.md): Workspace Trust, confirmations, executable trust, and privacy.
 - [Settings](settings.md): every setting and how it synchronizes with APM.
@@ -52,7 +52,7 @@ Most operations have more than one entry point. Use whichever fits your workflow
 | [Run manifest scripts](projects.md#manifest-scripts) | | **APM: Run Script**; **Tasks: Run Task** | `apm.tasks.includeScripts` |
 | [Inspect dependencies](dependencies.md) | **Dependencies** filter or package browser page; **View dependency tree** or **Tree**; **Explain dependency** | **APM: View Dependency Tree**, **APM: Explain Dependency**, **APM: Dependency Reports**; More APM Actions | |
 | [Find which package deployed a file](dependencies.md#find-a-files-owner) | | **APM: Find File Owner**; Explorer and editor context menus | |
-| [Install an MCP server](mcp-servers.md#install-an-mcp-server) | | **APM: Install MCP Server**; More APM Actions | `apm.config.mcpRegistryUrl` |
+| [Manage MCP servers](mcp-servers.md#manage-mcp-servers) | **MCP servers** in the package browser | **APM: Manage MCP Servers**, **APM: Add MCP Server**; More APM Actions | `apm.config.mcpRegistryUrl` |
 | [Approve or deny executables](security-and-trust.md#executable-trust-and-policy) | | **APM: Manage Executable Trust**; More APM Actions | |
 | [Access a private repository](private-repositories.md) | | **APM: Sign in to GitHub**, **APM: Manage Repository Accounts** | |
 | [Allow README images](security-and-trust.md#remote-images) | | | `apm.allowRemoteImages` |

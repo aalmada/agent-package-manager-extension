@@ -16,6 +16,7 @@ Every extension command starts with **APM:** in the Command Palette (**View** > 
 | **APM: Install or Upgrade CLI** | Install or upgrade the APM CLI. See [Set up the APM CLI](getting-started.md#set-up-the-apm-cli). | **Install APM CLI** in the APM view; **Update APM** in compatibility notifications | Always |
 | **APM: Run Doctor** | Run `apm doctor` and open the health check in a read-only document. | **Run Doctor** in error notifications | Always |
 | **APM: Sign in to GitHub** | Authorize a GitHub account through VS Code Accounts. See [Private repositories](private-repositories.md). | Authentication error notifications | Always |
+| **APM: Manage MCP Servers** | Open the package browser on **MCP servers** to add, remove, or inspect project and global MCP servers. See [Manage MCP servers](mcp-servers.md#manage-mcp-servers). | **MCP servers** in the package browser; More APM Actions | Always; changes require a trusted workspace |
 | **APM: Manage Repository Accounts** | Connect accounts, add tokens, approve hosts, or remove repository credentials. | Authentication error notifications, **Repository accounts** on the package browser's **Marketplaces** page | Always |
 
 ### Projects
@@ -48,7 +49,7 @@ Every extension command starts with **APM:** in the Command Palette (**View** > 
 | **APM: Manage Executable Trust** | Approve or deny a package's executable primitives. | More APM Actions | Trusted |
 | **APM: Check Marketplace Health** | Run marketplace checks, outdated reports, validation, or audits. See [Check marketplace health](marketplaces.md#check-marketplace-health). | More APM Actions | Trusted, folder |
 | **APM: Discover MCP Servers** | List, search, or show servers in the MCP registry. See [MCP servers](mcp-servers.md). | More APM Actions | Trusted |
-| **APM: Install MCP Server** | Install an MCP server by registry name. | More APM Actions | Trusted |
+| **APM: Add MCP Server** | Add a registry, local command, or remote MCP server to a project or your user manifest. See [Add an MCP server](mcp-servers.md#add-an-mcp-server). | **Add MCP server** on the package browser's **MCP servers** page; More APM Actions | Trusted |
 | **More APM Action...** | Open the More APM Actions picker. | The APM view's **...** menu | Trusted |
 
 ## More APM Actions
@@ -58,7 +59,7 @@ Every extension command starts with **APM:** in the Command Palette (**View** > 
 - **Dependency Reports**, **View Dependency Tree**, **Explain Dependency**, and **Find File Owner**.
 - **Review Executable Trust**, **Manage Executable Trust**, and **Explain Package Policy**.
 - **Check Marketplace Health**.
-- **Discover MCP Servers** and **Install MCP Server**.
+- **Discover MCP Servers**, **Add MCP Server**, and **Manage MCP Servers**.
 - **Manage Lifecycle Workflows**.
 
 ## Commands outside the Command Palette

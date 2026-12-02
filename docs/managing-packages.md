@@ -9,7 +9,7 @@ Packages can be installed in two scopes:
 - **Workspace**: an initialized workspace folder with an `apm.yml` manifest. [Initialize a project](projects.md#initialize-a-project) first if the folder has none.
 - **Global (user)**: your user-level APM installation, available without a workspace manifest.
 
-Every install, install preview, and [MCP server installation](mcp-servers.md#install-an-mcp-server) asks for a destination first. The picker defaults to an initialized workspace when one is available, and to **Global (user)** otherwise. The view's scope filter does not choose the destination. Package choices and details use the destination's marketplaces, including any project overrides.
+Every install, install preview, and [MCP server installation](mcp-servers.md#add-an-mcp-server) asks for a destination first. The picker defaults to an initialized workspace when one is available, and to **Global (user)** otherwise. The view's scope filter does not choose the destination. Package choices and details use the destination's marketplaces, including any project overrides.
 
 A package installed in both scopes appears as two separate entries, each with its own version, status, and actions. Once an operation starts, it keeps the scope it started with.
 
@@ -19,7 +19,7 @@ A package installed in both scopes appears as two separate entries, each with it
 | --- | --- |
 | Package page | Select a catalog package, then choose **Install**. |
 | APM view | Select **Install plugin** in the **Installed** header, or choose **Install a package** when the list is empty. |
-| Package browser window | Select **Install plugin** on the **Installed** page. |
+| Package browser window | Select **Install plugin** on the **Installed** page, or select the install button on the **Project packages** or **Global packages** group to install directly into that scope. |
 | Command Palette | Run **APM: Install Package**. |
 
 **APM: Install Package** asks for:
@@ -65,8 +65,9 @@ APM's dry-run output is a plan, not a file-by-file diff. Offline plans can be in
 | --- | --- |
 | Package page | Choose **Update**. It appears when an update is available. |
 | APM view | Choose **Update All** in **Updates**, or open an outdated package to update it individually. |
+| Package browser window | On the **Updates** page, select the update button on the **Project updates** or **Global updates** group to update only that scope. |
 
-**Update All** runs `apm update` once in each scope that has an available update. APM refreshes all dependencies in each affected scope, not just package rows left after text filtering. Use `@scope:workspace` or `@scope:global` to limit which scopes are updated; the confirmation lists the affected scopes.
+**Update All** runs `apm update` once in each scope that has an available update. APM refreshes all dependencies in each affected scope, not just package rows left after text filtering. Use `@scope:workspace` or `@scope:global` to limit which scopes are updated; a group's update button in the package browser window updates only its own scope regardless of the filter. The confirmation lists the affected scopes.
 
 Packages pinned to a tag move to the latest tag reported by APM. The extension runs `apm install <package>#<tag>` to change the manifest pin. Other packages use `apm update` with the canonical lockfile identity, which can differ in casing from the installed directory. **Preview update** uses the same package identity as **Update**.
 

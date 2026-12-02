@@ -6,16 +6,18 @@ import { ApmClient } from './apm/client';
 import { record, type VariablePrompt } from './apm/adapters';
 import { descriptors, buildCommandArguments, requiresTerminal } from './apm/commands';
 import type { ExecutionResult, Marketplace, PackageItem, Probe, Scope } from './apm/types';
-import type { DependencyTreeView, Message, Mode, PackageSection, State } from './protocol';
+import type { DependencyTreeView, McpConfig, McpServerGroup, Message, Mode, PackageSection, State } from './protocol';
 import { inScope, isSameScope, parseMessage, scopeKey, scopeLabel } from './protocol';
 import { SettingsSync } from './config/sync';
 import { describeMarketplaces } from './config/marketplaceRows';
 import { catalogDiagnosis, catalogReport } from './apm/catalogDiagnostics';
 import { MarketplaceManager } from './marketplaceManager';
+import { McpManager } from './mcpManager';
+import { describeMcpServers } from './config/mcpServers';
 import { webviewHtml } from './views/html';
 import { filterTokens, withStatus, withToken, type Ordering } from './webview/filter';
 import { renderMarkdown } from './views/markdown';
-import { containsUrlCredentials, redact, safePayload } from './apm/redact';
+import { containsUrlCredentials, redact, redactArgs, safePayload } from './apm/redact';
 import { detectInstallation, selfUpdateCommand, type InstallMethod } from './apm/installation';
 import { formatWorkspaceAudit, packageIdentity, packageUpdateCommand, parseAudit, parseTargets, parseVersions, tail, verifyPackageUpdate, versionSource, withRef, type ActionResult, type PackageAction } from './apm/actions';
 import { applyCatalogVersions, applyUpdateRows, findInstalledPackage, getUpdateBadge, reconcileDetailContexts, retainUpdateResults, withCatalogInfo, withInstallations } from './apm/packageState';
@@ -24,12 +26,14 @@ import { AuditDiagnostics, contentNavigation, openNavigation, registerResultProv
 import { registerManifestAssistance } from './manifestAssistance';
 import { registerApmTaskProvider, trackTaskCompletion } from './taskProvider';
 import type { ContentGroup } from './apm/contents';
-import { hasProjectManifest, mergeProjectMarketplaces, projectManifestPath, readProjectManifest, readProjectMarketplaces, resolveContained } from './apm/manifest';
+import { hasProjectManifest, mergeProjectMarketplaces, projectManifestPath, readOptional, readProjectManifest, readProjectMarketplaces, resolveContained } from './apm/manifest';
 import { RepositoryAccessError, RepositoryAuthentication, signInToGithub, type AccessPass } from './authentication';
 import { cliEnvironment } from './auth/cli';
 import { repositoryFromPackageSource, type Repository } from './auth/repositories';
 import { parseDependencyTree } from './apm/dependencyTree';
 
+/** Package browser pages a command can open directly. */
+type GallerySection = 'marketplaces' | 'mcp';
 /** `output` and `exitCode` stay on the host for "Open as text"; `signature` detects later package changes. */
 interface StoredDependencyTree extends DependencyTreeView { output?: string; exitCode?: number; signature?: string }
 type CatalogResult = Awaited<ReturnType<ApmClient['getCatalog']>>;
@@ -126,8 +130,9 @@ class ApmExtension implements vscode.Disposable {
   private epoch = 0;
   private readonly settingsSync: SettingsSync;
   private readonly marketplaceManager: MarketplaceManager;
+  private readonly mcpManager: McpManager;
   /** Section the next package browser should show once its webview is ready. */
-  private pendingGallerySection?: 'marketplaces';
+  private pendingGallerySection?: GallerySection;
   private readonly diagnostics = new AuditDiagnostics();
   private readonly authentication: RepositoryAuthentication;
   private state: State = {
@@ -155,6 +160,20 @@ class ApmExtension implements vscode.Disposable {
       authenticate: async marketplace => { await this.authentication.manageMarketplace(marketplace); await this.refreshAll(); },
       checkAccess: marketplace => this.checkMarketplaceAccess(marketplace),
       accounts: () => this.manageAccounts()
+    });
+    this.mcpManager = new McpManager({
+      project: () => this.marketplaceProject(), global: () => this.globalScope(),
+      workspaces: () => this.state.scopes.filter(scope => scope.kind === 'workspace'),
+      hostLabel: () => this.hostLabel(),
+      supports: (scope, flags) => this.client(scope).supports(['install'], flags),
+      execute: (scope, title, args) => this.executeMutation(scope, title, args),
+      showResult: (title, content) => this.showTextResult(title, content),
+      details: (scope, name) => this.showInspectionReport(scope, `MCP server details: ${name} — ${scope.label}`, ['mcp', 'show', name], {
+        emptyMessage: 'APM returned an empty MCP registry report. Review APM Output.'
+      }),
+      browse: () => this.discoverMcpServers(),
+      serialize: operation => this.serialize('apm-mutations', operation),
+      changed: () => this.scheduleRefresh()
     });
     this.subscriptions.push(this.output, this.diagnostics);
     this.subscriptions.push(registerResultProvider('apm-result', this.results, 'This APM result has expired. Run the action again.'),
@@ -217,6 +236,21 @@ class ApmExtension implements vscode.Disposable {
       { kind: 'global', path: join(homedir(), '.apm'), label: 'Global (user)' }
     ];
     this.state.scopeKey = this.state.scopes.some(s => scopeKey(s) === previous) ? previous! : scopeKey(this.state.scopes[0]);
+  }
+  /** Reads MCP declarations and lockfile records locally; it never runs APM. */
+  private async describeMcpConfig(): Promise<McpConfig> {
+    const group = async (scope: Scope): Promise<McpServerGroup> => {
+      let manifest: string | undefined;
+      try {
+        manifest = await readOptional(join(scope.path, 'apm.yml'));
+        const lockfile = await readOptional(join(scope.path, 'apm.lock.yaml'));
+        return describeMcpServers(scope.label, manifest, lockfile);
+      } catch (error) {
+        return { label: scope.label, manifest: manifest !== undefined, servers: [], error: redact(error instanceof Error ? error.message : String(error)) };
+      }
+    };
+    const project = this.marketplaceProject();
+    return { global: await group(this.globalScope()), ...(project ? { project: await group(project) } : {}) };
   }
   private globalScope(): Scope { return this.state.scopes.find(s => s.kind === 'global')!; }
   /** The selected workspace folder, or the first one while the global scope is selected. */
@@ -283,7 +317,7 @@ class ApmExtension implements vscode.Disposable {
       })
     );
   }
-  async openPackageBrowser(section?: 'marketplaces') {
+  async openPackageBrowser(section?: GallerySection) {
     const existing = [...this.panels.values()].filter(entry => entry.gallery && entry.panel).at(-1);
     if (existing?.panel) {
       existing.panel.reveal();
@@ -645,6 +679,9 @@ class ApmExtension implements vscode.Disposable {
       this.state.version = probe.version; this.state.warning = probe.warning; this.state.availableCommands = probe.commands;
       this.broadcast();
       this.state.projectPresent = !!workspace && await hasProjectManifest(workspace.path);
+      const mcpConfig = await this.describeMcpConfig();
+      if (!current()) return;
+      this.state.mcpConfig = mcpConfig;
       await this.settingsSync.sync();
       if (!current()) return;
       await this.serialize('apm-mutations', async () => {
@@ -1032,7 +1069,8 @@ class ApmExtension implements vscode.Disposable {
       { label: 'Explain Package Policy', description: 'Inspect a package effective policy decision', run: () => this.workflow('policy') },
       { label: 'Check Marketplace Health', description: 'Check marketplace packages and dependency health', run: () => this.marketplaceHealth() },
       { label: 'Discover MCP Servers', description: 'Search the configured MCP registry', run: () => this.discoverMcpServers() },
-      { label: 'Install MCP Server', description: 'Install a server from the configured MCP registry', run: () => this.installMcpServer() },
+      { label: 'Add MCP Server', description: 'Add a registry, local command, or remote MCP server', run: () => this.installMcpServer() },
+      { label: 'Manage MCP Servers', description: 'Review project and global MCP servers in the package browser', run: () => this.openPackageBrowser('mcp') },
       { label: 'Manage Lifecycle Workflows', description: 'Inspect and manage APM lifecycle scripts', run: () => this.lifecycleWorkflows() }
     ];
     const selected = await vscode.window.showQuickPick(actions, {
@@ -1198,7 +1236,7 @@ class ApmExtension implements vscode.Disposable {
     const context: PanelContext = { mode: 'native', scope: capturedScope, controller, extra: {} };
     this.nativeOperations.add(context);
     try {
-      this.output.appendLine(`\n$ apm ${redact(args.join(' '))} (${capturedScope.label})`);
+      this.output.appendLine(`\n$ apm ${redact(redactArgs(args).join(' '))} (${capturedScope.label})`);
       const result = await vscode.window.withProgress({
         location: vscode.ProgressLocation.Notification, title, cancellable: true
       }, async (_progress, cancellation) => {
@@ -1311,8 +1349,9 @@ class ApmExtension implements vscode.Disposable {
     const document = await vscode.workspace.openTextDocument(uri);
     await vscode.window.showTextDocument(document, { preview: true });
   }
-  async installPackage(capturedScope?: Scope, preview = false) {
-    const scope = await this.installScope(capturedScope);
+  /** `fixed` installs into `capturedScope` without asking for a destination. */
+  async installPackage(capturedScope?: Scope, preview = false, fixed = false) {
+    const scope = fixed && capturedScope ? capturedScope : await this.installScope(capturedScope);
     if (!scope) return;
     const catalog = await this.installCatalog(scope);
     const choices = [
@@ -1375,35 +1414,40 @@ class ApmExtension implements vscode.Disposable {
     });
   }
   async installMcpServer() {
-    const scope = await this.installScope();
-    if (!scope) return;
-    const name = await vscode.window.showInputBox({
-      title: `Install MCP server — ${scope.label}`,
-      prompt: 'Enter the exact MCP registry name',
-      validateInput: value => {
-        const trimmed = value.trim();
-        return !trimmed || trimmed.startsWith('-') || /[\s\0]/.test(trimmed) || containsUrlCredentials(trimmed)
-          ? 'Enter a registry name without whitespace, leading flags, NUL, or URL credentials.'
-          : undefined;
-      }
-    });
-    if (name === undefined) return;
-    const serverName = name.trim();
-    const context: PanelContext = { mode: 'native', scope, extra: {} };
-    this.nativeOperations.add(context);
+    await this.mcpManager.run('add');
+  }
+  /** Runs a confirmed APM mutation outside a page, asking for values APM requests, then refreshes the changed scope. */
+  private async executeMutation(scope: Scope, title: string, args: string[]): Promise<ExecutionResult> {
+    this.requireTrust();
+    const client = this.client(scope), controller = new AbortController();
+    const operation: PanelContext = { mode: 'native', scope, extra: {}, controller };
+    this.nativeOperations.add(operation);
     try {
-      await this.runCommand({
-        type: 'command',
-        id: 'install',
-        args: {},
-        options: { '--mcp': serverName }
-      }, context);
-    } finally { this.nativeOperations.delete(context); }
-    if (!context.extra.result) return;
-    const title = `MCP server installation: ${serverName} — ${scope.label}`;
-    await this.showTextResult(title, context.extra.result);
-    if (context.extra.error) throw new Error(context.extra.error);
-    void vscode.window.showInformationMessage(`${serverName} installed in ${scope.label}. Review the result document for details.`);
+      return await this.serialize('apm-mutations', async () => {
+        this.requireTrust();
+        this.output.appendLine(`\n$ apm ${redact(redactArgs(args).join(' '))} (${scope.label})`);
+        return vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title: `${title}…`, cancellable: true }, async (_progress, cancellation) => {
+          const subscription = cancellation.onCancellationRequested(() => controller.abort());
+          try {
+            return await client.execute(args, { signal: controller.signal, timeoutMs: 30 * 60_000, onPrompt: (prompt: VariablePrompt) => this.askVariable(prompt) });
+          } finally { subscription.dispose(); }
+        });
+      });
+    } finally {
+      this.nativeOperations.delete(operation);
+      this.diagnostics.clear();
+      if (this.refreshing) await this.refreshing;
+      this.updateSnapshots.delete(scopeKey(scope));
+      await this.refresh();
+    }
+  }
+  /** Resolves a package browser group's scope; a workspace destination must already have an apm.yml. */
+  private async installDestination(key: string): Promise<Scope> {
+    this.requireTrust();
+    const scope = this.state.scopes.find(candidate => scopeKey(candidate) === key);
+    if (!scope) throw new Error('That installation scope is no longer open. Refresh and retry.');
+    if (scope.kind === 'workspace' && !await hasProjectManifest(scope.path)) throw new Error(`${scope.label} has no apm.yml. Initialize an APM project first.`);
+    return { ...scope };
   }
   private async installScope(preferred = this.scope()): Promise<Scope | undefined> {
     this.requireTrust();
@@ -1716,9 +1760,11 @@ class ApmExtension implements vscode.Disposable {
       }
       case 'details': await this.openDetails(message.id, message.scopeKey, context.gallery ? context : undefined); break;
       case 'back': this.showPackageList(context); break;
-      case 'install': await this.installPackage({ ...this.scope(context) }); break;
-      case 'updateAll': await this.updateAll(context); break;
+      case 'install': await this.installPackage(message.scopeKey ? await this.installDestination(message.scopeKey) : { ...this.scope(context) }, false, !!message.scopeKey); break;
+      case 'updateAll': await this.updateAll(context, message.scopeKey); break;
       case 'marketplaces': await this.openPackageBrowser('marketplaces'); break;
+      case 'mcpServers': await this.openPackageBrowser('mcp'); break;
+      case 'mcp': await this.mcpManager.run(message.action, message.scope, message.name); break;
       case 'marketplace': await this.marketplaceManager.run(message.action, message.scope, message.name); break;
       case 'setup': await this.setup(); break;
       case 'output': this.output.show(); break;
@@ -1742,9 +1788,9 @@ class ApmExtension implements vscode.Disposable {
         break;
     }
   }
-  private async updateAll(context: PanelContext) {
+  private async updateAll(context: PanelContext, onlyScopeKey?: string) {
     this.requireTrust();
-    if (context.mode !== 'browser') throw new Error('Update All is available from the package updates section.');
+    if (context.mode !== 'browser' && context.mode !== 'gallery') throw new Error('Update All is available from the package updates section.');
     if (context.controller) throw new Error('Another APM action is already running. Wait for it or cancel it.');
     if (this.state.busy) throw new Error('Wait for the current APM refresh to finish before updating packages.');
 
@@ -1753,7 +1799,7 @@ class ApmExtension implements vscode.Disposable {
     try {
       const scopeFilter = filterTokens(this.search).scope;
       const scopes = this.state.scopes.filter(scope =>
-        (!scopeFilter || scope.kind === scopeFilter) &&
+        (onlyScopeKey ? scopeKey(scope) === onlyScopeKey : !scopeFilter || scope.kind === scopeFilter) &&
         this.state.installed.some(item => inScope(item, scope) && item.updateStatus === 'outdated')
       );
       if (!scopes.length) throw new Error('No packages with available updates were found in the selected scope(s). Refresh and retry.');
@@ -1824,7 +1870,7 @@ class ApmExtension implements vscode.Disposable {
         output: tail(results.map(({ scope, result }) => `${scope.label}\n${[result.summary, result.output].filter(Boolean).join('\n') || result.status}`).join('\n\n'))
       };
       context.extra.error = failed.length ? summary : undefined;
-      context.retry = () => this.updateAll(context);
+      context.retry = () => this.updateAll(context, onlyScopeKey);
       this.send(context);
       if (failed.length) this.report(new Error(summary), context);
     } finally {
@@ -2014,7 +2060,7 @@ class ApmExtension implements vscode.Disposable {
       if (descriptor.options.some(o => o.name === '--yes') && await client.supports(descriptor.command, ['--yes'])) argv = buildCommandArguments(descriptor, args, { ...options, '--yes': true });
     }
     const controller = context.controller ?? new AbortController();
-    const command = `apm ${redact(argv.join(' '))}`;
+    const command = `apm ${redact(redactArgs(argv).join(' '))}`;
     if (preview) {
       const applyOptions = { ...options };
       delete applyOptions['--dry-run'];
@@ -2202,7 +2248,7 @@ class ApmExtension implements vscode.Disposable {
         context.extra.busy = true; context.extra.result = undefined; this.send(context);
         try {
           const ticket = descriptor.id === 'audit' && options['--format'] === 'json' ? this.diagnostics.begin(scope.path) : undefined;
-          this.output.appendLine(`\n$ apm ${redact(args.join(' '))} (${scope.label})`);
+          this.output.appendLine(`\n$ apm ${redact(redactArgs(args).join(' '))} (${scope.label})`);
           const result = await vscode.window.withProgress({ location: context.webview ? vscode.ProgressLocation.Window : vscode.ProgressLocation.Notification, title: descriptor.label, cancellable: true }, async (_progress, cancellation) => {
             const subscription = cancellation.onCancellationRequested(() => controller.abort());
             try { return await client.execute(args, { signal: controller.signal, timeoutMs: 30 * 60_000,
@@ -2215,7 +2261,7 @@ class ApmExtension implements vscode.Disposable {
             if (!audit) throw new Error('Unrecognized APM JSON audit report. Review APM Output.');
             if (result.exitCode !== 0) audit.passed = false;
             await this.publishAudit(context, scope, audit, ticket);
-            context.extra.actionResult = { action: 'audit', title: 'Workspace audit', command: `apm ${redact(args.join(' '))}`,
+            context.extra.actionResult = { action: 'audit', title: 'Workspace audit', command: `apm ${redact(redactArgs(args).join(' '))}`,
               status: audit.passed ? 'success' : 'failed', audit, exitCode: result.exitCode, summary: audit.stale ? 'Files changed or a newer audit started. Run the audit again.' : audit.coverage?.complete === false ? 'Audit coverage is incomplete.' : `${audit.findings.length} findings.` };
           }
           if (result.exitCode !== 0) context.extra.error = `APM exited with code ${result.exitCode}. Review the result; diagnostic commands can report findings through a nonzero exit status.`;
@@ -2335,6 +2381,7 @@ export function activate(context: vscode.ExtensionContext) {
     ['apm.refresh', () => extension.refreshAll()],
     ['apm.openPackageBrowser', () => extension.openPackageBrowser()],
     ['apm.marketplaces', () => extension.openPackageBrowser('marketplaces')],
+    ['apm.mcpServers', () => extension.openPackageBrowser('mcp')],
     ['apm.settings', () => openSettings(`@ext:${context.extension.id}`)],
     ...(['catalog', 'installed', 'updates'] as const).map(section => [`apm.views.${section}`, () => extension.toggleSection(section)] as const),
     ['apm.signIn', () => extension.signIn()],
