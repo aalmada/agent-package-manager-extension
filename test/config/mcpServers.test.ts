@@ -11,7 +11,7 @@ dependencies:
     - name: fetch
       registry: false
       command: npx
-      args: [-y, '@modelcontextprotocol/server-fetch']
+      args: [-y, '@modelcontextprotocol/server-fetch', --api-key, opaque-synthetic-credential, '--token=another-opaque-value']
       env:
         API_TOKEN: secret-value
     - name: api
@@ -49,7 +49,7 @@ deployments:
     ['leftover', 'stale', true, false]
   ]);
   const fetch = group.servers[1], api = group.servers[2], dependency = group.servers[4];
-  assert.equal(fetch.detail, 'npx -y @modelcontextprotocol/server-fetch');
+  assert.equal(fetch.detail, 'npx -y @modelcontextprotocol/server-fetch --api-key [redacted] --token=[redacted]');
   assert.deepEqual(fetch.targets, ['claude', 'copilot']);
   assert.deepEqual(fetch.settings, ['API_TOKEN']);
   assert.equal(api.transport, 'http');
@@ -57,7 +57,7 @@ deployments:
   assert.deepEqual(dependency.requiredBy, ['acme/plugin']);
   assert.deepEqual(group.servers[5].requiredBy, ['acme/skills']);
   assert.equal(dependency.detail, 'uvx tool');
-  assert.doesNotMatch(JSON.stringify(group), /secret-value|secret-header/);
+  assert.doesNotMatch(JSON.stringify(group), /secret-value|secret-header|opaque-synthetic-credential|another-opaque-value/);
 });
 
 test('MCP rows report invalid manifests and missing files without throwing', () => {

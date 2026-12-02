@@ -1,5 +1,5 @@
 import { Document, isMap, isNode, isScalar, isSeq, parseDocument, type Pair, type YAMLMap, type YAMLSeq } from 'yaml';
-import { containsUrlCredentials, redact } from '../apm/redact';
+import { containsUrlCredentials, redact, redactArgs } from '../apm/redact';
 import type { McpServerGroup, McpServerRow } from '../protocol';
 
 const SECTIONS = ['dependencies', 'devDependencies'] as const;
@@ -44,7 +44,7 @@ function describe(name: string, entry: Record<string, unknown>, origin?: McpServ
   const args = Array.isArray(entry.args) ? entry.args.filter((arg): arg is string | number => typeof arg === 'string' || typeof arg === 'number').map(String) : [];
   const command = text(entry.command);
   const url = text(entry.url);
-  const detail = command ? [command, ...args].join(' ') : url ?? (typeof registry === 'string' ? registry : undefined);
+  const detail = command ? redactArgs([command, ...args]).join(' ') : url ?? (typeof registry === 'string' ? registry : undefined);
   const settings = [...keys(entry.env), ...keys(entry.headers)];
   const version = text(entry.version);
   return {

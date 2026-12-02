@@ -50,6 +50,17 @@ export function redact(text: string): string {
   return result;
 }
 
+/** Masks values of sensitive options in an argument vector, as `--api-key value` or `--api-key=value`. */
+export function redactArgs(args: readonly string[]): string[] {
+  const option = /^--?([^=\s]+)$/;
+  return args.map((arg, index) => {
+    const assigned = /^(--?[^=\s]+)=(.+)$/.exec(arg);
+    if (assigned && sensitiveName.test(assigned[1])) return `${assigned[1]}=[redacted]`;
+    const previous = index ? option.exec(args[index - 1]) : null;
+    return previous && sensitiveName.test(previous[1]) && !arg.startsWith('-') ? '[redacted]' : arg;
+  });
+}
+
 export function safePayload(value: unknown): unknown {
   return JSON.parse(JSON.stringify(value, (key, entry: unknown) =>
     sensitiveName.test(key) && typeof entry === 'string' ? '[redacted]' :
