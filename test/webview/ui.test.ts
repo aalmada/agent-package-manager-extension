@@ -1117,12 +1117,14 @@ test('package browser manages project and global MCP servers without showing set
     }
     for (const [id, message] of [
       ['mcp-add', { type: 'mcp', action: 'add' }], ['mcp-browse', { type: 'mcp', action: 'browse' }], ['mcp-registry', { type: 'mcp', action: 'registry' }],
-      ['mcp-add-project', { type: 'mcp', action: 'add', scope: 'project' }], ['mcp-add-global', { type: 'mcp', action: 'add', scope: 'global' }]
+      ['mcp-add-project', { type: 'mcp', action: 'add', scope: 'project' }], ['mcp-add-global', { type: 'mcp', action: 'add', scope: 'global' }],
+      ['mcp-install-project', { type: 'mcp', action: 'install', scope: 'project' }]
     ] as const) {
       document.querySelector<HTMLButtonElement>(`#${id}`)!.click();
       assert.equal(JSON.stringify(page.messages.at(-1)), JSON.stringify(message), id);
     }
     assert.match(document.querySelector('#mcp-group-global')!.parentElement!.textContent!, /No global MCP servers/);
+    assert.equal(document.querySelector('#mcp-install-global'), null, 'Install appears only when agent configurations differ from apm.yml');
 
     page.state.mcpConfig = { global: { label: 'Global (user)', manifest: true, servers: [], error: 'bad yaml' }, project: { label: 'project', manifest: false, servers: [] } };
     page.update();

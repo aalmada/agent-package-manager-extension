@@ -143,3 +143,22 @@ test('removing edits apm.yml in place, then reinstalls so APM clears agent confi
     assert.equal(declined.commands.length, 0);
   } finally { await rm(root, { recursive: true, force: true }); }
 });
+
+test('installing declared servers confirms, runs apm install for the scope, and reports failures', async () => {
+  const { root, project, global } = await fixture();
+  try {
+    await writeFile(join(global.path, 'apm.yml'), 'name: user\n');
+    const h = harness(project, global);
+    await h.manager.run('install', 'global');
+    assert.match(h.warnings[0], /Install the dependencies declared in your user manifest .*apm install --global/);
+    assert.deepEqual(plain(h.commands[0]), { scope: global, args: ['install', '--global'] });
+
+    const declined = harness(project, global, { confirm: false });
+    await declined.manager.run('install', 'project');
+    assert.equal(declined.commands.length, 0);
+
+    const failed = harness(project, global, { exitCode: 1 });
+    await assert.rejects(failed.manager.run('install', 'project'), /apm install failed/);
+    assert.match(failed.results[0], /Exit code: 1/);
+  } finally { await rm(root, { recursive: true, force: true }); }
+});

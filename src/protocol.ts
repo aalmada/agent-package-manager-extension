@@ -53,7 +53,7 @@ export interface MarketplaceConfig {
   /** Absent without a local workspace folder. */
   project?: { label: string; manifest: boolean; entries: MarketplaceRow[]; error?: string };
 }
-export const mcpActions = ['add', 'remove', 'reveal', 'details', 'browse', 'registry'] as const;
+export const mcpActions = ['add', 'install', 'remove', 'reveal', 'details', 'browse', 'registry'] as const;
 export type McpAction = typeof mcpActions[number];
 /** `project` is the selected workspace folder's root `apm.yml`; `global` is the user manifest (`~/.apm/apm.yml`). */
 export type McpScope = 'project' | 'global';

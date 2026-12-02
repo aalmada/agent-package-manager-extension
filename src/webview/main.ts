@@ -679,7 +679,7 @@ const mcpOrigins: Record<McpServerRow['origin'], [string, string]> = {
   customRegistry: ['Custom registry', 'Resolved from a registry declared in apm.yml.'],
   selfDefined: ['Self-defined', 'Defined in apm.yml with registry: false.'],
   dependency: ['From a dependency', 'Declared by an installed package, not by this apm.yml.'],
-  stale: ['No longer declared', 'Still recorded by the last install. Run APM: Install to remove it from agent configurations.']
+  stale: ['No longer declared', 'Still recorded by the last install. Choose Install declared servers to remove it from agent configurations.']
 };
 function mcpRow(scope: McpScope, row: McpServerRow) {
   const node = el('li', 'marketplace-row mcp-row');
@@ -698,7 +698,7 @@ function mcpRow(scope: McpScope, row: McpServerRow) {
   if (row.version) tag(`version: ${row.version}`);
   if (row.dev) tag('Dev', 'Declared in devDependencies; excluded from packed plugins.');
   const declared = row.origin !== 'dependency' && row.origin !== 'stale';
-  if (declared && !row.configured) tag('Not installed', 'Not recorded by the last install. Run APM: Install to configure it for your agents.');
+  if (declared && !row.configured) tag('Not installed', 'Not recorded by the last install. Choose Install declared servers to configure it for your agents.');
   info.append(title);
   if (row.detail) info.append(el('span', 'marketplace-source', row.detail));
   if (row.targets.length) info.append(el('span', 'marketplace-source', `Configured for: ${row.targets.join(', ')}`));
@@ -737,6 +737,13 @@ function mcpGroup(content: HTMLElement, scope: McpScope, title: string, descript
     attachTooltip(add, add.title);
     add.disabled = state.busy || !state.trusted;
     heading.append(add);
+  }
+  if (canAdd && group?.servers.some(row => row.origin === 'stale' || (row.origin !== 'dependency' && !row.configured))) {
+    const install = iconButton(`Install declared ${scope} MCP servers`, 'cloudDownload', () => mcpSend('install', scope));
+    install.id = `mcp-install-${scope}`;
+    attachTooltip(install, `Install declared servers: run apm install${scope === 'global' ? ' --global' : ''} so agent configurations match apm.yml.`);
+    install.disabled = state.busy || !state.trusted;
+    heading.append(install);
   }
   if (rows.length) {
     const list = el('ul', 'marketplace-list');
