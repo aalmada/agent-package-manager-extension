@@ -87,8 +87,14 @@ function redactEmbedded(arg: string): string {
     const end = tokenEnd - (quoted && arg[tokenEnd - 1] === arg[valueStart] ? 1 : 0);
     if (start < end) ranges.push({ start, end });
   }
+  const merged: Array<{ start: number; end: number }> = [];
+  for (const range of ranges.sort((left, right) => left.start - right.start)) {
+    const previous = merged[merged.length - 1];
+    if (previous && range.start < previous.end) previous.end = Math.max(previous.end, range.end);
+    else merged.push(range);
+  }
   let result = arg;
-  for (const { start, end } of ranges.sort((left, right) => right.start - left.start)) {
+  for (const { start, end } of merged.reverse()) {
     result = `${result.slice(0, start)}[redacted]${result.slice(end)}`;
   }
   return result;
