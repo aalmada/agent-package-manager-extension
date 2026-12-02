@@ -5,16 +5,17 @@ import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { cliEnvironment as buildCliEnvironment, type CliAuthentication, type CliCredential } from '../../src/auth/cli';
-import type { Repository } from '../../src/auth/repositories';
+import type { Repository, RepositoryHost } from '../../src/auth/repositories';
 import { ApmClient } from '../../src/apm/client';
 
 const repository = (path: string, origin = 'https://github.com', provider: Repository['provider'] = 'github'): Repository =>
   ({ path, origin, provider });
 
-function authentication(entries: readonly CliCredential[] = [], bindings = entries.map(entry => entry.repository)) {
+function authentication(entries: readonly CliCredential[] = [], bindings = entries.map(entry => entry.repository),
+  hosts: readonly RepositoryHost[] = []) {
   const calls: Repository[][] = [];
   const auth: CliAuthentication = {
-    hosts: () => [{ origin: 'https://git.example.test', provider: 'gitlab' }],
+    hosts: () => [{ origin: 'https://git.example.test', provider: 'gitlab' }, ...hosts],
     knownRepositories: () => bindings,
     credentials: async repositories => {
       calls.push([...repositories]);
@@ -180,7 +181,56 @@ test('a managed GitHub credential is not sent when the configured CLI host diffe
   await fixture(async home => {
     process.env.GITHUB_HOST = 'git.enterprise.test';
     const { auth } = authentication([credential('team/repo-a', 'account-token')]);
-    await assert.rejects(cliEnvironment(auth, ['marketplace', 'add', 'team/repo-a'], home, home), /does not match GITHUB_HOST/);
+    await assert.rejects(cliEnvironment(auth, ['marketplace', 'add', 'https://github.com/team/repo-a'], home, home), /does not match GITHUB_HOST/);
+  });
+});
+
+test('marketplace shorthand and legacy registrations use their actual GitHub host', async () => {
+  await fixture(async home => {
+    process.env.GITHUB_HOST = 'git.enterprise.test';
+    const enterprise = repository('team/repo-a', 'https://git.enterprise.test');
+    const hosts: RepositoryHost[] = [{ origin: enterprise.origin, provider: 'github' }];
+    const entry: CliCredential = { repository: enterprise, token: 'enterprise-token', username: 'token', scheme: 'basic' };
+    const { auth, calls } = authentication([entry], undefined, hosts);
+    assert.deepEqual(await cliEnvironment(auth, ['marketplace', 'add', 'team/repo-a'], home, home), githubEnvironment('enterprise-token'));
+    assert.deepEqual(calls.at(-1), [enterprise]);
+    await writeFile(join(home, '.apm', 'marketplaces.json'), JSON.stringify({ marketplaces: [
+      { name: 'enterprise', url: 'team/repo-a', host: 'git.enterprise.test' }
+    ] }));
+    assert.deepEqual(await cliEnvironment(auth, ['marketplace', 'update', 'enterprise'], home, home), githubEnvironment('enterprise-token'));
+    assert.deepEqual(calls.at(-1), [enterprise]);
+
+    const publicAccount = authentication([credential('team/repo-a', 'public-token')], undefined, hosts);
+    assert.deepEqual(await cliEnvironment(publicAccount.auth, ['marketplace', 'add', 'team/repo-a'], home, home), {});
+    assert.deepEqual(publicAccount.calls[0], [enterprise]);
+  });
+});
+
+test('package shorthand honors the manifest default_host without using public GitHub credentials', async () => {
+  await fixture(async home => {
+    const enterprise = repository('team/repo-a', 'https://git.enterprise.test');
+    const hosts: RepositoryHost[] = [{ origin: enterprise.origin, provider: 'github' }];
+    await writeFile(join(home, 'apm.yml'), 'default_host: git.enterprise.test\ndependencies:\n  apm:\n    - team/repo-a/plugins/tool\n');
+    const publicAccount = authentication([credential('team/repo-a', 'public-token')], undefined, hosts);
+    assert.deepEqual(await cliEnvironment(publicAccount.auth, ['install', 'team/repo-a'], home, home), {});
+    assert.deepEqual(publicAccount.calls[0], [enterprise]);
+    const account = authentication([{ repository: enterprise, token: 'enterprise-token', username: 'token', scheme: 'basic' }], undefined, hosts);
+    await assert.rejects(cliEnvironment(account.auth, ['install', 'team/repo-a'], home, home), /Resolver credentials are unsupported/);
+    assert.deepEqual(account.calls[0], [enterprise]);
+    await writeFile(join(home, 'apm.yml'), 'default_host: https://git.enterprise.test\n');
+    await assert.rejects(cliEnvironment(account.auth, ['install', 'team/repo-a'], home, home), /Invalid default_host/);
+  });
+});
+
+test('package shorthand resolves GitLab subgroups under a manifest default_host', async () => {
+  await fixture(async home => {
+    await writeFile(join(home, 'apm.yml'), 'default_host: gitlab.com\ndependencies:\n  apm:\n    - group/subgroup/repo\ndevDependencies:\n  apm:\n    - group/dev/repo\n');
+    const { auth, calls } = authentication();
+    assert.deepEqual(await cliEnvironment(auth, ['install'], home, home), {});
+    assert.deepEqual(calls[0], [
+      repository('group/subgroup/repo', 'https://gitlab.com', 'gitlab'),
+      repository('group/dev/repo', 'https://gitlab.com', 'gitlab')
+    ]);
   });
 });
 

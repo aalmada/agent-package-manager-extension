@@ -4,8 +4,8 @@ import { marketplaceManifest, mergeProjectMarketplaces, readMarketplaces, readPr
 import { marketplaceRepository, remoteSource } from '../apm/remoteMetadata';
 import type { Marketplace } from '../apm/types';
 import { compareVersions, versionParts } from '../apm/versions';
-import { defaultGithubOrigin, repositoryFromSource, repositoryFromPackageSource, repositoryKey, type Repository, type RepositoryHost } from './repositories';
-import { dependencyExpressions } from './dependencies';
+import { defaultGithubOrigin, qualifyHostlessSource, repositoryFromSource, repositoryFromPackageSource, repositoryKey, type Repository, type RepositoryHost } from './repositories';
+import { dependencyContext } from './dependencies';
 import type { AccessPass } from '../authentication';
 
 export interface CliCredential {
@@ -40,9 +40,10 @@ export async function cliEnvironment(authentication: CliAuthentication, args: re
   if (args[0] === 'marketplace' && !['add', 'update', 'check'].includes(args[1])) return {};
   const registered = await readMarketplaces(home);
   const repositories = new Map<string, Repository>();
-  const add = (source: unknown, packageSource = false) => {
+  const add = (source: unknown, origin: string, packageSource = false) => {
     if (typeof source !== 'string' || /^(?:file:|\/|\.\/|\.\.\/)/.test(source)) return;
-    const repository = packageSource ? repositoryFromPackageSource(source, authentication.hosts()) : repositoryFromSource(source, authentication.hosts());
+    const qualified = qualifyHostlessSource(source, origin);
+    const repository = packageSource ? repositoryFromPackageSource(qualified, authentication.hosts()) : repositoryFromSource(qualified, authentication.hosts());
     if (repository) repositories.set(repositoryKey(repository), repository);
   };
   const addMarketplace = async (marketplace: Marketplace, pluginNames: readonly string[]) => {
@@ -64,22 +65,23 @@ export async function cliEnvironment(authentication: CliAuthentication, args: re
     }
   };
   const selectedMarketplaces = new Map<string, Set<string>>();
-  function expression(value: string) {
+  function expression(value: string, origin: string) {
     const match = /^([^/@:#]+)@([^/#]+)(?:#.*)?$/.exec(value);
     if (match) {
       const name = match[2].toLowerCase(), plugins = selectedMarketplaces.get(name) ?? new Set<string>();
       plugins.add(match[1]);
       selectedMarketplaces.set(name, plugins);
-    } else add(value, true);
+    } else add(value, origin, true);
   }
   if (args[0] === 'marketplace') {
-    if (args[1] === 'add') add(args[2]);
-    else for (const marketplace of registered.filter(entry => !args[2] || entry.name === args[2])) add(marketplace.source);
+    if (args[1] === 'add') add(args[2], defaultGithubOrigin());
+    else for (const marketplace of registered.filter(entry => !args[2] || entry.name === args[2])) await addMarketplace(marketplace, []);
   } else {
-    for (const arg of args.slice(1).filter(value => !value.startsWith('-'))) expression(arg);
     const global = args.includes('--global') || args.includes('-g');
     const root = global ? join(home, '.apm') : cwd;
-    for (const dependency of await dependencyExpressions(root)) expression(dependency);
+    const { expressions, defaultOrigin } = await dependencyContext(root);
+    for (const arg of args.slice(1).filter(value => !value.startsWith('-'))) expression(arg, defaultOrigin);
+    for (const dependency of expressions) expression(dependency, defaultOrigin);
     const effective = global ? registered : mergeProjectMarketplaces(registered, await readProjectMarketplaces(root, home));
     for (const [name, plugins] of selectedMarketplaces) {
       const marketplace = effective.find(entry => entry.name.toLowerCase() === name);

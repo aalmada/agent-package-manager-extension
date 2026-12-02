@@ -38,9 +38,11 @@ test('direct GitHub package paths resolve to their validated repository root', (
   }
   for (const source of ['https://user@github.com/owner/repo/plugin', 'owner/repo/../other',
     'owner/repo/%2e%2e/other', 'owner/repo/a%2fb', 'owner/repo/a//b',
-    'https://github.com.evil.test/owner/repo/plugin', 'owner/repo/plugin?token=secret']) {
+    'https://github.com.evil.test/owner/repo/plugin', 'unapproved.example/owner/repo/plugin', 'owner/repo/plugin?token=secret']) {
     assert.equal(repositoryFromPackageSource(source), undefined, source);
   }
+  assert.deepEqual(repositoryFromPackageSource('enterprise.example/owner/repo/plugin', [{ origin: 'https://enterprise.example', provider: 'github' }]),
+    { provider: 'github', origin: 'https://enterprise.example', path: 'owner/repo' });
   assert.equal(repositoryFromPackageSource('https://gitlab.com/group/subgroup/repo')?.path, 'group/subgroup/repo');
 });
 
