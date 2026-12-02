@@ -62,6 +62,12 @@ Leave the registry version empty to use APM's latest version. Global servers add
 
 If an MCP server needs a value such as an API key, VS Code asks for it in a hidden input box. Values already set as environment variables are used without asking. See [MCP server values](managing-packages.md#mcp-server-values).
 
+### Environment references in APM 0.39.4
+
+APM 0.39.4 keeps environment-variable references in Gemini and Codex MCP configurations instead of resolving them at install time. Define the variables in the environment where you start the harness; a value provided only during installation may not be available there.
+
+Codex can forward a referenced server environment variable only when its key and referenced variable have the same name, such as `API_TOKEN: ${API_TOKEN}`. A differently named reference or a reference embedded in text causes APM to skip that server for Codex and show a warning; other targets are unaffected. Correct the declaration and run **Install declared servers** again. See the [APM 0.39.4 release notes](https://github.com/microsoft/apm/releases/tag/v0.39.4).
+
 ### Row actions
 
 Each row offers icon buttons. Hover over or focus a button to see its tooltip.

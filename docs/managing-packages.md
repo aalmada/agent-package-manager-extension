@@ -112,6 +112,8 @@ While an action runs, the package page shows progress and a **Cancel** button. W
 
 If a package configures an MCP server that needs a value, such as an API key, VS Code asks for it in an input box. Answers are hidden as you type, and verbatim echoes are redacted from captured output. Values already set as environment variables are used without asking.
 
+For Gemini and Codex with APM 0.39.4, make referenced variables available when starting the harness. See [Environment references](mcp-servers.md#environment-references-in-apm-0394).
+
 ## Audit a package
 
 Choose **Audit** on the page of a package installed in a workspace. APM audits scan a project, so global installations cannot be audited.
