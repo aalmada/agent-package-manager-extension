@@ -240,6 +240,19 @@ function harness(options: { failStart?: boolean; finishDuringStart?: boolean; tr
     counts: () => ({ serializations, refreshes, terminations, processListeners: processListeners.size, endListeners: endListeners.size })
   };
 }
+
+function refreshUpdatedScope(host: ReturnType<typeof harness>) {
+  Reflect.set(host.extension, 'refresh', async () => {
+    const scope = host.executionScopes.at(-1);
+    if (!scope) throw new Error('No update scope to refresh');
+    const items = host.extension.state.installed.map(item => item.scope?.path === scope.path
+      ? { ...item, updateStatus: 'current' as const, updateStale: undefined } : item);
+    host.extension.state.installed = items;
+    const snapshots: Map<string, unknown> = Reflect.get(host.extension, 'updateSnapshots');
+    snapshots.set(`${scope.kind}:${scope.path}`, { at: Date.now(), items: items.filter(item => item.scope?.path === scope.path) });
+  });
+}
+
 test('direct package authentication errors offer contextual repository management', async () => {
   const h = harness({ errorChoice: 'Manage Repository Accounts' });
   const scope: Scope = { kind: 'workspace', label: 'project', path: '/project' };
@@ -2343,6 +2356,7 @@ test('Update All runs once per outdated scope with one explicit confirmation', a
     updateStatus: 'outdated', latestVersion: '2', metadata: { lockIdentity: 'org/sample' } };
   host.extension.state.installed = [{ ...item, scope: workspace }, { ...item, id: 'global::sample', scope: global }];
   host.panel.mode = 'browser';
+  refreshUpdatedScope(host);
   assert.deepEqual(parseMessage({ type: 'updateAll' }), { type: 'updateAll' });
 
   await host.extension.handle({ type: 'updateAll' }, host.panel);
@@ -2365,6 +2379,7 @@ test('Update All respects the scope filter and cancellation prevents mutations',
   host.extension.state.installed = [item, { ...item, id: 'global::sample', scope: global }];
   Reflect.set(host.extension, 'search', '@scope:global');
   host.panel.mode = 'browser';
+  refreshUpdatedScope(host);
 
   await host.extension.handle({ type: 'updateAll' }, host.panel);
 
@@ -2390,6 +2405,7 @@ test('Update All reports partial failures without skipping other outdated scopes
     updateStatus: 'outdated', latestVersion: '2' };
   host.extension.state.installed = [{ ...item, scope: workspace }, { ...item, id: 'global::sample', scope: global }];
   host.panel.mode = 'browser';
+  refreshUpdatedScope(host);
 
   await host.extension.handle({ type: 'updateAll' }, host.panel);
 
@@ -2397,6 +2413,60 @@ test('Update All reports partial failures without skipping other outdated scopes
   assert.equal(host.panel.extra.actionResult?.status, 'failed');
   assert.match(host.panel.extra.actionResult?.summary ?? '', /Failed: Global \(user\)/);
   assert.match(host.errors[0] ?? '', /Updated 1 of 2 scopes/);
+});
+
+test('Update All fails when a successful CLI exit leaves affected packages outdated or unverified', async () => {
+  for (const outcome of ['outdated', 'stale', 'missing', 'error', 'no-check'] as const) {
+    const host = harness();
+    const scope = host.extension.state.scopes[0];
+    const item: PackageItem = { id: 'installed::sample', name: 'sample', marketplace: '', version: '1', installed: true,
+      scope, updateStatus: 'outdated', latestVersion: '2' };
+    host.extension.state.installed = [item];
+    host.panel.mode = 'browser';
+    Reflect.set(host.extension, 'loadDetails', () => assert.fail('A browser update has no package details to reload'));
+    Reflect.set(host.extension, 'refresh', async () => {
+      if (outcome === 'no-check') return;
+      const snapshots: Map<string, unknown> = Reflect.get(host.extension, 'updateSnapshots');
+      const items = outcome === 'missing' ? [] : [{
+        ...item, updateStatus: outcome === 'outdated' ? 'outdated' : 'current', updateStale: outcome === 'stale'
+      }];
+      snapshots.set(`workspace:${scope.path}`, { at: Date.now(), items, ...(outcome === 'error' ? { error: 'Update check failed' } : {}) });
+    });
+
+    await host.extension.handle({ type: 'updateAll' }, host.panel);
+    assert.equal(host.panel.extra.actionResult?.status, 'failed', outcome);
+    assert.match(host.panel.extra.actionResult?.output ?? '', /sample:/, outcome);
+    assert.match(host.panel.extra.actionResult?.output ?? '', outcome === 'outdated' ? /still has an update/ : /could not be verified/, outcome);
+  }
+});
+
+test('cancelling Update All during execution does not report success', async () => {
+  const host = harness();
+  const scope = host.extension.state.scopes[0];
+  host.extension.state.installed = [{ id: 'installed::sample', name: 'sample', marketplace: '', version: '1',
+    installed: true, scope, updateStatus: 'outdated' }];
+  host.panel.mode = 'browser';
+  const started = deferred<void>(), release = deferred<void>();
+  const originalClient = Reflect.get(host.extension, 'client') as (scope?: Scope) => {
+    execute(args: string[], options?: object): Promise<{ stdout: string; stderr: string; exitCode: number }>;
+  };
+  Reflect.set(host.extension, 'client', (target: Scope) => {
+    const client = originalClient(target);
+    return { ...client, execute: async (args: string[], options?: object) => {
+      const result = await client.execute(args, options);
+      started.resolve();
+      await release.promise;
+      return result;
+    } };
+  });
+  refreshUpdatedScope(host);
+  const operation = host.extension.handle({ type: 'updateAll' }, host.panel);
+  await started.promise;
+  host.panel.controller?.abort();
+  release.resolve();
+  await operation;
+  assert.equal(host.panel.extra.actionResult?.status, 'cancelled');
+  assert.equal(host.panel.controller, undefined);
 });
 
 test('updating a global duplicate verifies only that installation and invalidates only its update cache', async () => {

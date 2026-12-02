@@ -1754,6 +1754,8 @@ class ApmExtension implements vscode.Disposable {
         this.state.installed.some(item => inScope(item, scope) && item.updateStatus === 'outdated')
       );
       if (!scopes.length) throw new Error('No packages with available updates were found in the selected scope(s). Refresh and retry.');
+      const affected = new Map(scopes.map(scope => [scopeKey(scope),
+        this.state.installed.filter(item => inScope(item, scope) && item.updateStatus === 'outdated')]));
 
       const descriptor = descriptors.find(command => command.id === 'update');
       if (!descriptor) throw new Error('The APM update command is unavailable.');
@@ -1776,16 +1778,32 @@ class ApmExtension implements vscode.Disposable {
         const title = `Update all packages — ${scope.label}`;
         try {
           await this.runPackageCommand(context, 'update', title, 'update', {}, scopeOptions(scope), true, undefined, true, scope);
-          const result = context.extra.actionResult;
+          let result = context.extra.actionResult;
           if (!result) throw new Error('APM update returned no result. Review APM Output.');
+          if (controller.signal.aborted && result.status === 'success') {
+            result = { ...result, status: 'cancelled', summary: 'Update verification was cancelled. Partial changes may remain.' };
+          } else if (result.status === 'success') {
+            const snapshot = this.updateSnapshots.get(scopeKey(scope));
+            const refreshError = this.state.error ?? snapshot?.error ?? (snapshot ? undefined : 'No fresh update check is available for this scope.');
+            const packages = affected.get(scopeKey(scope));
+            if (!packages?.length) throw new Error('No affected packages are available for update verification.');
+            const commandResult = result;
+            const failures = packages.flatMap(item => {
+              const verified = verifyPackageUpdate(commandResult, findInstalledPackage({ ...item, scope }, snapshot?.items ?? []), refreshError);
+              return verified.status === 'failed' ? [`${item.name}: ${verified.summary}`] : [];
+            });
+            result = failures.length ? { ...result, status: 'failed', summary: failures.join(' ') } :
+              { ...result, summary: 'Updates verified for the affected packages.' };
+          }
+          context.extra.actionResult = result;
           results.push({ scope, result });
         } catch (error) {
           results.push({ scope, result: {
-            action: 'update', title, status: 'failed', command: `apm update${scope.kind === 'global' ? ' --global' : ''}`,
+            action: 'update', title, status: controller.signal.aborted ? 'cancelled' : 'failed', command: `apm update${scope.kind === 'global' ? ' --global' : ''}`,
             summary: redact(error instanceof Error ? error.message : String(error))
           } });
         }
-        if (context.extra.actionResult?.status === 'cancelled') break;
+        if (controller.signal.aborted || results.at(-1)?.result.status === 'cancelled') break;
       }
 
       const succeeded = results.filter(({ result }) => result.status === 'success').length;
@@ -1800,7 +1818,7 @@ class ApmExtension implements vscode.Disposable {
         action: 'update', title: 'Update All', status,
         command: scopes.map(scope => `apm update${scope.kind === 'global' ? ' --global' : ''}`).join('\n'),
         summary,
-        output: tail(results.map(({ scope, result }) => `${scope.label}\n${result.output || result.summary || result.status}`).join('\n\n'))
+        output: tail(results.map(({ scope, result }) => `${scope.label}\n${[result.summary, result.output].filter(Boolean).join('\n') || result.status}`).join('\n\n'))
       };
       context.extra.error = failed.length ? summary : undefined;
       context.retry = () => this.updateAll(context);
@@ -2052,7 +2070,7 @@ class ApmExtension implements vscode.Disposable {
       if (action === 'update' && result.status === 'failed' && result.summary && !context.extra.error) context.extra.error = result.summary;
       this.send(context);
     }
-    if (context.detailsRequest === previousRequest) await this.loadDetails(context);
+    if (context.item && context.detailsRequest === previousRequest) await this.loadDetails(context);
   }
   private async publishAudit(context: PanelContext, scope: Scope, audit: NonNullable<ActionResult['audit']>, ticket?: AuditTicket) {
     const links = await this.diagnostics.publish(scope, audit, scope.path, ticket);
