@@ -1574,34 +1574,27 @@ test('MCP registry discovery runs only the selected explicit query and preserves
   assert.equal(cancelled.argv.length, 0);
 });
 
-test('MCP installation uses the independent destination picker and confirms the mutation', async () => {
-  const root = await mkdtemp(join(tmpdir(), 'apm-mcp-install-'));
-  try {
-    await writeFile(join(root, 'apm.yml'), 'name: mcp-install\n');
-    const host = harness({
-      root,
-      picks: [0],
-      inputs: ['io.github.example/server'],
-      output: () => ({ stdout: 'Added MCP server to apm.yml.', stderr: '', exitCode: 0 })
-    });
-    await host.extension.installMcpServer();
-    assert.deepEqual(Array.from(host.argv[0]), ['install', '--mcp', 'io.github.example/server']);
-    assert.equal(host.executionScopes[0]?.path, root);
-    assert.match(host.confirmations[0], /apm install in project/);
-    assert.match(host.previews[0].content, /Added MCP server/);
+test('MCP commands delegate to the manager and run mutations serialized with progress and refresh', async () => {
+  const host = harness({ output: () => ({ stdout: 'Added', stderr: '', exitCode: 0 }) });
+  const runs: unknown[][] = [];
+  Reflect.set(host.extension, 'mcpManager', { run: async (...args: unknown[]) => { runs.push(args); } });
+  await host.extension.installMcpServer();
+  await host.extension.handle({ type: 'mcp', action: 'remove', scope: 'global', name: 'fetch' }, { mode: 'gallery', gallery: true, extra: {} });
+  assert.deepEqual(runs, [['add'], ['remove', 'global', 'fetch']]);
 
-    const cancelled = harness({ root, picks: [0], inputs: ['io.github.example/server'], cancelConfirmation: true });
-    await cancelled.extension.installMcpServer();
-    assert.equal(cancelled.argv.length, 0, 'Dismissing the install confirmation does not run APM');
-  } finally { await rm(root, { recursive: true, force: true }); }
+  const global: Scope = { kind: 'global', label: 'Global (user)', path: '/home/test/.apm' };
+  const execute: (scope: Scope, title: string, args: string[]) => Promise<{ exitCode: number }> = Reflect.get(host.extension, 'executeMutation').bind(host.extension);
+  const result = await execute(global, 'Adding MCP server fetch', ['install', '--mcp', 'fetch', '--global']);
+  assert.equal(result.exitCode, 0);
+  assert.deepEqual(Array.from(host.argv[0]), ['install', '--mcp', 'fetch', '--global']);
+  assert.equal(host.executionScopes[0]?.kind, 'global');
+  assert.deepEqual(host.progressLocations, [1]);
+  assert.equal(host.counts().serializations, 1);
+  assert.equal(host.counts().refreshes, 1);
 
-  const global = harness({
-    picks: [0],
-    inputs: ['io.github.example/server']
-  });
-  await global.extension.installMcpServer();
-  assert.deepEqual(Array.from(global.argv[0]), ['install', '--global', '--mcp', 'io.github.example/server']);
-  assert.equal(global.executionScopes[0]?.kind, 'global');
+  const untrusted = harness({ trusted: false });
+  await assert.rejects(Reflect.get(untrusted.extension, 'executeMutation').call(untrusted.extension, global, 'Add', ['install']), /Trust this workspace/);
+  assert.equal(untrusted.argv.length, 0);
 });
 
 test('lifecycle discovery and dry runs stay read-only while execution requires explicit confirmation', async () => {
@@ -1880,7 +1873,7 @@ test('More APM actions picker exposes recently added workflows', async () => {
   assert.deepEqual(host.choices[0].labels, [
     'Dependency Reports', 'View Dependency Tree', 'Explain Dependency', 'Find File Owner',
     'Review Executable Trust', 'Manage Executable Trust', 'Explain Package Policy',
-    'Check Marketplace Health', 'Discover MCP Servers', 'Install MCP Server',
+    'Check Marketplace Health', 'Discover MCP Servers', 'Add MCP Server', 'Manage MCP Servers',
     'Manage Lifecycle Workflows'
   ]);
 });
