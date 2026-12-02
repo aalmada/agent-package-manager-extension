@@ -206,6 +206,26 @@ test('cached-only catalogs never run APM and report missing or malformed snapsho
   } finally { await rm(home, { recursive: true, force: true }); }
 });
 
+test('malformed marketplace entries never publish partial catalogs', async () => {
+  const home = await mkdtemp(join(tmpdir(), 'apm-atomic-catalog-'));
+  try {
+    const good = join(home, 'good'), bad = join(home, 'bad');
+    await Promise.all([mkdir(good), mkdir(bad)]);
+    await writeFile(join(good, 'marketplace.json'), JSON.stringify({ plugins: [{ name: 'good' }] }));
+    const client = new ApmClient({ executable: '/must-not-start', cwd: home, home });
+    for (const plugins of [
+      [{ name: 'first' }, { name: 'FIRST' }, { name: 'later' }],
+      [{ name: 'first' }, { name: '' }]
+    ]) {
+      await writeFile(join(bad, 'marketplace.json'), JSON.stringify({ plugins }));
+      const result = await client.getCatalog([{ name: 'good', source: good }, { name: 'bad', source: bad }]);
+      assert.deepEqual(result.items.map(item => item.name), ['good']);
+      assert.equal(result.errors.length, 1);
+      assert.match(result.errors[0], /^bad: (?:Duplicate plugin name|Invalid plugin name)/);
+    }
+  } finally { await rm(home, { recursive: true, force: true }); }
+});
+
 test('direct repository installations match their catalog source without marketplace lock metadata', async t => {
   const home = await mkdtemp(join(tmpdir(), 'apm-source-identity-'));
   try {

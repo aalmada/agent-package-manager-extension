@@ -198,11 +198,12 @@ export class ApmClient {
         }
         if (manifest && Array.isArray(manifest.plugins)) {
           const seen = new Set<string>();
+          const marketplaceItems: PackageItem[] = [];
           for (const plugin of manifest.plugins) {
             if (!record(plugin) || typeof plugin.name !== 'string' || !plugin.name) throw new ApmError(`Invalid plugin name in ${marketplace.name}. Run marketplace validate.`);
             if (seen.has(plugin.name.toLowerCase())) throw new ApmError(`Duplicate plugin name in ${marketplace.name}: ${plugin.name}. Run marketplace validate.`);
             seen.add(plugin.name.toLowerCase());
-            items.push({
+            marketplaceItems.push({
               id: `${marketplace.name}::${plugin.name}`, name: plugin.name, marketplace: marketplace.name,
               version: typeof plugin.version === 'string' && plugin.version ? plugin.version : 'Not specified',
               description: typeof plugin.description === 'string' ? plugin.description : undefined,
@@ -210,6 +211,7 @@ export class ApmClient {
               installed: false, metadata: { plugin, installExpression: `${plugin.name}@${marketplace.name}` }
             });
           }
+          items.push(...marketplaceItems);
           continue;
         }
         if (marketplace.projectDeclared) {
