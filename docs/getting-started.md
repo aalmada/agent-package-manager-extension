@@ -36,7 +36,7 @@ The installer offers Homebrew (WinGet on Windows) or Python pip (Python 3.10 or 
 
 ## Add a marketplace
 
-The catalog lists packages from your user marketplaces, registered with APM, and from the project marketplaces declared in the root `apm.yml`. If APM has no marketplaces yet, the extension registers the default `netfabric/intelligentium` marketplace once.
+The catalog lists packages from your user marketplaces, registered with APM, and from the project marketplaces declared in the root `apm.yml`. If APM has no marketplaces yet, the extension registers the default `netfabric/intelligentium` marketplace once. If registration fails, fix the CLI or connection and choose **Refresh** to retry. Once registered, the default is not re-added if you remove it.
 
 | Where | What to do |
 | --- | --- |

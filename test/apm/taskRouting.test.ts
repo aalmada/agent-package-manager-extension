@@ -67,10 +67,11 @@ interface Harness {
   moreActions(): Promise<void>;
   openPackageBrowser(): Promise<void>;
   resolvePackageBrowser(panel: object): void;
+  setup(): Promise<void>;
 }
 
 function harness(options: { failStart?: boolean; finishDuringStart?: boolean; trusted?: boolean; root?: string;
-  cancelConfirmation?: boolean; onConfirmation?: () => Promise<void>;
+  cancelConfirmation?: boolean; confirmInformation?: boolean; onConfirmation?: () => Promise<void>;
   errorChoice?: string; errorWait?: Promise<void>;
   inputs?: (string | undefined)[]; picks?: (number | number[] | undefined)[]; scriptsEnabled?: boolean; token?: string;
   installed?: PackageItem[];
@@ -145,7 +146,7 @@ function harness(options: { failStart?: boolean; finishDuringStart?: boolean; tr
       },
       showInformationMessage: async (message: string, ...actions: unknown[]) => {
         assert.ok(actions.every(action => typeof action === 'string'), 'Information messages must be non-modal notifications');
-        notices.push(message); return undefined;
+        notices.push(message); return options.confirmInformation ? actions[0] : undefined;
       },
       showErrorMessage: async (message: string, ...actions: unknown[]) => {
         assert.ok(actions.every(action => typeof action === 'string'), 'Errors must be non-modal notifications');
@@ -362,6 +363,21 @@ test('a command refresh consumes pending watcher timers and waits for mutations'
   t.mock.timers.tick(1000);
   assert.equal(runs, 2);
   host.extension.dispose();
+});
+
+test('explicit refresh and successful CLI setup retry default marketplace registration', async () => {
+  const host = harness({ picks: [0], confirmInformation: true });
+  const operations: string[] = [];
+  Reflect.set(host.extension, 'settingsSync', { retry: async () => { operations.push('retry'); } });
+  Reflect.set(host.extension, 'refresh', async () => { operations.push('refresh'); });
+  await host.extension.refreshAll();
+  assert.deepEqual(operations, ['retry', 'refresh']);
+  operations.length = 0;
+  await host.extension.setup();
+  assert.equal(host.executions.length, 1);
+  host.finish(host.executions[0], 0);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(operations, ['retry', 'refresh']);
 });
 
 test('automatic catalog refreshes reuse remote successes and failures for five minutes', async t => {

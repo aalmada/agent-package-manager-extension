@@ -39,6 +39,12 @@ export class SettingsSync {
     return this.running;
   }
 
+  async retry(): Promise<void> {
+    while (this.running) await this.running;
+    this.seedAttempted = false;
+    await this.sync();
+  }
+
   private async run() {
     if (!vscode.workspace.isTrusted) return;
     await this.serialize(async () => {
@@ -51,7 +57,7 @@ export class SettingsSync {
     });
   }
 
-  /** Registers the default marketplace once, only when APM has no marketplaces yet; failures retry next session. */
+  /** Registers the default marketplace once, only when APM has no marketplaces yet. */
   private async seedDefaultMarketplace() {
     if (this.seedAttempted || this.state.get<boolean>(SEEDED)) return;
     this.seedAttempted = true;

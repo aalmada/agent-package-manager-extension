@@ -591,6 +591,7 @@ class ApmExtension implements vscode.Disposable {
   /** Explicit user refresh: bypasses cached CLI probes and remote results. */
   async refreshAll() {
     if (this.refreshing) await this.refreshing;
+    await this.settingsSync.retry();
     this.probeSnapshots.clear();
     this.clearRemoteSnapshots();
     const requests = new Map([...this.panels.values()].filter(entry => entry.mode === 'details').map(entry => [entry, entry.detailsRequest]));
@@ -2284,13 +2285,13 @@ class ApmExtension implements vscode.Disposable {
         const previous = this.state.version;
         this.epoch++; this.state.version = undefined; this.state.warning = undefined;
         this.probeSnapshots.clear();
-        void this.refresh().then(() => {
+        void this.refreshAll().then(() => {
           const current = this.state.version;
           if (!current) return;
           if (upgrade && current === previous) {
             this.report(new Error(`The ${verb.toLowerCase()} finished, but the APM that VS Code runs (${installation.path ?? executable}) is still ${current}. Check the terminal output, or set apm.executablePath to the new APM.`));
           } else void vscode.window.showInformationMessage(`APM ${current} is ready.`);
-        });
+        }).catch(error => this.report(error));
       } else this.report(new Error(`APM ${verb.toLowerCase()} exited with code ${event.exitCode}. Review the terminal.`));
     });
     this.subscriptions.push(listener);
