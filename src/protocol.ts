@@ -69,13 +69,13 @@ export interface McpServerRow {
   dev?: boolean;
   /** Names of declared environment variables and headers. */
   settings?: string[];
-  /** Recorded in the lockfile by the last install. */
-  configured: boolean;
+  /** Recorded by the last install, or null when the lockfile cannot be read. */
+  configured: boolean | null;
   /** Agent runtimes APM configured the server for. */
   targets: string[];
   requiredBy?: string[];
 }
-export interface McpServerGroup { label: string; manifest: boolean; servers: McpServerRow[]; error?: string }
+export interface McpServerGroup { label: string; manifest: boolean; servers: McpServerRow[]; error?: string; lockfileError?: string }
 export interface McpConfig {
   global: McpServerGroup;
   /** Absent without a local workspace folder. */

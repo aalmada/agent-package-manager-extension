@@ -35,6 +35,7 @@ Each row shows the server name and badges:
 | **stdio**, **http**, **sse**, **streamable-http** | The transport. |
 | **Dev** | Declared in `devDependencies`. |
 | **Not installed** | Declared but not recorded by the last install. Choose **Install declared servers** to configure it. |
+| **Status unknown** | The lockfile could not be read or uses an unsupported format. Check `apm.lock.yaml` before relying on installation state. |
 
 Below the name, a row can show the command or URL, the agents it is configured for, the packages that require it, and the names of its environment variables and headers. Their values are never shown.
 

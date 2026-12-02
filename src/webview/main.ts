@@ -732,7 +732,8 @@ function mcpRow(scope: McpScope, row: McpServerRow) {
   if (row.version) tag(`version: ${row.version}`);
   if (row.dev) tag('Dev', 'Declared in devDependencies; excluded from packed plugins.');
   const declared = row.origin !== 'dependency' && row.origin !== 'stale';
-  if (declared && !row.configured) tag('Not installed', 'Not recorded by the last install. Choose Install declared servers to configure it for your agents.');
+  if (declared && row.configured === false) tag('Not installed', 'Not recorded by the last install. Choose Install declared servers to configure it for your agents.');
+  if (declared && row.configured === null) tag('Status unknown', 'The lockfile could not be read, so the last installation state is unknown.');
   info.append(title);
   if (row.detail) info.append(el('span', 'marketplace-source', row.detail));
   if (row.targets.length) info.append(el('span', 'marketplace-source', `Configured for: ${row.targets.join(', ')}`));
@@ -761,7 +762,9 @@ function mcpGroup(content: HTMLElement, scope: McpScope, title: string, descript
     heading.append(managementControl(`mcp-install-${scope}`, `Install declared ${scope} MCP servers`, 'cloudDownload', () => mcpSend('install', scope),
       `Install declared servers: run apm install${scope === 'global' ? ' --global' : ''} so agent configurations match apm.yml.`));
   }
-  appendListOrEmpty(section, heading, rows, empty);
+  const lockfileError = group?.lockfileError && el('p', 'empty error', `Could not determine MCP installation state from apm.lock.yaml: ${group.lockfileError}`);
+  appendListOrEmpty(section, heading, rows, lockfileError && !rows.length ? [...(group?.error ? empty : []), lockfileError] : empty);
+  if (lockfileError && rows.length) section.append(lockfileError);
   content.append(section);
 }
 function renderMcpServers(content: HTMLElement) {

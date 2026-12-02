@@ -82,14 +82,29 @@ interface Locked {
   owners: Map<string, string[]>;
 }
 
-/** MCP state recorded by `apm install` in `apm.lock.yaml`; unknown or legacy shapes yield no servers. */
-export function lockedMcpServers(source: string | undefined): Locked {
+/** MCP state recorded by `apm install` in `apm.lock.yaml`. */
+export function lockedMcpServers(source: string | undefined): Locked | { error: string } {
   const locked: Locked = { servers: [], targets: new Map(), configs: {}, owners: new Map() };
-  if (!source) return locked;
+  if (source === undefined) return locked;
+  const invalid = { error: 'The lockfile is invalid or has an unsupported MCP format.' };
   const document = parseDocument(source);
-  if (document.errors.length) return locked;
-  const lock: unknown = document.toJS();
-  if (!record(lock)) return locked;
+  if (document.errors.length) return invalid;
+  let lock: unknown;
+  try { lock = document.toJS(); } catch { return invalid; }
+  if (!record(lock)) return invalid;
+  const rawVersion = lock.lockfile_version;
+  const version = rawVersion === undefined ? '1' :
+    typeof rawVersion === 'string' || typeof rawVersion === 'number' ? String(rawVersion) : '';
+  if (!['1', '2', '3', '4'].includes(version) ||
+      (lock.mcp_servers !== undefined && (!Array.isArray(lock.mcp_servers) || lock.mcp_servers.some(name => typeof name !== 'string'))) ||
+      (lock.mcp_configs !== undefined && lock.mcp_configs !== null && !record(lock.mcp_configs)) ||
+      (lock.mcp_target_servers !== undefined && lock.mcp_target_servers !== null &&
+        (!record(lock.mcp_target_servers) || Object.values(lock.mcp_target_servers).some(names =>
+          !Array.isArray(names) || names.some(name => typeof name !== 'string')))) ||
+      (lock.mcp_config_provenance !== undefined && lock.mcp_config_provenance !== null &&
+        (!record(lock.mcp_config_provenance) || Object.values(lock.mcp_config_provenance).some(value =>
+          typeof value !== 'string' && (!Array.isArray(value) || value.some(owner => typeof owner !== 'string'))))) ||
+      (lock.deployments !== undefined && !Array.isArray(lock.deployments))) return invalid;
   if (Array.isArray(lock.mcp_servers)) locked.servers = lock.mcp_servers.filter((name): name is string => typeof name === 'string');
   if (record(lock.mcp_configs)) locked.configs = lock.mcp_configs;
   if (record(lock.mcp_target_servers)) {
@@ -116,12 +131,17 @@ export function lockedMcpServers(source: string | undefined): Locked {
 }
 
 /** Rows for one scope: declared servers first, then servers the lockfile records from dependencies or stale declarations. */
-export function describeMcpServers(label: string, manifest: string | undefined, lockfile: string | undefined): McpServerGroup {
+export function describeMcpServers(label: string, manifest: string | undefined, lockfile: string | undefined, lockfileReadError?: string): McpServerGroup {
   const group: McpServerGroup = { label, manifest: manifest !== undefined, servers: [] };
   let declared: McpServerRow[] = [];
   try { declared = manifest === undefined ? [] : declaredMcpServers(manifest); }
   catch (error) { group.error = redact(error instanceof Error ? error.message : String(error)); }
-  const locked = lockedMcpServers(lockfile);
+  const locked = lockfileReadError ? { error: `Could not read the lockfile: ${redact(lockfileReadError)}` } : lockedMcpServers(lockfile);
+  if ('error' in locked) {
+    group.lockfileError = locked.error;
+    group.servers = declared.map(row => ({ ...row, configured: null }));
+    return group;
+  }
   const configured = new Set(locked.servers);
   const names = new Set(declared.map(row => row.name));
   const status = (row: McpServerRow): McpServerRow => ({ ...row, configured: configured.has(row.name), targets: [...(locked.targets.get(row.name) ?? [])].sort() });

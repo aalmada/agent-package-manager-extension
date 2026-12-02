@@ -1130,6 +1130,19 @@ test('package browser manages project and global MCP servers without showing set
     page.update();
     assert.ok(document.querySelector('#mcp-install-global'), 'Install stays available so edited declarations can be reapplied');
 
+    page.state.mcpConfig = { global: { label: 'Global (user)', manifest: true, lockfileError: 'The lockfile is invalid.', servers: [
+      { name: 'unknown', origin: 'selfDefined', configured: null, targets: [] }
+    ] } };
+    page.update();
+    assert.match(document.querySelector('#mcp-global-unknown')!.textContent!, /Status unknown/);
+    assert.doesNotMatch(document.querySelector('#mcp-global-unknown')!.textContent!, /Not installed/);
+    assert.match(document.querySelector('#mcp-group-global')!.parentElement!.textContent!, /apm\.lock\.yaml: The lockfile is invalid/);
+    assert.ok(document.querySelector('#mcp-global-unknown .marketplace-actions button'));
+
+    page.state.mcpConfig = { global: { label: 'Global (user)', manifest: true, servers: [], error: 'bad yaml', lockfileError: 'bad lockfile' } };
+    page.update();
+    assert.match(document.querySelector('#mcp-group-global')!.parentElement!.textContent!, /Could not read apm\.yml: bad yaml.*apm\.lock\.yaml: bad lockfile/);
+
     page.state.mcpConfig = { global: { label: 'Global (user)', manifest: true, servers: [], error: 'bad yaml' }, project: { label: 'project', manifest: false, servers: [] } };
     page.update();
     assert.equal(document.querySelector('#mcp-add-project'), null);

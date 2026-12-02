@@ -243,11 +243,13 @@ class ApmExtension implements vscode.Disposable {
       let manifest: string | undefined;
       try {
         manifest = await readOptional(join(scope.path, 'apm.yml'));
-        const lockfile = await readOptional(join(scope.path, 'apm.lock.yaml'));
-        return describeMcpServers(scope.label, manifest, lockfile);
       } catch (error) {
-        return { label: scope.label, manifest: manifest !== undefined, servers: [], error: redact(error instanceof Error ? error.message : String(error)) };
+        return { label: scope.label, manifest: false, servers: [], error: redact(error instanceof Error ? error.message : String(error)) };
       }
+      let lockfile: string | undefined, lockfileError: string | undefined;
+      try { lockfile = await readOptional(join(scope.path, 'apm.lock.yaml')); }
+      catch (error) { lockfileError = error instanceof Error ? error.message : String(error); }
+      return describeMcpServers(scope.label, manifest, lockfile, lockfileError);
     };
     const project = this.marketplaceProject();
     return { global: await group(this.globalScope()), ...(project ? { project: await group(project) } : {}) };
