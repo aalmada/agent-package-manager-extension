@@ -1,4 +1,4 @@
-import type { BrowserSection, MarketplaceAction, MarketplaceRow, MarketplaceScope, State, Message } from '../protocol';
+import type { BrowserSection, MarketplaceAction, MarketplaceRow, MarketplaceScope, McpAction, McpScope, McpServerGroup, McpServerRow, State, Message } from '../protocol';
 import type { PackageAction } from '../apm/actions';
 import type { PackageItem, Scope } from '../apm/types';
 import { dependencyTreeItem, type DependencyTreeNode } from '../apm/dependencyTree';
@@ -20,8 +20,9 @@ tooltipNode.hidden = true;
 document.body.append(tooltipNode);
 let tooltipTarget: HTMLElement | undefined;
 type PackageSection = 'catalog' | 'installed' | 'updates' | 'dependencies';
-type GallerySection = PackageSection | 'marketplaces';
-const gallerySections: GallerySection[] = ['catalog', 'installed', 'updates', 'dependencies', 'marketplaces'];
+type GallerySection = PackageSection | 'marketplaces' | 'mcp';
+const gallerySections: GallerySection[] = ['catalog', 'installed', 'updates', 'dependencies', 'marketplaces', 'mcp'];
+const managementSection = (section: GallerySection): section is 'marketplaces' | 'mcp' => section === 'marketplaces' || section === 'mcp';
 type DependencyView = 'list' | 'tree';
 type Saved = { search?: string; limit?: Record<string, number>; collapsed?: Partial<Record<BrowserSection, boolean>>; sizes?: Partial<Record<BrowserSection, number>>;
   gallerySection?: GallerySection; dependencyView?: DependencyView; dependencyScope?: string };
@@ -56,6 +57,9 @@ const codicons = {
   shield: '<svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"><path d="M8 1.5 2.5 3.5v3.7c0 3 2 5.4 5.5 7.3 3.5-1.9 5.5-4.3 5.5-7.3V3.5zM8 5v5M5.5 7.5h5"/></svg>',
   shieldCheck: '<svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"><path d="M8 1.5 2.5 3.5v3.7c0 3 2 5.4 5.5 7.3 3.5-1.9 5.5-4.3 5.5-7.3V3.5zM5.25 8l1.75 1.75 3.75-4"/></svg>',
   trash: '<svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"><path d="M3 4h10M6 4V2.5h4V4M4.5 4l.5 9.5h6l.5-9.5M7 6.5v4.5M9 6.5v4.5"/></svg>',
+  info: '<svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="8" r="6.25"/><path d="M8 7.25v4M8 4.75h.01"/></svg>',
+  search: '<svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"><circle cx="6.75" cy="6.75" r="4.5"/><path d="m10 10 4.25 4.25"/></svg>',
+  settings: '<svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linejoin="round"><path d="M6.6 1.75h2.8l.4 1.7 1.2.7 1.7-.5 1.4 2.4-1.3 1.2v1.5l1.3 1.2-1.4 2.4-1.7-.5-1.2.7-.4 1.7H6.6l-.4-1.7-1.2-.7-1.7.5-1.4-2.4 1.3-1.2V7.25L1.9 6.05l1.4-2.4 1.7.5 1.2-.7z"/><circle cx="8" cy="8" r="2"/></svg>',
   account: '<svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="5" r="2.75"/><path d="M2.5 13.5c.5-2.5 2.5-4 5.5-4s5 1.5 5.5 4"/></svg>',
 };
 function button(text: string, action: (event: MouseEvent) => void, className = '') {
@@ -491,14 +495,16 @@ const galleryHeadings: Record<GallerySection, [string, string, string]> = {
   installed: ['Installed', 'Installed packages', 'Packages installed globally and in the current workspace.'],
   updates: ['Updates', 'Package updates', 'Installed packages with a newer version available.'],
   dependencies: ['Dependencies', 'Dependencies', 'Direct and transitive packages installed globally and in the current workspace.'],
-  marketplaces: ['Marketplaces', 'Marketplaces', 'Catalogs APM resolves plugin@marketplace references from, for you and for this project.']
+  marketplaces: ['Marketplaces', 'Marketplaces', 'Catalogs APM resolves plugin@marketplace references from, for you and for this project.'],
+  mcp: ['MCP servers', 'MCP servers', 'Model Context Protocol servers APM configures for your agents, for you and for this project.']
 };
 function currentGallerySection(): GallerySection {
-  if (gallerySection === 'marketplaces') return gallerySection;
+  if (managementSection(gallerySection)) return gallerySection;
   const tokens = filterTokens(search);
   return tokens.dependencies ? 'dependencies' : tokens.installed ? 'installed' : tokens.updates ? 'updates' : gallerySection;
 }
 function galleryCount(section: GallerySection) {
+  if (section === 'mcp') return (state.mcpConfig?.global.servers.length ?? 0) + (state.mcpConfig?.project?.servers.length ?? 0);
   if (section !== 'marketplaces') return filterPackages(galleryPackages(section), galleryFilters()).length;
   const config = state.marketplaceConfig;
   return (config?.user.length ?? 0) + (config?.project?.entries.length ?? 0);
@@ -537,11 +543,12 @@ function renderGallery() {
   const content = el('div', 'gallery-content');
   main.append(content);
   sidebar.append(nav);
-  if (ready && state.mode !== 'details' && current !== 'marketplaces') sidebar.append(galleryFilterPanel(current));
+  if (ready && state.mode !== 'details' && !managementSection(current)) sidebar.append(galleryFilterPanel(current));
   root.append(sidebar, main);
   if (!ready) content.append(welcome('gallery-welcome'));
   else if (state.mode === 'details') renderDetails(content);
   else if (current === 'marketplaces') renderMarketplaces(content);
+  else if (current === 'mcp') renderMcpServers(content);
   else renderGalleryList(content, current);
 }
 const marketplaceSend = (action: MarketplaceAction, scope?: MarketplaceScope, name?: string) =>
@@ -664,6 +671,123 @@ function renderMarketplaces(content: HTMLElement) {
   marketplaceGroup(content, 'user', 'User marketplaces', 'Registered with APM on this machine and available in every project.',
     config.userError ? [] : config.user.map(row => marketplaceRow('user', row, projectAvailable)),
     [el('p', config.userError ? 'empty error' : 'empty', config.userError ? `Could not read registered marketplaces: ${config.userError}` : 'No user marketplaces registered.')], 'user');
+}
+const mcpSend = (action: McpAction, scope?: McpScope, name?: string) =>
+  send({ type: 'mcp', action, ...(scope ? { scope } : {}), ...(name ? { name } : {}) });
+const mcpOrigins: Record<McpServerRow['origin'], [string, string]> = {
+  registry: ['Registry', 'Resolved from the configured MCP registry.'],
+  customRegistry: ['Custom registry', 'Resolved from a registry declared in apm.yml.'],
+  selfDefined: ['Self-defined', 'Defined in apm.yml with registry: false.'],
+  dependency: ['From a dependency', 'Declared by an installed package, not by this apm.yml.'],
+  stale: ['No longer declared', 'Still recorded by the last install. Run APM: Install to remove it from agent configurations.']
+};
+function mcpRow(scope: McpScope, row: McpServerRow) {
+  const node = el('li', 'marketplace-row mcp-row');
+  node.id = `mcp-${scope}-${row.name}`;
+  const info = el('div', 'marketplace-info');
+  const title = el('div', 'marketplace-title');
+  title.append(el('span', 'marketplace-name', row.name));
+  const tag = (text: string, tip?: string) => {
+    const node = badge(text);
+    if (tip) attachTooltip(node, tip);
+    title.append(node);
+  };
+  const [origin, originTip] = mcpOrigins[row.origin];
+  tag(origin, originTip);
+  if (row.transport) tag(row.transport, 'Transport');
+  if (row.version) tag(`version: ${row.version}`);
+  if (row.dev) tag('Dev', 'Declared in devDependencies; excluded from packed plugins.');
+  const declared = row.origin !== 'dependency' && row.origin !== 'stale';
+  if (declared && !row.configured) tag('Not installed', 'Not recorded by the last install. Run APM: Install to configure it for your agents.');
+  info.append(title);
+  if (row.detail) info.append(el('span', 'marketplace-source', row.detail));
+  if (row.targets.length) info.append(el('span', 'marketplace-source', `Configured for: ${row.targets.join(', ')}`));
+  if (row.requiredBy?.length) info.append(el('span', 'marketplace-source', `Required by ${row.requiredBy.join(', ')}`));
+  if (row.settings?.length) {
+    const settings = el('span', 'marketplace-source', `Settings: ${row.settings.join(', ')}`);
+    attachTooltip(settings, 'Environment variables and headers declared in apm.yml. Values are not shown.');
+    info.append(settings);
+  }
+  const actions = el('div', 'marketplace-actions');
+  const disabled = state.busy || !state.trusted;
+  const add = (text: string, icon: keyof typeof codicons, act: McpAction, label: string) => {
+    const control = iconButton(text, icon, () => mcpSend(act, scope, row.name));
+    control.setAttribute('aria-label', label);
+    control.disabled = disabled;
+    attachTooltip(control, control.title);
+    actions.append(control);
+  };
+  if (row.origin === 'registry') add('Registry details', 'info', 'details', `Show registry details for ${row.name}`);
+  if (declared) {
+    add('Show in apm.yml', 'fileCode', 'reveal', `Show ${row.name} in apm.yml`);
+    add('Remove', 'trash', 'remove', `Remove ${row.name}`);
+  }
+  node.append(info, actions);
+  return node;
+}
+function mcpGroup(content: HTMLElement, scope: McpScope, title: string, description: string, group: McpServerGroup | undefined, empty: HTMLElement[], canAdd: boolean) {
+  const section = el('section', 'gallery-group marketplace-group');
+  const rows = group && !group.error ? group.servers.map(row => mcpRow(scope, row)) : [];
+  const heading = countHeading('h2', title, rows.length, 'gallery-nav-count', 'gallery-group-heading');
+  heading.id = `mcp-group-${scope}`;
+  section.append(heading, el('p', 'muted marketplace-group-description', description));
+  if (canAdd) {
+    const add = iconButton(`Add ${scope} MCP server`, 'add', () => mcpSend('add', scope), 'marketplace-add');
+    add.id = `mcp-add-${scope}`;
+    attachTooltip(add, add.title);
+    add.disabled = state.busy || !state.trusted;
+    heading.append(add);
+  }
+  if (rows.length) {
+    const list = el('ul', 'marketplace-list');
+    list.setAttribute('role', 'list'); list.setAttribute('aria-labelledby', heading.id);
+    list.append(...rows);
+    section.append(list);
+  } else section.append(...empty);
+  content.append(section);
+}
+function renderMcpServers(content: HTMLElement) {
+  const [, title, subtitle] = galleryHeadings.mcp;
+  const head = el('header', 'gallery-header');
+  const titles = el('div', 'gallery-titles');
+  titles.append(el('h1', '', title), el('p', 'muted', subtitle));
+  const disabled = state.busy || !state.trusted;
+  const control = (id: string, label: string, icon: keyof typeof codicons, action: () => void, tip = label) => {
+    const node = iconButton(label, icon, action);
+    node.id = id; node.disabled = disabled;
+    attachTooltip(node, tip);
+    return node;
+  };
+  const refresh = iconButton('Refresh MCP servers', 'refresh', () => send({ type: 'refresh' }));
+  refresh.id = 'gallery-refresh'; refresh.disabled = state.busy;
+  attachTooltip(refresh, refresh.title);
+  head.append(titles,
+    control('mcp-add', 'Add MCP server', 'add', () => mcpSend('add')),
+    control('mcp-browse', 'Browse MCP registry', 'search', () => mcpSend('browse'), 'Browse MCP registry: list, search, or show servers. Uses the network.'),
+    control('mcp-registry', 'MCP registry settings', 'settings', () => mcpSend('registry'), 'MCP registry settings: choose the registry APM queries.'),
+    refresh);
+  content.append(head);
+  if (state.busy) {
+    const progress = el('div', 'gallery-progress marketplace-progress');
+    setRoleLabel(progress, 'progressbar', 'Refreshing MCP servers');
+    content.append(progress);
+  }
+  const config = state.mcpConfig;
+  if (!config) { content.append(el('p', 'empty', 'Loading MCP servers…')); return; }
+  const project = config.project;
+  const failed = (group: McpServerGroup) => el('p', 'empty error', `Could not read apm.yml: ${group.error}`);
+  if (!project) {
+    mcpGroup(content, 'project', 'Project MCP servers', 'Declared in the root apm.yml of a workspace folder and shared with everyone who uses the project.', undefined,
+      [el('p', 'empty', 'Open a local workspace folder to declare project MCP servers.')], false);
+  } else {
+    const empty = project.error ? [failed(project)]
+      : !project.manifest ? [el('p', 'empty', `${project.label} has no apm.yml yet.`), workflowButton('Initialize APM project', 'initialize')]
+        : [el('p', 'empty', 'This project declares no MCP servers.')];
+    mcpGroup(content, 'project', 'Project MCP servers', `Declared in ${project.label}/apm.yml and shared with everyone who uses the project.`, project, empty, project.manifest && !project.error);
+  }
+  const global = config.global;
+  mcpGroup(content, 'global', 'Global MCP servers', 'Declared in your user manifest (~/.apm/apm.yml) and configured for your agents in every project.', global,
+    [global.error ? failed(global) : el('p', 'empty', 'No global MCP servers.')], !global.error);
 }
 function renderGalleryList(content: HTMLElement, section: PackageSection) {
   content.setAttribute('aria-busy', String(sectionLoading(section === 'dependencies' ? 'installed' : section)));
@@ -1051,8 +1175,9 @@ root.addEventListener('click', event => {
 let filtersReported = false;
 const sharesSearch = (value?: State) => value?.mode === 'browser' || !!value?.gallery;
 window.addEventListener('message', (event: MessageEvent<{ type: string; state?: State; search?: string; section?: string }>) => {
-  if (event.data?.type === 'showSection' && event.data.section === 'marketplaces') {
-    gallerySection = 'marketplaces'; galleryScroll = 0; galleryFocus = 'gallery-nav-marketplaces'; save();
+  const shown = event.data?.section;
+  if (event.data?.type === 'showSection' && (shown === 'marketplaces' || shown === 'mcp')) {
+    gallerySection = shown; galleryScroll = 0; galleryFocus = `gallery-nav-${shown}`; save();
     if (state?.mode === 'details') send({ type: 'back' });
     else if (state) render();
     return;

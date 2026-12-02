@@ -617,7 +617,7 @@ for (const theme of ['dark', 'light', 'high-contrast']) {
       catalog: withInstallations(catalog, [{ ...catalog[0], scope: workspace }]), installed: [{ ...catalog[0], scope: workspace }]
     };
     await postMessage(page, { type: 'state', state });
-    await expect(page.locator('.gallery-nav-count')).toHaveText(['24', '1', '0', '1', '0', '12', '12']);
+    await expect(page.locator('.gallery-nav-count')).toHaveText(['24', '1', '0', '1', '0', '0', '12', '12']);
     await expect(page.locator('.gallery-group-heading > span:first-child')).toHaveText(['copilot-plugins', 'team-skills']);
     await expect(page.locator('.gallery-main img')).toHaveCount(0);
     const cards = page.locator('.package-card');
