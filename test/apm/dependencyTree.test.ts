@@ -23,6 +23,27 @@ test('dependency tree parser reports empty and malformed CLI output', () => {
   assert.throws(() => parseDependencyTree('project\n│   └── orphan'), /invalid dependency tree hierarchy/);
 });
 
+test('dependency tree parser reads ASCII last-child branches and skill summaries', () => {
+  const tree = parseDependencyTree([
+    'Stationary (local)',
+    '+-- netfabric/intelligentium/plugins/agent-authoring@0.15.1',
+    '|   `-- 16 skills',
+    '+-- netfabric/intelligentium/plugins/codebase-memory@0.3.0',
+    '|   `-- 4 skills',
+    '+-- netfabric/intelligentium/plugins/dotnet@0.8.1',
+    '|   `-- 9 skills',
+    '`-- netfabric/intelligentium/plugins/dotnet-rx@0.1.1',
+    '    `-- 2 skills'
+  ].join('\n'));
+  assert.equal(tree.label, 'Stationary (local)');
+  assert.deepEqual(tree.children.map(node => [node.packageName, node.version, node.children.map(child => child.label)]), [
+    ['netfabric/intelligentium/plugins/agent-authoring', '0.15.1', ['16 skills']],
+    ['netfabric/intelligentium/plugins/codebase-memory', '0.3.0', ['4 skills']],
+    ['netfabric/intelligentium/plugins/dotnet', '0.8.1', ['9 skills']],
+    ['netfabric/intelligentium/plugins/dotnet-rx', '0.1.1', ['2 skills']]
+  ]);
+});
+
 test('dependency tree parser reads APM notes, replacement pins and the ASCII fallback', () => {
   const tree = parseDependencyTree([
     'project (local)',

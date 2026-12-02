@@ -1930,7 +1930,7 @@ test('dependency explanation selects an installed package or stops on cancellati
 });
 
 test('the package browser loads dependency trees in place per scope and reuses the report as text', async () => {
-  let output = { stdout: 'project (local)\n└── owner/package@1.2.0\n    └── 16 skills', stderr: '', exitCode: 0 };
+  let output = { stdout: 'project (local)\n`-- owner/package@1.2.0\n    `-- 16 skills', stderr: '', exitCode: 0 };
   const host = harness({ output: () => output });
   const workspace = host.extension.state.scopes[0], key = `${workspace.kind}:${workspace.path}`;
   assert.equal(workspace.kind, 'workspace');
@@ -1948,6 +1948,7 @@ test('the package browser loads dependency trees in place per scope and reuses t
   assert.equal(posted[0].dependencyTrees?.[key]?.loading, true);
   let tree = posted.at(-1)!.dependencyTrees?.[key];
   assert.equal(tree?.loading, undefined);
+  assert.equal(tree?.error, undefined);
   assert.equal(tree?.root?.children[0].packageName, 'owner/package');
   assert.equal(tree?.root?.children[0].children[0].label, '16 skills');
   assert.equal(tree?.stale, undefined);
