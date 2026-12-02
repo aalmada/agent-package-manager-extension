@@ -37,3 +37,21 @@ test('credential query parameters and API key fields are rejected or redacted', 
   assert.equal(redact('API_KEY=synthetic-value'), 'API_KEY=[redacted]');
   assert.equal(redact('{"api_key":"synthetic-value"}'), '{"api_key":"[redacted]"}');
 });
+
+test('plaintext assignments redact delimiters and URL-like values without hiding URL query parameters', () => {
+  for (const [input, expected] of [
+    ['password=synthetic-prefix&private-suffix', 'password=[redacted]'],
+    ['token: synthetic-prefix#private-suffix', 'token: [redacted]'],
+    ['api_key=https://host.test/path?part=private&suffix=private', 'api_key=[redacted]'],
+    ['prefixhttps://synthetic-user@host.test/path', 'prefixhttps://[redacted]@host.test/path'],
+    ['https://host.test/path#token=synthetic-prefix&private-suffix', 'https://host.test/path#token=[redacted]'],
+    ['https://host.test/path?password=first&token=second&channel=stable#section',
+      'https://host.test/path?password=[redacted]&token=[redacted]&channel=stable#section'],
+    ['https://host.test/path?channel=stable password=synthetic&private',
+      'https://host.test/path?channel=stable password=[redacted]']
+  ]) {
+    assert.equal(redact(input), expected);
+  }
+  assert.deepEqual(safePayload({ message: 'password=synthetic-prefix&private-suffix' }),
+    { message: 'password=[redacted]' });
+});
