@@ -2551,7 +2551,7 @@ test('Update All respects the scope filter and cancellation prevents mutations',
   only.extension.state.installed = [{ ...item, scope: only.extension.state.scopes.find(scope => scope.kind === 'workspace' && scope.path === '/project')! },
     { ...item, id: 'global::sample', scope: only.extension.state.scopes.find(scope => scope.kind === 'global')! }];
   Reflect.set(only.extension, 'search', '@scope:global');
-  only.panel.mode = 'browser';
+  only.panel.mode = 'gallery';
   refreshUpdatedScope(only);
   await only.extension.handle({ type: 'updateAll', scopeKey: 'workspace:/project' }, only.panel);
   assert.deepEqual(only.argv.map(args => Array.from(args)), [['update', '--yes']], 'A group scope overrides the scope filter');

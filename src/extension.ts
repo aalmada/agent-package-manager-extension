@@ -1790,7 +1790,7 @@ class ApmExtension implements vscode.Disposable {
   }
   private async updateAll(context: PanelContext, onlyScopeKey?: string) {
     this.requireTrust();
-    if (context.mode !== 'browser') throw new Error('Update All is available from the package updates section.');
+    if (context.mode !== 'browser' && context.mode !== 'gallery') throw new Error('Update All is available from the package updates section.');
     if (context.controller) throw new Error('Another APM action is already running. Wait for it or cancel it.');
     if (this.state.busy) throw new Error('Wait for the current APM refresh to finish before updating packages.');
 
@@ -1870,7 +1870,7 @@ class ApmExtension implements vscode.Disposable {
         output: tail(results.map(({ scope, result }) => `${scope.label}\n${[result.summary, result.output].filter(Boolean).join('\n') || result.status}`).join('\n\n'))
       };
       context.extra.error = failed.length ? summary : undefined;
-      context.retry = () => this.updateAll(context);
+      context.retry = () => this.updateAll(context, onlyScopeKey);
       this.send(context);
       if (failed.length) this.report(new Error(summary), context);
     } finally {
