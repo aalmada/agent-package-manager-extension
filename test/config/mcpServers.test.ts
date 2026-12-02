@@ -25,15 +25,17 @@ devDependencies:
 `;
 
 test('MCP rows describe declarations and lockfile state without exposing setting values', () => {
-  const lockfile = `mcp_servers: [io.github.example/server, fetch, from-package, leftover]
+  const lockfile = `mcp_servers: [io.github.example/server, fetch, from-package, from-bundle, leftover]
 mcp_target_servers:
   claude: [fetch]
   copilot: [fetch, from-package]
 mcp_configs:
   from-package: { name: from-package, registry: false, command: uvx, args: [tool] }
+mcp_config_provenance:
+  from-package: acme/plugin
+  from-bundle: ['bundle:acme/skills']
 deployments:
   - { target: mcp, value: fetch, owners: ['.'] }
-  - { target: mcp, value: from-package, owners: [acme/plugin] }
 `;
   const group = describeMcpServers('demo', manifest, lockfile);
   assert.equal(group.manifest, true);
@@ -43,6 +45,7 @@ deployments:
     ['api', 'customRegistry', false, false],
     ['debug-server', 'registry', false, true],
     ['from-package', 'dependency', true, false],
+    ['from-bundle', 'dependency', true, false],
     ['leftover', 'stale', true, false]
   ]);
   const fetch = group.servers[1], api = group.servers[2], dependency = group.servers[4];
@@ -52,11 +55,15 @@ deployments:
   assert.equal(api.transport, 'http');
   assert.deepEqual(api.settings, ['Authorization']);
   assert.deepEqual(dependency.requiredBy, ['acme/plugin']);
+  assert.deepEqual(group.servers[5].requiredBy, ['acme/skills']);
   assert.equal(dependency.detail, 'uvx tool');
   assert.doesNotMatch(JSON.stringify(group), /secret-value|secret-header/);
 });
 
 test('MCP rows report invalid manifests and missing files without throwing', () => {
+  const malformed = describeMcpServers('demo', 'dependencies:\n  mcp:\n    - name: api\n      headers: { X-Session: hidden-value\n', undefined).error ?? '';
+  assert.match(malformed, /not valid YAML/);
+  assert.doesNotMatch(malformed, /hidden-value/);
   assert.match(describeMcpServers('demo', 'dependencies:\n  mcp: fetch\n', undefined).error ?? '', /must be a list/);
   assert.match(describeMcpServers('demo', 'dependencies:\n  mcp:\n    - command: npx\n', undefined).error ?? '', /needs a name/);
   assert.deepEqual(describeMcpServers('demo', undefined, 'not: [valid'), { label: 'demo', manifest: false, servers: [] });
@@ -81,6 +88,7 @@ test('MCP server offsets point at the declaration', () => {
 test('MCP inputs are tokenized and validated before reaching APM', () => {
   assert.deepEqual(parseCommandLine(`npx -y "@scope/a b" 'it''s' C:\\tools\\x "q\\"d"`), ['npx', '-y', '@scope/a b', 'its', 'C:\\tools\\x', 'q"d']);
   assert.deepEqual(parseCommandLine('cmd ""'), ['cmd', '']);
+  assert.deepEqual(parseCommandLine('"\\\\fileserver\\share\\My MCP\\server.exe" -v'), ['\\\\fileserver\\share\\My MCP\\server.exe', '-v']);
   assert.throws(() => parseCommandLine('npx "open'), /Close the quoted/);
   assert.equal(validateCommandLine('npx -y server'), undefined);
   assert.match(validateCommandLine('  ') ?? '', /Enter the command/);

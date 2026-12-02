@@ -11,7 +11,7 @@ const control = (value: string) => [...value].some(character => character.charCo
 const unsafeEdit = 'Cannot safely change this apm.yml automatically. Remove the MCP server entry manually, then run APM: Install.';
 
 function load(source: string): Document {
-  const document: Document = parseDocument(source, { keepSourceTokens: true });
+  const document: Document = parseDocument(source, { keepSourceTokens: true, prettyErrors: false });
   if (document.errors.length) throw new Error(`apm.yml is not valid YAML: ${document.errors[0].message}`);
   return document;
 }
@@ -99,11 +99,18 @@ export function lockedMcpServers(source: string | undefined): Locked {
       for (const name of names) if (typeof name === 'string') locked.targets.set(name, [...(locked.targets.get(name) ?? []), runtime]);
     }
   }
+  const own = (name: string, owners: string[]) => locked.owners.set(name, [...new Set([...(locked.owners.get(name) ?? []), ...owners])]);
+  if (record(lock.mcp_config_provenance)) {
+    for (const [name, value] of Object.entries(lock.mcp_config_provenance)) {
+      const owners = (Array.isArray(value) ? value : [value]).filter((owner): owner is string => typeof owner === 'string' && !!owner.trim() && owner !== '.');
+      own(name, owners.map(owner => owner.startsWith('bundle:') ? owner.slice('bundle:'.length) : owner));
+    }
+  }
   if (Array.isArray(lock.deployments)) {
     for (const deployment of lock.deployments) {
       if (!record(deployment) || deployment.target !== 'mcp' || typeof deployment.value !== 'string' || !Array.isArray(deployment.owners)) continue;
       const owners = deployment.owners.filter((owner): owner is string => typeof owner === 'string' && owner !== '.');
-      locked.owners.set(deployment.value, [...new Set([...(locked.owners.get(deployment.value) ?? []), ...owners])]);
+      own(deployment.value, owners);
     }
   }
   return locked;
@@ -188,7 +195,7 @@ export function parseCommandLine(line: string): string[] {
     const character = line[index];
     if (quote) {
       if (character === quote) quote = undefined;
-      else if (quote === '"' && character === '\\' && (line[index + 1] === '"' || line[index + 1] === '\\')) current += line[++index];
+      else if (quote === '"' && character === '\\' && line[index + 1] === '"') current += line[++index];
       else current += character;
     } else if (character === '"' || character === '\'') { quote = character; started = true; }
     else if (/\s/.test(character)) { if (started) { args.push(current); current = ''; started = false; } }
