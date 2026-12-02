@@ -133,6 +133,32 @@ test('packed URL and inferred marketplace sources resolve their actual repositor
   assert.equal(conflicting?.repository.path, 'other/plugin');
 });
 
+test('same-repository shorthand inherits an approved enterprise marketplace host only for that repository', () => {
+  const previous = process.env.GITHUB_HOST;
+  delete process.env.GITHUB_HOST;
+  try {
+    const enterpriseMarketplace = {
+      name: 'catalog', source: 'https://company.ghe.com/org/catalog', host: 'company.ghe.com'
+    };
+    const sameRepositorySources = [
+      { repo: 'org/catalog', subdir: 'plugins/tool' },
+      { type: 'github', repo: 'org/catalog' },
+      { type: 'url', url: 'org/catalog', path: 'plugins/tool' }
+    ];
+    for (const source of sameRepositorySources) {
+      assert.equal(remoteSource(source, enterpriseMarketplace, hosts)?.repository.origin, 'https://company.ghe.com');
+    }
+    assert.equal(remoteSource({ repo: 'other/plugin', subdir: 'plugins/tool' },
+      enterpriseMarketplace, hosts)?.repository.origin, 'https://github.com');
+    assert.equal(remoteSource({ type: 'github', repo: 'other/plugin' },
+      enterpriseMarketplace, hosts)?.repository.origin, 'https://github.com');
+    assert.equal(remoteSource({ type: 'url', url: 'https://github.com/other/plugin', path: 'plugins/tool' },
+      enterpriseMarketplace, hosts)?.repository.origin, 'https://github.com');
+  } finally {
+    if (previous === undefined) delete process.env.GITHUB_HOST; else process.env.GITHUB_HOST = previous;
+  }
+});
+
 test('marketplace subdirectories follow APM precedence and normalize safely', () => {
   let deeplyEncodedTraversal = '%2e%2e';
   for (let depth = 0; depth < 8; depth++) deeplyEncodedTraversal = deeplyEncodedTraversal.replace(/%/g, '%25');

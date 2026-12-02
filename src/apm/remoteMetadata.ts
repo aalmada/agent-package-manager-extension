@@ -72,8 +72,12 @@ export function remoteSource(source: unknown, marketplace: Marketplace, hosts?: 
   const locationValue = locations.find((value): value is string => typeof value === 'string' && !!value.trim());
   if (!locationValue) return undefined;
   const provider = kind.startsWith('azure') ? 'azure' : kind;
+  const shorthandRepository = locationValue.trim().split('#', 1)[0].replace(/\/+$/, '').replace(/\.git$/i, '');
+  const sameRepository = parent?.provider === 'github' && shorthandRepository.toLowerCase() === parent.path.toLowerCase();
   const hint = typeof source.host === 'string' ? source.host :
-    parent?.provider === provider ? new URL(parent.origin).host : provider === 'gitlab' ? 'gitlab.com' : undefined;
+    sameRepository ? new URL(parent.origin).host :
+      parent?.provider === provider && provider !== 'github' ? new URL(parent.origin).host :
+        provider === 'gitlab' ? 'gitlab.com' : undefined;
   const location = repositoryLocation(locationValue.trim(), hint, hosts);
   const repository = repositoryFromSource(location, hosts);
   if (!repository) return undefined;
