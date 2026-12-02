@@ -14,7 +14,8 @@ const nodeRequire = createRequire(resolve('test/config/sync.test.ts'));
 type Result = { stdout: string; stderr: string; exitCode: number };
 type Registry = { name: string }[];
 
-function harness(home: string, initial: Record<string, unknown> = {}) {
+function harness(home: string, initial: Record<string, unknown> = {},
+  settings: Record<string, { globalValue?: unknown; workspaceValue?: unknown; defaultValue?: unknown }> = {}) {
   const values = new Map(Object.entries(initial)), logs: string[] = [], calls: string[] = [];
   let registry: Registry = [];
   let execute = async (): Promise<Result> => {
@@ -30,7 +31,7 @@ function harness(home: string, initial: Record<string, unknown> = {}) {
     execute: async (args: string[]) => { calls.push(args.join(' ')); return execute(); }
   };
   const vscode = { workspace: {
-    isTrusted: true, getConfiguration: () => ({ get: () => undefined, inspect: () => undefined, update: async () => {} })
+    isTrusted: true, getConfiguration: () => ({ get: () => undefined, inspect: (key: string) => settings[key], update: async () => {} })
   } };
   const module: { exports: unknown } = { exports: {} };
   runInNewContext(bundle, {
@@ -124,5 +125,27 @@ test('existing and retired marketplace choices suppress default registration', a
       assert.equal(retired.values.get('apm.marketplaces.defaultSeeded'), true);
       assert.equal(retired.values.has(key), false);
     }
+  } finally { await rm(home, { recursive: true, force: true }); }
+});
+
+test('saved retired user settings prevent seeding even without extension state', async () => {
+  const home = await mkdtemp(join(tmpdir(), 'apm-seed-legacy-setting-'));
+  try {
+    for (const key of ['marketplaces', 'marketplaceEntries']) {
+      const settings: Record<string, { globalValue?: unknown }> = { [key]: { globalValue: [] } };
+      const host = harness(home, {}, settings);
+      await host.sync.sync();
+      assert.equal(host.calls.length, 0);
+      assert.equal(host.values.get('apm.marketplaces.defaultSeeded'), true);
+      delete settings[key];
+      await host.sync.retry();
+      assert.equal(host.calls.length, 0, 'Removing a retired setting must not undo the remembered choice');
+    }
+    const defaults = harness(home, {}, { marketplaces: { defaultValue: ['netfabric/intelligentium'] } });
+    await defaults.sync.sync();
+    assert.equal(defaults.calls.length, 1, 'A default without a saved user value is not evidence of prior use');
+    const workspaceOnly = harness(home, {}, { marketplaces: { workspaceValue: [] } });
+    await workspaceOnly.sync.sync();
+    assert.equal(workspaceOnly.calls.length, 1, 'The retired machine-scoped setting did not apply at workspace scope');
   } finally { await rm(home, { recursive: true, force: true }); }
 });

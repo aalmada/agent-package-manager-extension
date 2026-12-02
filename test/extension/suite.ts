@@ -162,10 +162,11 @@ async function steps() {
   await until('the extension Settings editor opens', () => vscode.window.tabGroups.activeTabGroup.activeTab?.label === 'Settings', 10_000);
   await vscode.commands.executeCommand('workbench.action.closeActiveEditor');
 
-  // The retired apm.marketplaces setting is ignored and never changes the APM registry.
+  // The retired apm.marketplaces setting is detectable but never changes the APM registry.
   await until('CLI config is imported', () => apm().get('config.autoIntegrate') === false);
   await until('an explicit setting wins on first synchronization', async () => (await json('config.json')).prefer_ssh === true);
   assert.equal(apm().inspect('marketplaces')?.defaultValue, undefined);
+  assert.deepEqual(apm().inspect('marketplaces')?.globalValue, ['org/retired-setting']);
   assert.deepEqual(await registered(), ['seeded']);
   const executable = apm().get<string>('executablePath', 'apm');
 

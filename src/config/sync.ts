@@ -10,6 +10,7 @@ import { addArguments, defaultName, parseEntry } from './marketplaces';
 const CONFIG = 'apm.sync.config';
 /** State from the removed `apm.marketplaces` setting synchronization. */
 const RETIRED = ['apm.sync.marketplaces', 'apm.sync.legacyMarketplacesMigrated'];
+const RETIRED_SETTINGS = ['marketplaces', 'marketplaceEntries'];
 const SEEDED = 'apm.marketplaces.defaultSeeded';
 const DEFAULT_MARKETPLACE = 'https://github.com/netfabric/intelligentium';
 
@@ -49,8 +50,10 @@ export class SettingsSync {
     if (!vscode.workspace.isTrusted) return;
     await this.serialize(async () => {
       if (!vscode.workspace.isTrusted) return;
-      // Users of the retired setting sync already chose their marketplaces; never re-add a removed default.
-      if (RETIRED.some(key => this.state.get(key) !== undefined)) await this.state.update(SEEDED, true);
+      // A saved setting can survive when extension state does not, such as in a fresh profile.
+      const settings = vscode.workspace.getConfiguration('apm');
+      if (RETIRED.some(key => this.state.get(key) !== undefined) ||
+        RETIRED_SETTINGS.some(key => settings.inspect(key)?.globalValue !== undefined)) await this.state.update(SEEDED, true);
       for (const key of RETIRED) if (this.state.get(key) !== undefined) await this.state.update(key, undefined);
       try { await this.config(); } catch (error) { this.reportError(error instanceof Error ? error.message : String(error)); }
       try { await this.seedDefaultMarketplace(); } catch (error) { this.log(`Settings: could not add the default marketplace: ${error instanceof Error ? error.message : String(error)}\n`); }
