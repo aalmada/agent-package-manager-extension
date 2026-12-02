@@ -53,6 +53,34 @@ export interface MarketplaceConfig {
   /** Absent without a local workspace folder. */
   project?: { label: string; manifest: boolean; entries: MarketplaceRow[]; error?: string };
 }
+export const mcpActions = ['add', 'remove', 'reveal', 'details', 'browse', 'registry'] as const;
+export type McpAction = typeof mcpActions[number];
+/** `project` is the selected workspace folder's root `apm.yml`; `global` is the user manifest (`~/.apm/apm.yml`). */
+export type McpScope = 'project' | 'global';
+/** One MCP server from local manifest and lockfile data; environment and header values never reach the webview. */
+export interface McpServerRow {
+  name: string;
+  /** `dependency`: recorded from an installed package; `stale`: still configured but no longer declared. */
+  origin: 'registry' | 'customRegistry' | 'selfDefined' | 'dependency' | 'stale';
+  transport?: string;
+  /** Redacted command line, URL, or custom registry URL. */
+  detail?: string;
+  version?: string;
+  dev?: boolean;
+  /** Names of declared environment variables and headers. */
+  settings?: string[];
+  /** Recorded in the lockfile by the last install. */
+  configured: boolean;
+  /** Agent runtimes APM configured the server for. */
+  targets: string[];
+  requiredBy?: string[];
+}
+export interface McpServerGroup { label: string; manifest: boolean; servers: McpServerRow[]; error?: string }
+export interface McpConfig {
+  global: McpServerGroup;
+  /** Absent without a local workspace folder. */
+  project?: McpServerGroup;
+}
 export interface State {
   mode: Mode;
   gallery?: boolean;
@@ -76,6 +104,7 @@ export interface State {
   installed: PackageItem[];
   marketplaces: Marketplace[];
   marketplaceConfig?: MarketplaceConfig;
+  mcpConfig?: McpConfig;
   commands: CommandDescriptor[];
   availableCommands: string[];
   result?: string;
@@ -89,7 +118,7 @@ export interface State {
   dependencyTrees?: Record<string, DependencyTreeView>;
 }
 export type Message =
-  | { type: 'ready' | 'refresh' | 'install' | 'updateAll' | 'dependencies' | 'actions' | 'marketplaces' | 'setup' | 'output' | 'trust' | 'settings' | 'readmeImageSettings' | 'cancel' | 'chooseScope' | 'targets' | 'configureTargets' | 'retry' | 'back' }
+  | { type: 'ready' | 'refresh' | 'install' | 'updateAll' | 'dependencies' | 'actions' | 'marketplaces' | 'mcpServers' | 'setup' | 'output' | 'trust' | 'settings' | 'readmeImageSettings' | 'cancel' | 'chooseScope' | 'targets' | 'configureTargets' | 'retry' | 'back' }
   | { type: 'scope'; key: string }
   /** Without `scopeKey`, or outside the package browser window, opens the text report for the page's scope. */
   | { type: 'dependencyTree'; scopeKey?: string }
@@ -99,6 +128,7 @@ export type Message =
   | { type: 'dependencyWhy'; id: string; scopeKey: string }
   | { type: 'packageAction'; action: PackageAction }
   | { type: 'marketplace'; action: MarketplaceAction; scope?: MarketplaceScope; name?: string }
+  | { type: 'mcp'; action: McpAction; scope?: McpScope; name?: string }
   | { type: 'external'; url: string }
   | { type: 'workflow'; workflow: Workflow }
   | { type: 'navigate'; id: string }
@@ -106,7 +136,7 @@ export type Message =
 
 export function parseMessage(value: unknown): Message {
   if (!record(value) || typeof value.type !== 'string') throw new Error('Invalid webview message.');
-  const simple = ['ready', 'refresh', 'install', 'updateAll', 'dependencies', 'actions', 'marketplaces', 'setup', 'output', 'trust', 'settings', 'readmeImageSettings', 'cancel',
+  const simple = ['ready', 'refresh', 'install', 'updateAll', 'dependencies', 'actions', 'marketplaces', 'mcpServers', 'setup', 'output', 'trust', 'settings', 'readmeImageSettings', 'cancel',
     'chooseScope', 'targets', 'configureTargets', 'retry', 'back'];
   if (simple.includes(value.type)) return { type: value.type } as Message;
   if (value.type === 'dependencyTree') {
@@ -131,6 +161,14 @@ export function parseMessage(value: unknown): Message {
     if (value.action !== 'add' && value.action !== 'accounts' && (value.scope === undefined || value.name === undefined)) throw new Error('Invalid marketplace request.');
     return { type: 'marketplace', action: value.action as MarketplaceAction,
       ...(value.scope ? { scope: value.scope as MarketplaceScope } : {}), ...(typeof value.name === 'string' ? { name: value.name } : {}) };
+  }
+  if (value.type === 'mcp' && mcpActions.includes(value.action as McpAction) &&
+    (value.scope === undefined || value.scope === 'project' || value.scope === 'global') &&
+    (value.name === undefined || (typeof value.name === 'string' && value.name.length <= 256 && !value.name.startsWith('-') && /^\S+$/.test(value.name) && ![...value.name].some(character => character.charCodeAt(0) < 32 || character.charCodeAt(0) === 127)))) {
+    const targeted = value.action === 'remove' || value.action === 'reveal' || value.action === 'details';
+    if (targeted && (value.scope === undefined || value.name === undefined)) throw new Error('Invalid MCP server request.');
+    return { type: 'mcp', action: value.action as McpAction,
+      ...(value.scope ? { scope: value.scope as McpScope } : {}), ...(typeof value.name === 'string' ? { name: value.name } : {}) };
   }
   if (value.type === 'packageAction' && packageActions.includes(value.action as PackageAction)) return { type: 'packageAction', action: value.action as PackageAction };
   throw new Error('Unknown or malformed webview request.');
