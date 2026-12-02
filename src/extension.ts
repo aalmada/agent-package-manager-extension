@@ -17,7 +17,7 @@ import { describeMcpServers } from './config/mcpServers';
 import { webviewHtml } from './views/html';
 import { filterTokens, withStatus, withToken, type Ordering } from './webview/filter';
 import { renderMarkdown } from './views/markdown';
-import { containsUrlCredentials, redact, redactArgs, safePayload } from './apm/redact';
+import { containsUrlCredentials, redact, redactApmCommand, safePayload } from './apm/redact';
 import { detectInstallation, selfUpdateCommand, type InstallMethod } from './apm/installation';
 import { formatWorkspaceAudit, packageIdentity, packageUpdateCommand, parseAudit, parseTargets, parseVersions, tail, verifyPackageUpdate, versionSource, withRef, type ActionResult, type PackageAction } from './apm/actions';
 import { applyCatalogVersions, applyUpdateRows, findInstalledPackage, getUpdateBadge, reconcileDetailContexts, retainUpdateResults, withCatalogInfo, withInstallations } from './apm/packageState';
@@ -538,15 +538,16 @@ class ApmExtension implements vscode.Disposable {
     const names = new Set<string>(), duplicates = new Set<string>();
     const pending: { marketplace: Marketplace; key: string }[] = [];
     const epoch = this.epoch;
+    const catalogItems = (marketplace: Marketplace, key: string) => this.state.catalog.filter(item => item.marketplace === marketplace.name &&
+      (item.metadata?.catalogSource === key || (!marketplace.projectDeclared && item.metadata?.catalogSource === undefined)));
+    const markStale = (items: readonly PackageItem[]) => items.map(item => ({ ...item, metadata: { ...item.metadata, stale: true } }));
     for (const marketplace of marketplaces) {
       const name = marketplace.name.toLowerCase();
       if (names.has(name)) duplicates.add(name);
       names.add(name);
       const key = marketplaceCatalogKey(marketplace);
       results.set(key, {
-        items: this.state.catalog.filter(item => item.marketplace === marketplace.name &&
-          (item.metadata?.catalogSource === key || (!marketplace.projectDeclared && item.metadata?.catalogSource === undefined)))
-          .map(item => ({ ...item, metadata: { ...item.metadata, stale: true } })),
+        items: markStale(catalogItems(marketplace, key)),
         errors: []
       });
     }
@@ -556,8 +557,7 @@ class ApmExtension implements vscode.Disposable {
     });
     const publish = (marketplace: Marketplace, result: CatalogResult) => {
       const key = marketplaceCatalogKey(marketplace);
-      const previous = results.get(key)?.items ?? this.state.catalog.filter(item => item.marketplace === marketplace.name &&
-        (item.metadata?.catalogSource === key || (!marketplace.projectDeclared && item.metadata?.catalogSource === undefined)));
+      const previous = results.get(key)?.items ?? catalogItems(marketplace, key);
       const items = result.items.map(item => {
         const metadata: Record<string, unknown> = { ...item.metadata, catalogSource: key };
         if (marketplace.projectDeclared) metadata.projectMarketplace = marketplace;
@@ -567,11 +567,16 @@ class ApmExtension implements vscode.Disposable {
       const errors = result.errors.map(error => duplicates.has(marketplace.name.toLowerCase())
         ? `${marketplace.projectDeclared ? 'Project' : 'User'} marketplace: ${error}` : error);
       results.set(key, {
-        items: !result.items.length && result.errors.length
-          ? previous.map(item => ({ ...item, metadata: { ...item.metadata, stale: true } })) : items,
+        items: !result.items.length && result.errors.length ? markStale(previous) : items,
         errors
       });
       onProgress?.(collect(), marketplace, errors);
+    };
+    const refreshMarketplace = async (marketplace: Marketplace, key: string) => {
+      const at = Date.now();
+      const result = await client.getCatalog([marketplace]);
+      if (epoch === this.epoch) this.catalogSnapshots.set(key, { at, ...result });
+      publish(marketplace, result);
     };
     for (const marketplace of marketplaces) {
       if (epoch !== this.epoch) return collect();
@@ -582,27 +587,20 @@ class ApmExtension implements vscode.Disposable {
       if (snapshot && !local && Date.now() - snapshot.at < remoteRefreshInterval) {
         publish(marketplace, snapshot);
       } else if (local) {
-        const at = Date.now();
-        const result = await client.getCatalog([marketplace]);
-        if (epoch === this.epoch) this.catalogSnapshots.set(key, { at, ...result });
-        publish(marketplace, result);
+        await refreshMarketplace(marketplace, key);
       } else {
         if (onProgress) {
           const cached = await client.getCatalog([marketplace], { cachedOnly: true });
           // A cache miss is provisional; the network refresh below supplies the definitive error.
-          const items = cached.items.length ? cached.items : this.state.catalog.filter(item => item.marketplace === marketplace.name &&
-            (item.metadata?.catalogSource === key || (!marketplace.projectDeclared && item.metadata?.catalogSource === undefined)));
-          publish(marketplace, { items: items.map(item => ({ ...item, metadata: { ...item.metadata, stale: true } })), errors: [] });
+          const items = cached.items.length ? cached.items : catalogItems(marketplace, key);
+          publish(marketplace, { items: markStale(items), errors: [] });
         }
         pending.push({ marketplace, key });
       }
     }
     for (const { marketplace, key } of pending) {
       if (epoch !== this.epoch) return collect();
-      const at = Date.now();
-      const result = await client.getCatalog([marketplace]);
-      if (epoch === this.epoch) this.catalogSnapshots.set(key, { at, ...result });
-      publish(marketplace, result);
+      await refreshMarketplace(marketplace, key);
     }
     if (prune && epoch === this.epoch) for (const key of this.catalogSnapshots.keys()) if (!keys.has(key)) this.catalogSnapshots.delete(key);
     return collect();
@@ -1236,7 +1234,7 @@ class ApmExtension implements vscode.Disposable {
     const context: PanelContext = { mode: 'native', scope: capturedScope, controller, extra: {} };
     this.nativeOperations.add(context);
     try {
-      this.output.appendLine(`\n$ apm ${redact(redactArgs(args).join(' '))} (${capturedScope.label})`);
+      this.output.appendLine(`\n$ ${redactApmCommand(args)} (${capturedScope.label})`);
       const result = await vscode.window.withProgress({
         location: vscode.ProgressLocation.Notification, title, cancellable: true
       }, async (_progress, cancellation) => {
@@ -1425,7 +1423,7 @@ class ApmExtension implements vscode.Disposable {
     try {
       return await this.serialize('apm-mutations', async () => {
         this.requireTrust();
-        this.output.appendLine(`\n$ apm ${redact(redactArgs(args).join(' '))} (${scope.label})`);
+        this.output.appendLine(`\n$ ${redactApmCommand(args)} (${scope.label})`);
         return vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title: `${title}…`, cancellable: true }, async (_progress, cancellation) => {
           const subscription = cancellation.onCancellationRequested(() => controller.abort());
           try {
@@ -2060,7 +2058,7 @@ class ApmExtension implements vscode.Disposable {
       if (descriptor.options.some(o => o.name === '--yes') && await client.supports(descriptor.command, ['--yes'])) argv = buildCommandArguments(descriptor, args, { ...options, '--yes': true });
     }
     const controller = context.controller ?? new AbortController();
-    const command = `apm ${redact(redactArgs(argv).join(' '))}`;
+    const command = redactApmCommand(argv);
     if (preview) {
       const applyOptions = { ...options };
       delete applyOptions['--dry-run'];
@@ -2248,7 +2246,7 @@ class ApmExtension implements vscode.Disposable {
         context.extra.busy = true; context.extra.result = undefined; this.send(context);
         try {
           const ticket = descriptor.id === 'audit' && options['--format'] === 'json' ? this.diagnostics.begin(scope.path) : undefined;
-          this.output.appendLine(`\n$ apm ${redact(redactArgs(args).join(' '))} (${scope.label})`);
+          this.output.appendLine(`\n$ ${redactApmCommand(args)} (${scope.label})`);
           const result = await vscode.window.withProgress({ location: context.webview ? vscode.ProgressLocation.Window : vscode.ProgressLocation.Notification, title: descriptor.label, cancellable: true }, async (_progress, cancellation) => {
             const subscription = cancellation.onCancellationRequested(() => controller.abort());
             try { return await client.execute(args, { signal: controller.signal, timeoutMs: 30 * 60_000,
@@ -2261,7 +2259,7 @@ class ApmExtension implements vscode.Disposable {
             if (!audit) throw new Error('Unrecognized APM JSON audit report. Review APM Output.');
             if (result.exitCode !== 0) audit.passed = false;
             await this.publishAudit(context, scope, audit, ticket);
-            context.extra.actionResult = { action: 'audit', title: 'Workspace audit', command: `apm ${redact(redactArgs(args).join(' '))}`,
+            context.extra.actionResult = { action: 'audit', title: 'Workspace audit', command: redactApmCommand(args),
               status: audit.passed ? 'success' : 'failed', audit, exitCode: result.exitCode, summary: audit.stale ? 'Files changed or a newer audit started. Run the audit again.' : audit.coverage?.complete === false ? 'Audit coverage is incomplete.' : `${audit.findings.length} findings.` };
           }
           if (result.exitCode !== 0) context.extra.error = `APM exited with code ${result.exitCode}. Review the result; diagnostic commands can report findings through a nonzero exit status.`;

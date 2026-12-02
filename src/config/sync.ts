@@ -3,7 +3,7 @@ import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { ApmClient } from '../apm/client';
 import type { ExecutionResult } from '../apm/types';
-import { record } from '../apm/adapters';
+import { record, summarizeOutput } from '../apm/adapters';
 import { cliSettings, direction, normalize, pushArguments, same, sameCliValue, settingValue, type CliValue } from './cliConfig';
 import { addArguments, defaultName, parseEntry } from './marketplaces';
 
@@ -15,7 +15,7 @@ const SEEDED = 'apm.marketplaces.defaultSeeded';
 const DEFAULT_MARKETPLACE = 'https://github.com/netfabric/intelligentium';
 
 function summary(result: ExecutionResult) {
-  return (result.stderr || result.stdout).replace(/\[[x*i+!]\]\s*/g, '').replace(/\s+/g, ' ').trim() || `exit code ${result.exitCode}`;
+  return summarizeOutput(result) || `exit code ${result.exitCode}`;
 }
 
 /** Keeps `apm.config.*` mirrored with the user's APM config.json and seeds the default marketplace once. */

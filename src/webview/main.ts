@@ -107,6 +107,12 @@ function packageAction(text: string, name: PackageAction, className = '') {
   node.disabled = state.actionResult?.status === 'running' || !state.trusted || !state.version;
   return node;
 }
+function packageListActionsDisabled() {
+  return state.busy || state.actionResult?.status === 'running' || !state.trusted || !state.version;
+}
+function appendActionResult(content: HTMLElement) {
+  if (state.actionResult) content.append(renderActionResult(state.actionResult, () => send({ type: 'cancel' }), id => send({ type: 'navigate', id })));
+}
 function header(title: string, subtitle?: string) {
   const node = el('header', 'page-header'); node.append(el('h1', '', title));
   if (subtitle) node.append(el('p', 'muted', subtitle));
@@ -270,24 +276,18 @@ function renderBrowserContents() {
     const count = filterPackages(sectionPackages(section, state), filters()).length;
     const countBadge = el('span', 'count-badge', String(count));
     heading.append(twistie, el('span', 'section-title', name));
-    if (section === 'updates') {
-      countBadge.id = 'section-count-updates';
-      heading.setAttribute('aria-label', `${name}, ${count} updates`);
+    if (section === 'updates' || section === 'installed') {
+      const updating = section === 'updates';
+      countBadge.id = `section-count-${section}`;
+      heading.setAttribute('aria-label', `${name}, ${count} ${updating ? 'updates' : 'installed'}`);
       headingRow.append(heading);
-      const updateAll = iconButton('Update All', 'cloudDownload', () => send({ type: 'updateAll' }), 'update-all-button');
-      updateAll.id = 'update-all';
-      attachTooltip(updateAll, 'Update All');
-      updateAll.disabled = count === 0 || state.busy || state.actionResult?.status === 'running' || !state.trusted || !state.version;
-      headingRow.append(updateAll, countBadge);
-    } else if (section === 'installed') {
-      countBadge.id = 'section-count-installed';
-      heading.setAttribute('aria-label', `${name}, ${count} installed`);
-      headingRow.append(heading);
-      const install = iconButton('Install plugin', 'add', () => send({ type: 'install' }), 'install-plugin-button');
-      install.id = 'install-plugin';
-      attachTooltip(install, 'Install plugin');
-      install.disabled = state.busy || state.actionResult?.status === 'running' || !state.trusted || !state.version;
-      headingRow.append(install, countBadge);
+      const control = updating
+        ? iconButton('Update All', 'cloudDownload', () => send({ type: 'updateAll' }), 'update-all-button')
+        : iconButton('Install plugin', 'add', () => send({ type: 'install' }), 'install-plugin-button');
+      control.id = updating ? 'update-all' : 'install-plugin';
+      attachTooltip(control, control.title);
+      control.disabled = packageListActionsDisabled() || (updating && count === 0);
+      headingRow.append(control, countBadge);
     } else {
       heading.append(countBadge);
       headingRow.append(heading);
@@ -552,12 +552,24 @@ function renderGallery() {
 }
 const marketplaceSend = (action: MarketplaceAction, scope?: MarketplaceScope, name?: string) =>
   send({ type: 'marketplace', action, ...(scope ? { scope } : {}), ...(name ? { name } : {}) });
-function marketplaceRow(scope: MarketplaceScope, row: MarketplaceRow, projectAvailable: boolean) {
-  const node = el('li', 'marketplace-row');
-  node.id = `marketplace-${scope}-${row.name}`;
+function managementRow(kind: 'marketplace' | 'mcp', scope: MarketplaceScope | McpScope, name: string) {
+  const node = el('li', kind === 'mcp' ? 'marketplace-row mcp-row' : 'marketplace-row');
+  node.id = `${kind}-${scope}-${name}`;
   const info = el('div', 'marketplace-info');
   const title = el('div', 'marketplace-title');
-  title.append(el('span', 'marketplace-name', row.name));
+  title.append(el('span', 'marketplace-name', name));
+  return { node, info, title };
+}
+function appendManagementAction(actions: HTMLElement, text: string, icon: keyof typeof codicons, label: string, action: () => void, blocked?: string) {
+  const control = iconButton(text, icon, action);
+  control.setAttribute('aria-label', label);
+  control.disabled = state.busy || !state.trusted || !!blocked;
+  if (blocked) control.title = `${text}: ${blocked}`;
+  attachTooltip(control, control.title);
+  actions.append(control);
+}
+function marketplaceRow(scope: MarketplaceScope, row: MarketplaceRow, projectAvailable: boolean) {
+  const { node, info, title } = managementRow('marketplace', scope, row.name);
   if (row.ref) title.append(badge(`ref: ${row.ref}`));
   if (row.manifest) {
     const tag = badge('From ~/.apm/apm.yml');
@@ -589,15 +601,8 @@ function marketplaceRow(scope: MarketplaceScope, row: MarketplaceRow, projectAva
     }
   }
   const actions = el('div', 'marketplace-actions');
-  const disabled = state.busy || !state.trusted;
-  const add = (text: string, icon: keyof typeof codicons, act: MarketplaceAction, label: string, blocked?: string) => {
-    const control = iconButton(text, icon, () => marketplaceSend(act, scope, row.name));
-    control.setAttribute('aria-label', label);
-    control.disabled = disabled || !!blocked;
-    if (blocked) control.title = `${text}: ${blocked}`;
-    attachTooltip(control, control.title);
-    actions.append(control);
-  };
+  const add = (text: string, icon: keyof typeof codicons, act: MarketplaceAction, label: string, blocked?: string) =>
+    appendManagementAction(actions, text, icon, label, () => marketplaceSend(act, scope, row.name), blocked);
   if (!/^https?:\/\/.*\.json(?:[?#]|$)/i.test(row.source)) add('Change ref', 'branch', 'ref', `Change the ref of ${row.name}`);
   if (scope === 'user') add('Copy to project', 'copy', 'copy', `Copy ${row.name} to project`, !projectAvailable ? 'Open a workspace folder with an apm.yml to copy marketplaces into it.' : row.copyBlocked);
   else add('Copy to user', 'copy', 'copy', `Copy ${row.name} to user marketplaces`);
@@ -611,58 +616,92 @@ function marketplaceRow(scope: MarketplaceScope, row: MarketplaceRow, projectAva
   node.append(info, actions);
   return node;
 }
-function marketplaceGroup(content: HTMLElement, id: string, title: string, description: string, rows: HTMLElement[], empty: HTMLElement[], addScope?: MarketplaceScope) {
-  const section = el('section', 'gallery-group marketplace-group');
-  const heading = countHeading('h2', title, rows.length, 'gallery-nav-count', 'gallery-group-heading');
-  heading.id = `marketplace-group-${id}`;
-  section.append(heading, el('p', 'muted marketplace-group-description', description));
-  if (addScope) {
-    const add = iconButton(`Add ${addScope} marketplace`, 'add', () => marketplaceSend('add', addScope), 'marketplace-add');
-    add.id = `marketplace-add-${addScope}`;
-    attachTooltip(add, add.title);
-    add.disabled = state.busy || !state.trusted;
-    heading.append(add);
+function galleryHeader(title: string, subtitle: string, controls: HTMLElement[] = []) {
+  const head = el('header', 'gallery-header');
+  const titles = el('div', 'gallery-titles');
+  titles.append(el('h1', '', title), el('p', 'muted', subtitle));
+  head.append(titles, ...controls);
+  return head;
+}
+function galleryRefresh(label: string, tooltip = false) {
+  const refresh = iconButton(label, 'refresh', () => send({ type: 'refresh' }));
+  refresh.id = 'gallery-refresh'; refresh.disabled = state.busy;
+  if (tooltip) attachTooltip(refresh, refresh.title);
+  return refresh;
+}
+function managementControl(id: string, label: string, icon: keyof typeof codicons, action: () => void, tip = label) {
+  const node = iconButton(label, icon, action);
+  node.id = id; node.disabled = state.busy || !state.trusted;
+  attachTooltip(node, tip);
+  return node;
+}
+function managementAdd(id: string, label: string, action: () => void) {
+  const node = managementControl(id, label, 'add', action);
+  node.classList.add('marketplace-add');
+  return node;
+}
+function appendGalleryProgress(content: HTMLElement, label: string, management = false) {
+  if (!state.busy) return;
+  const progress = el('div', management ? 'gallery-progress marketplace-progress' : 'gallery-progress');
+  setRoleLabel(progress, 'progressbar', label);
+  content.append(progress);
+}
+function appendManagementHeader(content: HTMLElement, title: string, subtitle: string, controls: HTMLElement[], label: 'marketplaces' | 'MCP servers') {
+  content.append(galleryHeader(title, subtitle, [...controls, galleryRefresh(`Refresh ${label}`, true)]));
+  appendGalleryProgress(content, `Refreshing ${label}`, true);
+}
+function labelledList(className: string, heading: HTMLElement) {
+  const list = el('ul', className);
+  list.setAttribute('role', 'list');
+  list.setAttribute('aria-labelledby', heading.id);
+  return list;
+}
+function appendListOrEmpty(section: HTMLElement, heading: HTMLElement, rows: HTMLElement[], empty: HTMLElement[]) {
+  if (!rows.length) {
+    section.append(...empty);
+    return;
   }
-  if (rows.length) {
-    const list = el('ul', 'marketplace-list');
-    list.setAttribute('role', 'list'); list.setAttribute('aria-labelledby', heading.id);
-    list.append(...rows);
-    section.append(list);
-  } else section.append(...empty);
+  const list = labelledList('marketplace-list', heading);
+  list.append(...rows);
+  section.append(list);
+}
+function managementGroup(id: string, title: string, count: number, description: string) {
+  const section = el('section', 'gallery-group marketplace-group');
+  const heading = countHeading('h2', title, count, 'gallery-nav-count', 'gallery-group-heading');
+  heading.id = id;
+  section.append(heading, el('p', 'muted marketplace-group-description', description));
+  return { section, heading };
+}
+function manifestError(error: string) {
+  return el('p', 'empty error', `Could not read apm.yml: ${error}`);
+}
+function projectManagementEmpty(project: { label: string; manifest: boolean; error?: string } | undefined, kind: 'marketplaces' | 'MCP servers') {
+  if (!project) return [el('p', 'empty', `Open a local workspace folder to declare project ${kind}.`)];
+  if (project.error) return [manifestError(project.error)];
+  if (!project.manifest) return [el('p', 'empty', `${project.label} has no apm.yml yet.`), workflowButton('Initialize APM project', 'initialize')];
+  return [el('p', 'empty', `This project declares no ${kind}.`)];
+}
+function marketplaceGroup(content: HTMLElement, id: string, title: string, description: string, rows: HTMLElement[], empty: HTMLElement[], addScope?: MarketplaceScope) {
+  const { section, heading } = managementGroup(`marketplace-group-${id}`, title, rows.length, description);
+  if (addScope) heading.append(managementAdd(`marketplace-add-${addScope}`, `Add ${addScope} marketplace`, () => marketplaceSend('add', addScope)));
+  appendListOrEmpty(section, heading, rows, empty);
   content.append(section);
 }
 function renderMarketplaces(content: HTMLElement) {
   const [, title, subtitle] = galleryHeadings.marketplaces;
-  const head = el('header', 'gallery-header');
-  const titles = el('div', 'gallery-titles');
-  titles.append(el('h1', '', title), el('p', 'muted', subtitle));
-  const add = iconButton('Add marketplace', 'add', () => marketplaceSend('add'));
-  add.id = 'marketplace-add'; add.disabled = state.busy || !state.trusted;
-  attachTooltip(add, add.title);
-  const accounts = iconButton('Repository accounts', 'account', () => marketplaceSend('accounts'));
-  accounts.id = 'marketplace-accounts'; accounts.disabled = state.busy || !state.trusted;
-  attachTooltip(accounts, 'Repository accounts: connect GitHub accounts, add repository tokens, manage approved hosts, or remove saved authentication.');
-  const refresh = iconButton('Refresh marketplaces', 'refresh', () => send({ type: 'refresh' }));
-  refresh.id = 'gallery-refresh'; refresh.disabled = state.busy;
-  attachTooltip(refresh, refresh.title);
-  head.append(titles, add, accounts, refresh);
-  content.append(head);
-  if (state.busy) {
-    const progress = el('div', 'gallery-progress marketplace-progress');
-    setRoleLabel(progress, 'progressbar', 'Refreshing marketplaces');
-    content.append(progress);
-  }
+  const add = managementControl('marketplace-add', 'Add marketplace', 'add', () => marketplaceSend('add'));
+  const accounts = managementControl('marketplace-accounts', 'Repository accounts', 'account', () => marketplaceSend('accounts'),
+    'Repository accounts: connect GitHub accounts, add repository tokens, manage approved hosts, or remove saved authentication.');
+  appendManagementHeader(content, title, subtitle, [add, accounts], 'marketplaces');
   const config = state.marketplaceConfig;
   if (!config) { content.append(el('p', 'empty', 'Loading marketplaces…')); return; }
   const project = config.project;
   if (!project) {
     marketplaceGroup(content, 'project', 'Project marketplaces', 'Declared in the root apm.yml of a workspace folder and shared with everyone who uses the project.', [],
-      [el('p', 'empty', 'Open a local workspace folder to declare project marketplaces.')]);
+      projectManagementEmpty(project, 'marketplaces'));
   } else {
     const description = `Declared in ${project.label}/apm.yml, shared with everyone who uses the project, and used instead of a user marketplace with the same name.`;
-    const empty = project.error ? [el('p', 'empty error', `Could not read apm.yml: ${project.error}`)]
-      : !project.manifest ? [el('p', 'empty', `${project.label} has no apm.yml yet.`), workflowButton('Initialize APM project', 'initialize')]
-        : [el('p', 'empty', 'This project declares no marketplaces.')];
+    const empty = projectManagementEmpty(project, 'marketplaces');
     marketplaceGroup(content, 'project', 'Project marketplaces', description,
       project.error ? [] : project.entries.map(row => marketplaceRow('project', row, true)), empty, project.manifest && !project.error ? 'project' : undefined);
   }
@@ -681,11 +720,7 @@ const mcpOrigins: Record<McpServerRow['origin'], [string, string]> = {
   stale: ['No longer declared', 'Still recorded by the last install. Choose Install declared servers to remove it from agent configurations.']
 };
 function mcpRow(scope: McpScope, row: McpServerRow) {
-  const node = el('li', 'marketplace-row mcp-row');
-  node.id = `mcp-${scope}-${row.name}`;
-  const info = el('div', 'marketplace-info');
-  const title = el('div', 'marketplace-title');
-  title.append(el('span', 'marketplace-name', row.name));
+  const { node, info, title } = managementRow('mcp', scope, row.name);
   const tag = (text: string, tip?: string) => {
     const node = badge(text);
     if (tip) attachTooltip(node, tip);
@@ -708,14 +743,8 @@ function mcpRow(scope: McpScope, row: McpServerRow) {
     info.append(settings);
   }
   const actions = el('div', 'marketplace-actions');
-  const disabled = state.busy || !state.trusted;
-  const add = (text: string, icon: keyof typeof codicons, act: McpAction, label: string) => {
-    const control = iconButton(text, icon, () => mcpSend(act, scope, row.name));
-    control.setAttribute('aria-label', label);
-    control.disabled = disabled;
-    attachTooltip(control, control.title);
-    actions.append(control);
-  };
+  const add = (text: string, icon: keyof typeof codicons, act: McpAction, label: string) =>
+    appendManagementAction(actions, text, icon, label, () => mcpSend(act, scope, row.name));
   if (row.origin === 'registry') add('Registry details', 'info', 'details', `Show registry details for ${row.name}`);
   if (declared) {
     add('Show in apm.yml', 'fileCode', 'reveal', `Show ${row.name} in apm.yml`);
@@ -725,106 +754,59 @@ function mcpRow(scope: McpScope, row: McpServerRow) {
   return node;
 }
 function mcpGroup(content: HTMLElement, scope: McpScope, title: string, description: string, group: McpServerGroup | undefined, empty: HTMLElement[], canAdd: boolean) {
-  const section = el('section', 'gallery-group marketplace-group');
   const rows = group && !group.error ? group.servers.map(row => mcpRow(scope, row)) : [];
-  const heading = countHeading('h2', title, rows.length, 'gallery-nav-count', 'gallery-group-heading');
-  heading.id = `mcp-group-${scope}`;
-  section.append(heading, el('p', 'muted marketplace-group-description', description));
-  if (canAdd) {
-    const add = iconButton(`Add ${scope} MCP server`, 'add', () => mcpSend('add', scope), 'marketplace-add');
-    add.id = `mcp-add-${scope}`;
-    attachTooltip(add, add.title);
-    add.disabled = state.busy || !state.trusted;
-    heading.append(add);
-  }
+  const { section, heading } = managementGroup(`mcp-group-${scope}`, title, rows.length, description);
+  if (canAdd) heading.append(managementAdd(`mcp-add-${scope}`, `Add ${scope} MCP server`, () => mcpSend('add', scope)));
   if (canAdd && group?.manifest && !group.error && group.servers.some(row => row.origin !== 'dependency')) {
-    const install = iconButton(`Install declared ${scope} MCP servers`, 'cloudDownload', () => mcpSend('install', scope));
-    install.id = `mcp-install-${scope}`;
-    attachTooltip(install, `Install declared servers: run apm install${scope === 'global' ? ' --global' : ''} so agent configurations match apm.yml.`);
-    install.disabled = state.busy || !state.trusted;
-    heading.append(install);
+    heading.append(managementControl(`mcp-install-${scope}`, `Install declared ${scope} MCP servers`, 'cloudDownload', () => mcpSend('install', scope),
+      `Install declared servers: run apm install${scope === 'global' ? ' --global' : ''} so agent configurations match apm.yml.`));
   }
-  if (rows.length) {
-    const list = el('ul', 'marketplace-list');
-    list.setAttribute('role', 'list'); list.setAttribute('aria-labelledby', heading.id);
-    list.append(...rows);
-    section.append(list);
-  } else section.append(...empty);
+  appendListOrEmpty(section, heading, rows, empty);
   content.append(section);
 }
 function renderMcpServers(content: HTMLElement) {
   const [, title, subtitle] = galleryHeadings.mcp;
-  const head = el('header', 'gallery-header');
-  const titles = el('div', 'gallery-titles');
-  titles.append(el('h1', '', title), el('p', 'muted', subtitle));
-  const disabled = state.busy || !state.trusted;
-  const control = (id: string, label: string, icon: keyof typeof codicons, action: () => void, tip = label) => {
-    const node = iconButton(label, icon, action);
-    node.id = id; node.disabled = disabled;
-    attachTooltip(node, tip);
-    return node;
-  };
-  const refresh = iconButton('Refresh MCP servers', 'refresh', () => send({ type: 'refresh' }));
-  refresh.id = 'gallery-refresh'; refresh.disabled = state.busy;
-  attachTooltip(refresh, refresh.title);
-  head.append(titles,
-    control('mcp-add', 'Add MCP server', 'add', () => mcpSend('add')),
-    control('mcp-browse', 'Browse MCP registry', 'search', () => mcpSend('browse'), 'Browse MCP registry: list, search, or show servers. Uses the network.'),
-    control('mcp-registry', 'MCP registry settings', 'settings', () => mcpSend('registry'), 'MCP registry settings: choose the registry APM queries.'),
-    refresh);
-  content.append(head);
-  if (state.busy) {
-    const progress = el('div', 'gallery-progress marketplace-progress');
-    setRoleLabel(progress, 'progressbar', 'Refreshing MCP servers');
-    content.append(progress);
-  }
+  appendManagementHeader(content, title, subtitle, [
+    managementControl('mcp-add', 'Add MCP server', 'add', () => mcpSend('add')),
+    managementControl('mcp-browse', 'Browse MCP registry', 'search', () => mcpSend('browse'), 'Browse MCP registry: list, search, or show servers. Uses the network.'),
+    managementControl('mcp-registry', 'MCP registry settings', 'settings', () => mcpSend('registry'), 'MCP registry settings: choose the registry APM queries.')
+  ], 'MCP servers');
   const config = state.mcpConfig;
   if (!config) { content.append(el('p', 'empty', 'Loading MCP servers…')); return; }
   const project = config.project;
-  const failed = (group: McpServerGroup) => el('p', 'empty error', `Could not read apm.yml: ${group.error}`);
   if (!project) {
     mcpGroup(content, 'project', 'Project MCP servers', 'Declared in the root apm.yml of a workspace folder and shared with everyone who uses the project.', undefined,
-      [el('p', 'empty', 'Open a local workspace folder to declare project MCP servers.')], false);
+      projectManagementEmpty(project, 'MCP servers'), false);
   } else {
-    const empty = project.error ? [failed(project)]
-      : !project.manifest ? [el('p', 'empty', `${project.label} has no apm.yml yet.`), workflowButton('Initialize APM project', 'initialize')]
-        : [el('p', 'empty', 'This project declares no MCP servers.')];
+    const empty = projectManagementEmpty(project, 'MCP servers');
     mcpGroup(content, 'project', 'Project MCP servers', `Declared in ${project.label}/apm.yml and shared with everyone who uses the project.`, project, empty, project.manifest && !project.error);
   }
   const global = config.global;
   mcpGroup(content, 'global', 'Global MCP servers', 'Declared in your user manifest (~/.apm/apm.yml) and configured for your agents in every project.', global,
-    [global.error ? failed(global) : el('p', 'empty', 'No global MCP servers.')], !global.error);
+    [global.error ? manifestError(global.error) : el('p', 'empty', 'No global MCP servers.')], !global.error);
 }
 function renderGalleryList(content: HTMLElement, section: PackageSection) {
   content.setAttribute('aria-busy', String(sectionLoading(section === 'dependencies' ? 'installed' : section)));
   const [, title, subtitle] = galleryHeadings[section];
-  const head = el('header', 'gallery-header');
-  const titles = el('div', 'gallery-titles');
-  titles.append(el('h1', '', title), el('p', 'muted', subtitle));
-  head.append(titles);
+  const headerControls: HTMLElement[] = [];
   if (section === 'installed') {
     const install = iconButton('Install plugin', 'add', () => send({ type: 'install' }));
     install.id = 'gallery-install-plugin';
     attachTooltip(install, 'Install plugin');
-    install.disabled = state.busy || state.actionResult?.status === 'running' || !state.trusted || !state.version;
-    head.append(install);
+    install.disabled = packageListActionsDisabled();
+    headerControls.push(install);
   }
-  const refresh = iconButton('Refresh packages', 'refresh', () => send({ type: 'refresh' }));
-  refresh.id = 'gallery-refresh'; refresh.disabled = state.busy;
-  head.append(refresh);
+  headerControls.push(galleryRefresh('Refresh packages'));
+  const head = galleryHeader(title, subtitle, headerControls);
   const controls = el('div', 'gallery-controls');
   controls.append(searchBar(false));
-  if (state.busy) {
-    const progress = el('div', 'gallery-progress');
-    setRoleLabel(progress, 'progressbar', 'Refreshing packages');
-    controls.append(progress);
-  }
+  appendGalleryProgress(controls, 'Refreshing packages');
   content.append(head, controls);
   if (state.scopes.some(scope => scope.kind === 'workspace') && state.projectPresent === false) {
     const toolbar = el('div', 'toolbar'); toolbar.append(workflowButton('Initialize APM project', 'initialize')); content.append(toolbar);
   }
   if (section === 'dependencies') { renderDependencies(content); return; }
-  if (state.actionResult && section !== 'catalog') content.append(renderActionResult(state.actionResult, () => send({ type: 'cancel' }), id => send({ type: 'navigate', id })));
+  if (section !== 'catalog') appendActionResult(content);
   const items = filterPackages(sectionPackages(section, state), galleryFilters());
   if (section !== 'catalog') { renderScopeGroups(content, section, items); return; }
   renderGalleryGroups(content, section, marketplaceGroups(items).map(([label, items]) => ({ key: section, title: label, items })),
@@ -860,7 +842,7 @@ function renderScopeGroups(content: HTMLElement, section: 'installed' | 'updates
   const project = selected?.kind === 'workspace' ? selected : state.scopes.find(scope => scope.kind === 'workspace');
   const global = state.scopes.find(scope => scope.kind === 'global') ?? items.find(item => item.scope?.kind === 'global')?.scope;
   const narrowed = !!withToken(withStatus(search, ''), '@sort:', '');
-  const blocked = state.busy || state.actionResult?.status === 'running' || !state.trusted || !state.version;
+  const blocked = packageListActionsDisabled();
   const key = `gallery:${section}`, limit = limits[key] ?? 200;
   let remaining = limit;
   for (const scope of [project, global]) {
@@ -896,8 +878,7 @@ function renderScopeGroups(content: HTMLElement, section: 'installed' | 'updates
       const sub = el('section', 'gallery-subgroup');
       const subheading = countHeading('h3', label, group.length, 'gallery-nav-count', 'gallery-group-heading gallery-subgroup-heading');
       subheading.id = `gallery-group-${kind}-${label.replace(/[^A-Za-z0-9_-]/g, '-')}`;
-      const list = el('ul', 'package-cards');
-      list.setAttribute('role', 'list'); list.setAttribute('aria-labelledby', subheading.id);
+      const list = labelledList('package-cards', subheading);
       for (const item of group.slice(0, remaining)) {
         const entry = el('li'); entry.append(packageCard(section, item)); list.append(entry);
       }
@@ -907,7 +888,7 @@ function renderScopeGroups(content: HTMLElement, section: 'installed' | 'updates
     }
     content.append(node);
   }
-  if (items.length > limit) content.append(button(`Show more (${items.length - limit} remaining)`, () => { limits[key] = limit + 200; save(); render(); }, 'secondary gallery-more'));
+  appendGalleryMore(content, items.length, key, limit);
 }
 function renderDependencies(content: HTMLElement) {
   const views = el('div', 'toolbar dependency-views');
@@ -1138,8 +1119,7 @@ function renderGalleryGroups(content: HTMLElement, section: GallerySection, grou
     const node = el('section', 'gallery-group');
     const heading = countHeading('h2', group.title, group.items.length, 'gallery-nav-count', 'gallery-group-heading');
     heading.id = `gallery-group-${index}`;
-    const list = el('ul', 'package-cards');
-    list.setAttribute('role', 'list'); list.setAttribute('aria-labelledby', heading.id);
+    const list = labelledList('package-cards', heading);
     for (const item of group.items.slice(0, remaining)) {
       const entry = el('li'); entry.append(packageCard(group.key, item)); list.append(entry);
     }
@@ -1147,6 +1127,9 @@ function renderGalleryGroups(content: HTMLElement, section: GallerySection, grou
     node.append(heading, list);
     content.append(node);
   });
+  appendGalleryMore(content, total, key, limit);
+}
+function appendGalleryMore(content: HTMLElement, total: number, key: string, limit: number) {
   if (total > limit) content.append(button(`Show more (${total - limit} remaining)`, () => { limits[key] = limit + 200; save(); render(); }, 'secondary gallery-more'));
 }
 function packageCard(section: BrowserSection, item: PackageItem) {
@@ -1210,7 +1193,7 @@ function renderDetails(container: HTMLElement) {
   toolbar.append(packageAction('Preview install', 'previewInstall', 'secondary'), packageAction('Preview version…', 'previewWithOptions', 'secondary'));
   if (state.actionResult?.preview && state.actionResult.status === 'success') toolbar.append(packageAction('Review and apply preview options', 'applyPreview'));
   container.append(toolbar);
-  if (state.actionResult) container.append(renderActionResult(state.actionResult, () => send({ type: 'cancel' }), id => send({ type: 'navigate', id })));
+  appendActionResult(container);
   const updateKind = item.updateStatus === 'outdated'
     ? versionUpdateKind(item.version, item.latestVersion) : undefined;
   const updateLabel = updateKind && updateKind !== 'available'

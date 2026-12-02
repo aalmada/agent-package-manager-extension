@@ -77,6 +77,11 @@ export function registerApmTaskProvider(report: (message: string) => void,
           void (async () => {
             try {
               if (!vscode.workspace.isTrusted) throw new Error('Trust this workspace before running APM tasks.');
+              const validateTask = () => {
+                if (controller.signal.aborted) { close.fire(130); return false; }
+                if (!vscode.workspace.isTrusted) throw new Error('Workspace Trust changed before task execution.');
+                return true;
+              };
               const settings = vscode.workspace.getConfiguration('apm', folder.uri);
               let scriptManifest: string | undefined;
               if (definition.workflow === 'script') {
@@ -96,15 +101,13 @@ export function registerApmTaskProvider(report: (message: string) => void,
                   `${action} the APM project in ${folder.name} (${folder.uri.fsPath})? Host: ${host}. APM may write generated files${definition.workflow === 'watch' ? ' until the task is stopped' : ''}. Preview compilation first.`, 'Run');
                 if (answer !== 'Run') { close.fire(130); return; }
               }
-              if (controller.signal.aborted) { close.fire(130); return; }
-              if (!vscode.workspace.isTrusted) throw new Error('Workspace Trust changed before task execution.');
+              if (!validateTask()) return;
               const client = new ApmClient({ executable: settings.get<string>('executablePath', 'apm'), cwd: folder.uri.fsPath,
                 environment,
                 signal: controller.signal, onOutput: text => write.fire(redact(text).replace(/\r?\n/g, '\r\n')) });
               const flags = args.filter(value => value.startsWith('--'));
               if (!await client.supports([args[0]], flags)) throw new Error('The installed APM does not support this task. Upgrade APM.');
-              if (controller.signal.aborted) { close.fire(130); return; }
-              if (!vscode.workspace.isTrusted) throw new Error('Workspace Trust changed before task execution.');
+              if (!validateTask()) return;
               if (definition.workflow === 'script' && scriptManifest !== await readProjectManifest(folder.uri.fsPath)) throw new Error('The manifest changed after script confirmation. Review and run the script again.');
               const run = () => {
                 if (!vscode.workspace.isTrusted) throw new Error('Workspace Trust changed before task execution.');

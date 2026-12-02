@@ -1,4 +1,23 @@
-import { isAlias, isMap, isNode, isScalar, isSeq, parseDocument, type Scalar } from 'yaml';
+import { Document, isAlias, isMap, isNode, isScalar, isSeq, parseDocument, type Scalar, type YAMLMap, type YAMLSeq } from 'yaml';
+
+export function trailingFlowComma(root: YAMLMap): number | undefined {
+  const token = root.srcToken;
+  if (token?.type !== 'flow-collection') return undefined;
+  const last = token.items.at(-1);
+  return last && !last.key && !last.value ? last.start.find(part => part.type === 'comma')?.offset : undefined;
+}
+
+export function renderYamlSequence(sequence: YAMLSeq, original: string, start: number, eol: string): string {
+  const copy = sequence.clone();
+  copy.commentBefore = undefined; copy.comment = undefined; copy.anchor = undefined; copy.tag = undefined;
+  const value = new Document(copy).toString({ lineWidth: 0, verifyAliasOrder: false }).replace(/\n$/, '');
+  const column = start - (original.lastIndexOf('\n', start - 1) + 1);
+  return value.replace(/\n/g, `${eol}${' '.repeat(column)}`);
+}
+
+export function formatYamlComments(values: readonly string[], indent: string, eol: string): string {
+  return values.flatMap(value => value.split('\n').map(line => `${indent}#${line}${eol}`)).join('');
+}
 
 type ValueType = 'string' | 'boolean' | 'integer' | 'mapping' | 'sequence';
 interface Field {

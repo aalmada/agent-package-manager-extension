@@ -1,7 +1,7 @@
 import { homedir } from 'node:os';
 import { basename, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { gitPortSuffix } from '../apm/adapters';
+import { gitPortSuffix, hasControlCharacters } from '../apm/adapters';
 import { containsUrlCredentials } from '../apm/redact';
 import type { Marketplace } from '../apm/types';
 import { defaultGithubOrigin, qualifyHostlessSource } from '../auth/repositories';
@@ -13,7 +13,7 @@ const NAMED = /^([A-Za-z0-9._-]+)=(.+)$/;
 const DEFAULT_REF = 'main';
 const relativePath = (source: string) => /^\.\.?(?:[\\/]|$)/.test(source);
 
-function isLocal(source: string) {
+export function isLocalMarketplaceSource(source: string) {
   return source.startsWith('file://') || source.startsWith('/') || source.startsWith('~') || source.startsWith('\\\\') ||
     /^[A-Za-z]:[\\/]/.test(source) || /^\.\.?(?:[\\/]|$)/.test(source);
 }
@@ -26,12 +26,12 @@ export function parseEntry(value: string, workspaceRoot?: string): MarketplaceEn
   if (containsUrlCredentials(value)) throw new Error('Do not put passwords or access tokens in marketplace URLs. Remove them and use APM authentication.');
   const text = value.trim();
   if (!text) throw new Error('Marketplace entries cannot be empty.');
-  if ([...text].some(character => character.charCodeAt(0) < 32 || character.charCodeAt(0) === 127)) throw new Error(`"${text}" is not a valid marketplace source.`);
+  if (hasControlCharacters(text)) throw new Error(`"${text}" is not a valid marketplace source.`);
   const named = NAMED.exec(text);
   const name = named?.[1];
   let source = named ? named[2] : text;
   if (!source || source.startsWith('-')) throw new Error(`"${text}" is not a valid marketplace source.`);
-  const local = isLocal(source);
+  const local = isLocalMarketplaceSource(source);
   let ref: string | undefined;
   const relative = relativePath(source);
   if (local) {
@@ -80,7 +80,7 @@ export function addArguments(entry: MarketplaceEntry): string[] {
 /** Normalized location so `owner/repo`, HTTPS, SSH and file URI spellings of one source compare equal. */
 export function location(source: string): string {
   const value = source.trim();
-  if (isLocal(value)) return `file:${resolve(localPath(value)).replace(/[\\/]+$/, '')}`;
+  if (isLocalMarketplaceSource(value)) return `file:${resolve(localPath(value)).replace(/[\\/]+$/, '')}`;
   const normalize = (host: string, path: string, suffix = '') => {
     const hostname = host.toLowerCase();
     let normalizedPath = path.replace(/^\/+|\/+$/g, '').replace(/\.git$/i, '');
@@ -101,7 +101,7 @@ export function location(source: string): string {
 }
 
 function lastSegment(source: string) {
-  if (isLocal(source)) return basename(localPath(source)).replace(/\.json$/i, '');
+  if (isLocalMarketplaceSource(source)) return basename(localPath(source)).replace(/\.json$/i, '');
   return location(source).split('?')[0].split('/').pop()!.replace(/\.json$/i, '');
 }
 
@@ -110,7 +110,7 @@ function supportsRef(source: string) { return !isJson(source); }
 function transport(source: string): string | undefined {
   const scp = /^([^@/:\s]+)@[^:/]+:/.exec(source);
   if (scp) return `ssh:${scp[1]}`;
-  if (!/^[a-z][a-z0-9+.-]*:\/\//i.test(source) || isLocal(source)) return undefined;
+  if (!/^[a-z][a-z0-9+.-]*:\/\//i.test(source) || isLocalMarketplaceSource(source)) return undefined;
   const url = new URL(source);
   return `${url.protocol}${url.username}`;
 }

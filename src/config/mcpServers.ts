@@ -1,13 +1,12 @@
 import { Document, isMap, isNode, isScalar, isSeq, parseDocument, type Pair, type YAMLMap, type YAMLSeq } from 'yaml';
+import { hasControlCharacters, record } from '../apm/adapters';
 import { containsUrlCredentials, redact, redactArgs } from '../apm/redact';
 import type { McpServerGroup, McpServerRow } from '../protocol';
 
 const SECTIONS = ['dependencies', 'devDependencies'] as const;
 type Section = typeof SECTIONS[number];
-const record = (value: unknown): value is Record<string, unknown> => !!value && typeof value === 'object' && !Array.isArray(value);
 const text = (value: unknown) => typeof value === 'string' && value.trim() ? value.trim() : undefined;
 const keys = (value: unknown) => record(value) ? Object.keys(value).sort() : [];
-const control = (value: string) => [...value].some(character => character.charCodeAt(0) < 32 || character.charCodeAt(0) === 127);
 const unsafeEdit = 'Cannot safely change this apm.yml automatically. Remove the MCP server entry manually, then run APM: Install.';
 
 function load(source: string): Document {
@@ -213,14 +212,14 @@ export function validateCommandLine(line: string): string | undefined {
   try { args = parseCommandLine(line); } catch (error) { return error instanceof Error ? error.message : String(error); }
   if (!args.length) return 'Enter the command that starts the server, for example npx -y @modelcontextprotocol/server-fetch.';
   if (args[0].startsWith('-')) return 'Start with the command, not an option.';
-  if (args.some(arg => arg.includes('\0') || control(arg))) return 'Remove control characters.';
+  if (args.some(arg => arg.includes('\0') || hasControlCharacters(arg))) return 'Remove control characters.';
   if (args.some(arg => containsUrlCredentials(arg))) return 'Do not put credentials in URLs. Use environment variables in apm.yml instead.';
   return undefined;
 }
 
 export function validateServerName(name: string): string | undefined {
   const value = name.trim();
-  if (!value || value.startsWith('-') || /[\s\0]/.test(value) || control(value)) return 'Enter a name without whitespace, leading "-", or control characters.';
+  if (!value || value.startsWith('-') || /[\s\0]/.test(value) || hasControlCharacters(value)) return 'Enter a name without whitespace, leading "-", or control characters.';
   if (containsUrlCredentials(value)) return 'Do not put credentials in URLs.';
   return undefined;
 }

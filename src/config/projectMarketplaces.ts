@@ -1,6 +1,9 @@
 import { Document, isMap, isNode, isScalar, isSeq, parseDocument, visit, YAMLMap, type YAMLSeq } from 'yaml';
+import { hasControlCharacters } from '../apm/adapters';
 import { containsUrlCredentials } from '../apm/redact';
 import { parseProjectMarketplaces } from '../apm/manifest';
+import { formatYamlComments, renderYamlSequence, trailingFlowComma } from '../apm/yamlAssistance';
+import { isLocalMarketplaceSource } from './marketplaces';
 
 /** One `marketplaces:` entry as APM declares it in `apm.yml`: only `name`, `source`, and optional `ref`. */
 export interface DeclaredMarketplace { name: string; source: string; ref?: string }
@@ -8,10 +11,8 @@ export interface DeclaredMarketplace { name: string; source: string; ref?: strin
 const NAME = /^[A-Za-z0-9._-]+$/;
 const KEY = 'marketplaces';
 const ANCHOR_GUIDANCE = 'APM does not support YAML anchors or aliases in apm.yml; expand them first.';
-const control = (value: string) => [...value].some(character => character.charCodeAt(0) < 32 || character.charCodeAt(0) === 127);
 const isJsonUrl = (source: string) => /^https?:\/\//i.test(source) && /\.json(?:[?#]|$)/i.test(source);
-const isLocal = (source: string) => source.startsWith('/') || source.startsWith('~') || source.startsWith('file://') || source.startsWith('\\\\') ||
-  /^[A-Za-z]:[\\/]/.test(source) || source.startsWith('.');
+const isLocal = (source: string) => isLocalMarketplaceSource(source) || source.startsWith('.');
 
 export function splitDeclaredMarketplaceRef(source: string): { source: string; ref?: string } {
   const index = isLocal(source) ? -1 : source.indexOf('#');
@@ -26,7 +27,7 @@ export function validateMarketplaceName(name: string): string | undefined {
 export function validateDeclaredSource(source: string): string | undefined {
   const value = source.trim();
   if (!value) return 'Enter a marketplace source.';
-  if (control(value) || value.startsWith('-')) return 'This is not a valid marketplace source.';
+  if (hasControlCharacters(value) || value.startsWith('-')) return 'This is not a valid marketplace source.';
   if (containsUrlCredentials(value)) return 'Do not put passwords or access tokens in marketplace URLs. Use APM authentication instead.';
   if (/^\.\.?(?:[\\/]|$)/.test(value)) return 'Project marketplaces need an absolute path or a ~/ path; APM does not accept relative paths.';
   if (value.startsWith('~') && value !== '~' && !/^~[\\/]/.test(value)) return 'Use ~/path, not another user\'s home shorthand.';
@@ -37,7 +38,7 @@ export function validateDeclaredSource(source: string): string | undefined {
 export function validateDeclaredRef(source: string, ref: string): string | undefined {
   const value = ref.trim();
   if (!value) return undefined;
-  if (control(value) || /\s/.test(value) || value.startsWith('-')) return 'This is not a valid Git ref.';
+  if (hasControlCharacters(value) || /\s/.test(value) || value.startsWith('-')) return 'This is not a valid Git ref.';
   if (isJsonUrl(source)) return 'marketplace.json URLs do not accept a ref.';
   if (!isLocal(source) && source.includes('#')) return 'Remove the #ref suffix from the source to set a ref.';
   return undefined;
@@ -67,6 +68,18 @@ function list(document: Document, create: boolean): YAMLSeq | undefined {
 
 function findIndex(sequence: YAMLSeq | undefined, name: string): number {
   return sequence?.items.findIndex(item => isMap(item) && String((item as YAMLMap).get('name')).toLowerCase() === name.toLowerCase()) ?? -1;
+}
+
+function requireUnanchoredList(sequence: YAMLSeq) {
+  if (sequence.anchor) throw new Error(`Cannot safely change an anchored marketplaces list. ${ANCHOR_GUIDANCE}`);
+}
+
+function editableMarketplace(document: Document, name: string) {
+  const sequence = list(document, false);
+  const index = findIndex(sequence, name);
+  if (!sequence || index < 0) throw new Error(`apm.yml does not declare a marketplace named "${name}".`);
+  requireUnanchoredList(sequence);
+  return { sequence, index };
 }
 
 function comments(node: unknown, includeTrailing = true): string[] {
@@ -99,19 +112,8 @@ function marketplacePair(document: Document) {
     : undefined;
 }
 
-function trailingFlowComma(root: YAMLMap): number | undefined {
-  const token = root.srcToken;
-  if (token?.type !== 'flow-collection') return undefined;
-  const last = token.items.at(-1);
-  return last && !last.key && !last.value ? last.start.find(part => part.type === 'comma')?.offset : undefined;
-}
-
 function renderedSequence(sequence: YAMLSeq, original: string, start: number, end: number, eol: string): string {
-  const copy = sequence.clone();
-  copy.commentBefore = undefined; copy.comment = undefined; copy.anchor = undefined; copy.tag = undefined;
-  const value = new Document(copy).toString({ lineWidth: 0, verifyAliasOrder: false }).replace(/\n$/, '');
-  const column = start - (original.lastIndexOf('\n', start - 1) + 1);
-  return value.replace(/\n/g, `${eol}${' '.repeat(column)}`) + (original.slice(start, end).endsWith('\n') ? eol : '');
+  return renderYamlSequence(sequence, original, start, eol) + (original.slice(start, end).endsWith('\n') ? eol : '');
 }
 
 function save(document: Document, original: string, home: string): string {
@@ -132,15 +134,13 @@ function save(document: Document, original: string, home: string): string {
     const old = oldPair.value, key = oldPair.key;
     if (!isNode(old) || !old.range || !isScalar(key) || !key.range) throw new Error('Cannot locate the marketplaces field in apm.yml.');
     requireUnanchored(key);
-    const formatComments = (values: string[], indent: string) =>
-      values.flatMap(value => value.split('\n').map(line => `${indent}#${line}${eol}`)).join('');
     if (oldRoot.flow) {
       const start = key.range[0], end = old.range[1], index = oldRoot.items.indexOf(oldPair);
       const other = index > 0 ? oldPair : oldRoot.items[index + 1];
       const comma = other?.srcToken?.start.find(token => token.type === 'comma')?.offset ?? trailingFlowComma(oldRoot);
       if (oldRoot.items.length > 1 && comma === undefined) throw new Error('Cannot safely remove the marketplaces field from this flow mapping.');
       const displaced = comments(old, false);
-      const replacement = displaced.length ? `${formatComments(displaced, ' ')} ` : '';
+      const replacement = displaced.length ? `${formatYamlComments(displaced, ' ', eol)} ` : '';
       text = original.slice(0, start) + replacement + original.slice(end);
       if (comma !== undefined) {
         const offset = comma < start ? comma : comma - (end - start) + replacement.length;
@@ -149,7 +149,7 @@ function save(document: Document, original: string, home: string): string {
     } else {
       const start = original.lastIndexOf('\n', key.range[0] - 1) + 1, end = old.range[2];
       const indent = original.slice(start, key.range[0]).match(/^\s*/)?.[0] ?? '';
-      text = original.slice(0, start) + formatComments([...(key.comment ? [key.comment] : []), ...comments(old)], indent) + original.slice(end);
+      text = original.slice(0, start) + formatYamlComments([...(key.comment ? [key.comment] : []), ...comments(old)], indent, eol) + original.slice(end);
     }
   } else if (newPair && isSeq(newPair.value)) {
     const sequence = newPair.value;
@@ -203,7 +203,7 @@ export function addDeclaredMarketplace(text: string, entry: DeclaredMarketplace,
   if (error) throw new Error(error);
   const document = load(text);
   const sequence = list(document, true)!;
-  if (sequence.anchor) throw new Error(`Cannot safely change an anchored marketplaces list. ${ANCHOR_GUIDANCE}`);
+  requireUnanchoredList(sequence);
   const value = { name: entry.name, source: entry.source.trim(), ...(entry.ref?.trim() ? { ref: entry.ref.trim() } : {}) };
   const node = document.createNode(value);
   const index = findIndex(sequence, entry.name);
@@ -220,27 +220,21 @@ export function addDeclaredMarketplace(text: string, entry: DeclaredMarketplace,
 
 export function removeDeclaredMarketplace(text: string, name: string, home: string): string {
   const document = load(text);
-  const sequence = list(document, false);
-  const index = findIndex(sequence, name);
-  if (index < 0) throw new Error(`apm.yml does not declare a marketplace named "${name}".`);
-  if (sequence!.anchor) throw new Error(`Cannot safely change an anchored marketplaces list. ${ANCHOR_GUIDANCE}`);
-  const removed = sequence!.items[index];
+  const { sequence, index } = editableMarketplace(document, name);
+  const removed = sequence.items[index];
   requireUnanchored(removed);
   const displaced = comments(removed);
-  sequence!.items.splice(index, 1);
-  if (!sequence!.items.length) document.delete(KEY);
-  else retainComments(sequence!.items[Math.min(index, sequence!.items.length - 1)], displaced);
+  sequence.items.splice(index, 1);
+  if (!sequence.items.length) document.delete(KEY);
+  else retainComments(sequence.items[Math.min(index, sequence.items.length - 1)], displaced);
   return save(document, text, home);
 }
 
 /** Sets or clears (`ref` empty) the ref of a declaration. */
 export function setDeclaredMarketplaceRef(text: string, name: string, ref: string, home: string): string {
   const document = load(text);
-  const sequence = list(document, false);
-  const index = findIndex(sequence, name);
-  if (index < 0) throw new Error(`apm.yml does not declare a marketplace named "${name}".`);
-  if (sequence!.anchor) throw new Error(`Cannot safely change an anchored marketplaces list. ${ANCHOR_GUIDANCE}`);
-  const entry = sequence!.items[index] as YAMLMap;
+  const { sequence, index } = editableMarketplace(document, name);
+  const entry = sequence.items[index] as YAMLMap;
   if (entry.anchor) throw new Error(`Cannot safely change an anchored marketplace declaration. ${ANCHOR_GUIDANCE}`);
   const sourceNode: unknown = entry.get('source', true);
   if (!isScalar(sourceNode) || typeof sourceNode.value !== 'string') throw new Error(`Marketplace "${name}" has no valid source.`);
