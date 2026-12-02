@@ -217,8 +217,10 @@ test('package shorthand honors the manifest default_host without using public Gi
     const account = authentication([{ repository: enterprise, token: 'enterprise-token', username: 'token', scheme: 'basic' }], undefined, hosts);
     await assert.rejects(cliEnvironment(account.auth, ['install', 'team/repo-a'], home, home), /Resolver credentials are unsupported/);
     assert.deepEqual(account.calls[0], [enterprise]);
-    await writeFile(join(home, 'apm.yml'), 'default_host: https://git.enterprise.test\n');
-    await assert.rejects(cliEnvironment(account.auth, ['install', 'team/repo-a'], home, home), /Invalid default_host/);
+    for (const host of ['https://git.enterprise.test', '" git.enterprise.test "']) {
+      await writeFile(join(home, 'apm.yml'), `default_host: ${host}\n`);
+      await assert.rejects(cliEnvironment(account.auth, ['install', 'team/repo-a'], home, home), /Invalid default_host/);
+    }
   });
 });
 

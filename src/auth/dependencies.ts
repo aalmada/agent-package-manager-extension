@@ -14,7 +14,7 @@ export async function dependencyContext(root: string): Promise<{ expressions: st
     const document: unknown = parseYaml(text);
     if (!record(document)) throw new Error(`Cannot read authentication context from ${name}: expected an object.`);
     if (name === 'apm.yml' && document.default_host !== undefined && document.default_host !== null) {
-      const host = typeof document.default_host === 'string' ? document.default_host.trim() : '';
+      const host = typeof document.default_host === 'string' ? document.default_host : '';
       if (!/^[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?)+$/.test(host)) {
         throw new Error('Invalid default_host in apm.yml: use a bare hostname.');
       }
