@@ -41,6 +41,8 @@ Installs leave target selection to APM and the project's `apm.yml`; the extensio
 - **Install version…** on a package that is not installed, or **Change version…** on an installed package, opens a version picker.
 - The picker lists tags and branches reported by `apm view <package> versions`. Choose **Default** for the version pinned by the marketplace (or the default branch), or **Enter a ref…** to type a tag, branch, or commit SHA.
 
+Listing versions can access the network using your configured repository authentication. If the lookup fails, the picker still offers **Default** and manual ref entry; review **APM** output for the diagnostic.
+
 ## Preview changes
 
 Preview an operation before changing files. Previews run APM with `--dry-run` and show the plan on the package page.

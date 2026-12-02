@@ -1943,6 +1943,8 @@ class ApmExtension implements vscode.Disposable {
     const controller = new AbortController();
     void client.execute(['view', versionSource(item, installed, context.marketplaces ?? this.state.marketplaces), 'versions', ...(scope.kind === 'global' ? ['--global'] : [])], { signal: controller.signal, timeoutMs: 60_000 })
       .then(result => {
+        if (controller.signal.aborted) return;
+        if (result.exitCode !== 0) throw new Error(`APM exited with code ${result.exitCode}: ${result.stderr || result.stdout || 'No diagnostic output.'}`);
         const refs = parseVersions(result.stdout);
         const tags = refs.filter(r => r.type === 'tag').sort((a, b) => b.name.localeCompare(a.name, undefined, { numeric: true }));
         const branches = refs.filter(r => r.type !== 'tag');
@@ -1950,10 +1952,13 @@ class ApmExtension implements vscode.Disposable {
           ...list.map(ref => ({ label: `$(${icon}) ${ref.name}`, description: ref.commit, ref: ref.name }))] : [];
         quickPick.items = [...fixed, ...group('Tags', tags, 'tag'), ...group('Branches', branches, 'git-branch')];
       }).catch(error => {
-        if (!controller.signal.aborted) this.output.appendLine(`Could not list versions: ${redact(String(error))}`);
+        if (controller.signal.aborted) return;
+        this.output.appendLine(`Could not list versions: ${redact(String(error))}`);
         quickPick.items = [...fixed, { label: 'Versions could not be listed. See APM Output.', kind: vscode.QuickPickItemKind.Separator }];
+        void vscode.window.showWarningMessage(`Could not list versions for ${item.name}. Enter a ref manually or review APM Output.`, 'Show APM Output')
+          .then(choice => { if (choice) this.output.show(); });
       })
-      .finally(() => { quickPick.busy = false; });
+      .finally(() => { if (!controller.signal.aborted) quickPick.busy = false; });
     const picked = await new Promise<RefPick | undefined>(resolve => {
       quickPick.onDidAccept(() => resolve(quickPick.selectedItems[0] ?? (quickPick.value ? { label: quickPick.value, ref: quickPick.value } : undefined)));
       quickPick.onDidHide(() => resolve(undefined));

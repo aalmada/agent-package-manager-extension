@@ -78,6 +78,7 @@ function harness(options: { failStart?: boolean; finishDuringStart?: boolean; tr
   marketplaces?: Marketplace[];
   tasks?: { definition: { workflow: string; script?: string }; scope: { uri: { fsPath: string } } }[];
   output?: (args: string[]) => { stdout: string; stderr: string; exitCode: number };
+  waitForVersions?: boolean;
   savePath?: string;
   scope?: Scope } = {}) {
   const processListeners = new Set<(event: { execution: Execution; exitCode?: number }) => void>();
@@ -88,7 +89,7 @@ function harness(options: { failStart?: boolean; finishDuringStart?: boolean; tr
   const errors: string[] = [];
   const errorActions: string[][] = [];
   const progressLocations: unknown[] = [];
-  const pickers: { title: string }[] = [];
+  const pickers: { title: string; items: readonly { label: string }[] }[] = [];
   const prompts: string[] = [], notices: string[] = [], previews: { title: string; content: string }[] = [], opened: string[] = [], commands: string[] = [];
   const choices: { title: string; labels: string[]; details: (string | undefined)[] }[] = [];
   const executionScopes: (Scope | undefined)[] = [];
@@ -157,7 +158,7 @@ function harness(options: { failStart?: boolean; finishDuringStart?: boolean; tr
         const picker = {
           title: '', selectedItems: [{ ref: 'v2' }], items: [], value: '', busy: false,
           show() {}, dispose() {},
-          onDidAccept: (listener: () => void) => { queueMicrotask(listener); return { dispose() {} }; },
+          onDidAccept: (listener: () => void) => { if (options.waitForVersions) setImmediate(listener); else queueMicrotask(listener); return { dispose() {} }; },
           onDidHide: () => ({ dispose() {} })
         };
         pickers.push(picker); return picker;
@@ -1944,6 +1945,23 @@ test('version installs and previews leave target resolution to the manifest', as
       assert.deepEqual(Array.from(host.argv[2]), ['install', 'sample@one#v2']);
     }
   }
+});
+
+test('failed remote version lookups show a redacted diagnostic while manual refs remain available', async () => {
+  const host = harness({ waitForVersions: true, output: args => args[0] === 'view'
+    ? { stdout: '', stderr: 'Access denied api_key=synthetic-value', exitCode: 2 }
+    : { stdout: 'Preview', stderr: '', exitCode: 0 } });
+  const log: string[] = [];
+  Reflect.set(host.extension, 'output', { appendLine: (text: string) => log.push(text), show() {} });
+  host.panel.mode = 'details';
+  host.panel.item = { id: 'one::sample', name: 'sample', marketplace: 'one', version: '1', installed: false };
+  await host.extension.packageAction('previewWithOptions', host.panel, true);
+  assert.ok(host.pickers[0].items.some(item => item.label.includes('Versions could not be listed')));
+  assert.ok(host.pickers[0].items.some(item => item.label.includes('Enter a ref')));
+  assert.match(log.join('\n'), /APM exited with code 2/);
+  assert.doesNotMatch(log.join('\n'), /synthetic-value/);
+  assert.match(host.confirmations[0], /Could not list versions/);
+  assert.deepEqual(Array.from(host.argv[1]), ['install', '--dry-run', 'sample@one#v2']);
 });
 
 test('install asks destination first, defaults to an initialized workspace and honors global selection', async () => {

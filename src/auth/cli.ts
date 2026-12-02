@@ -29,7 +29,10 @@ const compatibilityError = 'This APM CLI cannot safely route different repositor
 export async function cliEnvironment(authentication: CliAuthentication, args: readonly string[],
   cwd: string, home: string, signal?: AbortSignal, pass?: AccessPass): Promise<Record<string, string>> {
   signal?.throwIfAborted();
-  if (!args.length || args.includes('--help') || args.includes('--version') || localCommands.has(args[0])) return {};
+  const field = args[0] === 'view' ? args.indexOf('versions', 1) : -1;
+  const remoteVersions = field > 1 && args.slice(1, field).some(value => !value.startsWith('-')) &&
+    !args.some(value => value === '--file' || value.startsWith('--file='));
+  if (!args.length || args.includes('--help') || args.includes('--version') || (localCommands.has(args[0]) && !remoteVersions)) return {};
   // Scripts are project code, not repository authentication clients.
   if (args[0] === 'run') return {};
   if (args[0] === 'marketplace' && !['add', 'update', 'check'].includes(args[1])) return {};

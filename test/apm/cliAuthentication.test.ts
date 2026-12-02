@@ -53,6 +53,30 @@ test('help, local tasks and scripts never enumerate or inject repository credent
   assert.equal(calls.length, 0);
 });
 
+test('remote version views use repository credentials and retain resolver safety checks', async () => {
+  await fixture(async home => {
+    const direct = authentication([credential('team/repo-a', 'version-lookup-token')]);
+    for (const args of [
+      ['view', 'team/repo-a/plugins/example', 'versions'],
+      ['view', '--global', 'team/repo-a', 'versions'],
+      ['view', 'team/repo-a', 'versions', '--global'],
+      ['view', 'team/repo-a', 'versions', '--registry', 'custom']
+    ]) {
+      assert.deepEqual(await cliEnvironment(direct.auth, args, home, home), { GITHUB_APM_PAT: 'version-lookup-token' });
+      assert.deepEqual(direct.calls.at(-1), [repository('team/repo-a')]);
+    }
+    const count = direct.calls.length;
+    assert.deepEqual(await cliEnvironment(direct.auth, ['view', 'team/repo-a'], home, home), {});
+    assert.deepEqual(await cliEnvironment(direct.auth, ['view', '--global', 'versions'], home, home), {});
+    assert.deepEqual(await cliEnvironment(direct.auth, ['view', '--file', 'team/repo-a', 'versions'], home, home), {});
+    assert.deepEqual(await cliEnvironment(direct.auth, ['view', 'team/repo-a', 'versions', '--help'], home, home), {});
+    assert.equal(direct.calls.length, count);
+    await writeFile(join(home, 'apm.yml'), 'dependencies:\n  apm:\n    - team/repo-b\n');
+    const mixed = authentication([credential('team/repo-a', 'first-token'), credential('team/repo-b', 'second-token')]);
+    await assert.rejects(cliEnvironment(mixed.auth, ['view', 'team/repo-a', 'versions'], home, home), /Different credentials/);
+  });
+});
+
 test('separate marketplace refreshes select different credentials for the same organization', async () => {
   await fixture(async home => {
     const { auth } = authentication([credential('team/repo-a', 'first-opaque-value'), credential('team/repo-b', 'second-opaque-value')]);
