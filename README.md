@@ -1,21 +1,24 @@
-# APM for Visual Studio Code
+# APM - Agent Package Manager
 
-Browse, install, and update AI agent packages without leaving VS Code.
+Share a code-review skill across your team's AI coding agents without copying files or asking anyone to switch editors.
 
-APM for VS Code provides a visual interface for [Microsoft Agent Package Manager](https://microsoft.github.io/apm/), helping you manage skills, agents, instructions, prompts, and plugins for your coding tools.
+Browse agent packages, preview what an install will change, and update your tools without leaving your editor. The extension runs in VS Code and compatible AI-focused forks.
 
-This is an independent extension, not affiliated with or published by Microsoft.
+[Agent Package Manager (APM)](https://microsoft.github.io/apm/) is the open-source command-line tool behind those installs. It manages skills, instructions, plugins, and MCP servers as project dependencies, so teammates can install the same versions. APM is harness-agnostic: its [supported tools](https://microsoft.github.io/apm/reference/targets-matrix/) include Cursor, Windsurf, Kiro, Antigravity, GitHub Copilot, Claude Code, Codex, and Gemini CLI.
+
+This extension is independently developed and is not part of the APM project.
 
 <img src="docs/images/package-browser.png" width="340" alt="The APM view listing catalog, installed, and update packages with search and filters">
 
-## What you can do
+## Highlights
 
-- **Find packages:** browse marketplaces, search and filter packages, and explore their contents and documentation.
-- **Manage installations:** install, update, or remove packages in your workspace or global user scope. Preview changes and choose specific versions.
-- **Keep packages current:** see installed packages and available updates together, with separate workspace and global views.
-- **Work with private repositories:** connect GitHub accounts or use securely stored, repository-scoped access tokens.
-- **Manage APM projects:** initialize projects, edit manifests and lockfiles with IntelliSense, hover help, and local validation, and run compilation, validation, and audits.
-- **Explore more workflows:** inspect dependencies, export SBOMs, manage executable trust, check marketplace health, and discover MCP servers.
+- **Get the APM CLI ready:** install or upgrade it from the extension, or point the extension to an existing executable.
+- **Browse and inspect packages:** search and filter marketplace catalogs, then explore package contents and documentation.
+- **Install with confidence:** preview changes, select versions, and install packages to a workspace or global user scope. Update or remove them from the same interface.
+- **See what needs updating:** view installed packages and available updates, separately for workspace and global scopes.
+- **Manage APM projects:** initialize projects, edit `apm.yml` and lockfiles with IntelliSense and local validation, and run project validation, compilation, and audits.
+- **Manage sources and access:** configure user and project marketplaces, connect to private repositories, and manage MCP servers.
+- **Use security and dependency tools:** inspect dependencies, export SBOMs, manage executable trust, and check marketplace health.
 
 ## Work your way
 
@@ -34,29 +37,30 @@ See [Commands](docs/commands.md) and [Settings](docs/settings.md) for the full l
 
 ## Get started
 
-1. Install the extension and open a trusted workspace.
-2. Select the **APM** icon in the Activity Bar.
-3. If the view reports that the APM CLI is not available, choose **Install APM CLI**, or set `apm.executablePath` to an existing executable.
-4. Browse the catalog. To add a user or project marketplace, choose **Add marketplace** in the view or run **APM: Manage Marketplaces**.
-5. Select a package and choose **Install**, then pick a workspace or global destination and confirm.
+In your editor's **Extensions** view, search for **APM - Agent Package Manager** and choose **Install**. If you have a VSIX package, choose **Extensions: Install from VSIX...** instead.
 
-For workspace installations, initialize the project first with **Initialize APM project** in the view or **APM: Initialize Project** if it has no APM manifest.
+1. Open a trusted workspace and select the **APM** icon in the Activity Bar.
+2. If the APM CLI is unavailable, choose **Install APM CLI**. To upgrade it, run **APM: Install or Upgrade CLI**; to use an existing executable, set `apm.executablePath`.
+3. Browse the catalog. To add a user or project marketplace, choose **Add marketplace** in the view or run **APM: Manage Marketplaces**.
+4. Select a package and choose **Install**, then pick a workspace or global destination and confirm.
+
+To install into a workspace that has no `apm.yml`, first choose **Initialize APM project** in the view or run **APM: Initialize Project**.
 
 See [Getting started](docs/getting-started.md) for a detailed walkthrough.
 
-## Private repositories
+## Access to private marketplaces and packages
 
-Run **APM: Sign in to GitHub** or **APM: Manage Repository Accounts** to connect an account or add a token. Grant organization SSO access if your repository requires it.
+An [APM marketplace](docs/marketplaces.md) is a catalog of packages. A Git repository can host the catalog, the packages it lists, or both. For example, a public catalog can list a skill from a private repository: anyone can browse the listing, but installing the skill requires read access to that repository.
 
-Tokens are stored in VS Code SecretStorage, not project files or settings. Background refresh never prompts you to sign in. Operations that need conflicting repository credentials may be blocked by APM's authentication limitations. See [Private repositories](docs/private-repositories.md).
+Run **APM: Sign in to GitHub** to connect a GitHub account, or **APM: Manage Repository Accounts** to choose an account or token for a specific repository. The extension stores repository tokens in your editor's secret storage, not in settings or project files. Background refresh never prompts you to sign in. See [Private repositories](docs/private-repositories.md) for SSO requirements and limits on installs that need different credentials.
 
 ## Requirements
 
-- **VS Code 1.96 or later**, running on desktop or through Remote Development (SSH, WSL, or dev containers).
-- **APM CLI**, installed on the host where the extension runs. The extension targets APM 0.39.2 and checks command compatibility.
+- **A compatible desktop editor:** VS Code 1.96 or later, or a fork that supports the same extension API. For remote workspaces (SSH, WSL, or dev containers), the extension runs on the remote host.
+- **APM CLI** must be available on the host where the extension runs. Install or upgrade it from the extension, or configure an existing executable with `apm.executablePath`. The extension targets APM 0.39.2 and checks command compatibility.
 - **Workspace Trust** before running APM or reading package sources.
 
-Browser-only VS Code and virtual workspaces are not supported. Package changes require confirmation; APM handles package resolution and installation.
+Browser-only editors and virtual workspaces are not supported. Package changes require confirmation; APM handles package resolution and installation.
 
 ## Learn more
 
