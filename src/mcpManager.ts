@@ -18,6 +18,7 @@ export interface McpHost {
   supports(scope: Scope, flags: string[]): Promise<boolean>;
   /** Runs one serialized APM mutation, asking for server values APM requests, then refreshes. */
   execute(scope: Scope, title: string, args: string[]): Promise<ExecutionResult>;
+  restore(scope: Scope): Promise<void>;
   showResult(title: string, text: string): Promise<void>;
   /** Explicit registry lookup (`apm mcp show`) opened as a read-only report. */
   details(scope: Scope, name: string): Promise<void>;
@@ -30,6 +31,11 @@ export interface McpHost {
 type Kind = 'registry' | 'stdio' | 'remote';
 
 const output = (result: ExecutionResult) => redact(`Exit code: ${result.exitCode}\n${result.stdout}\n${result.stderr}`);
+const registryVersionError = (value: string) => {
+  const version = value.trim();
+  return version && !/^[A-Za-z0-9][A-Za-z0-9._+-]{0,255}$/.test(version)
+    ? 'Enter a registry version without spaces, leading flags, or path characters.' : undefined;
+};
 
 function capturedResult(error: unknown): ExecutionResult | undefined {
   if (!error || typeof error !== 'object' || !('result' in error)) return undefined;
@@ -48,7 +54,7 @@ export class McpManager {
     if (!vscode.workspace.isTrusted) throw new Error('Trust this workspace before managing MCP servers.');
     switch (action) {
       case 'add': await this.add(scope); break;
-      case 'install': await this.install(this.scope(scope)); break;
+      case 'install': await this.host.restore({ ...this.scope(scope) }); break;
       case 'remove': await this.remove(this.scope(scope), this.required(name)); break;
       case 'reveal': await this.reveal(this.scope(scope), this.required(name)); break;
       case 'details': await this.host.details(this.scope(scope), this.required(name)); break;
@@ -106,7 +112,7 @@ export class McpManager {
       { label: 'Remote server (HTTP)', detail: 'Connect to a server URL.', server: 'remote' }
     ], { title: `Add MCP server to ${where}`, placeHolder: 'Choose the kind of server' });
     if (!kind) return;
-    const step = (index: number) => `Add MCP server to ${where} (${index}/${kind.server === 'registry' ? 1 : kind.server === 'stdio' ? 2 : 3})`;
+    const step = (index: number) => `Add MCP server to ${where} (${index}/${kind.server === 'remote' ? 3 : 2})`;
     const name = await vscode.window.showInputBox({
       title: step(1), ignoreFocusOut: true,
       prompt: kind.server === 'registry' ? 'Exact MCP registry name. Use Browse registry to find it.' : 'Server name used in agent configurations',
@@ -118,25 +124,30 @@ export class McpManager {
     const args = ['install', '--mcp', server];
     const serverInput = (prompt: string, placeHolder: string, validateInput: (value: string) => string | undefined) =>
       vscode.window.showInputBox({ title: step(2), ignoreFocusOut: true, prompt, placeHolder, validateInput });
-    if (kind.server === 'stdio') {
+    if (kind.server === 'registry') {
+      const version = await serverInput('Registry version (optional). Leave empty for the latest version.', '1.2.3', registryVersionError);
+      if (version === undefined) return;
+      const error = registryVersionError(version);
+      if (error) throw new Error(error);
+      if (version.trim()) args.push('--mcp-version', version.trim());
+      if (scope.kind === 'global') args.push('--global');
+    } else if (kind.server === 'stdio') {
       const line = await serverInput('Command that starts the server. APM saves it in apm.yml; do not include secrets.',
         'npx -y @modelcontextprotocol/server-fetch', validateCommandLine);
       if (line === undefined) return;
       args.push('--transport', 'stdio', ...(scope.kind === 'global' ? ['--global'] : []), '--', ...parseCommandLine(line));
     } else {
-      if (kind.server === 'remote') {
-        const url = await serverInput('Server URL. Add authentication headers to apm.yml, not the URL.',
-          'https://example.com/mcp', validateServerUrl);
-        if (url === undefined) return;
-        const transport = await vscode.window.showQuickPick([
-          { label: 'Detect automatically', transport: '' },
-          { label: 'Streamable HTTP', description: 'streamable-http', transport: 'streamable-http' },
-          { label: 'HTTP', description: 'http', transport: 'http' },
-          { label: 'Server-sent events', description: 'sse', transport: 'sse' }
-        ], { title: step(3), placeHolder: 'Choose the transport' });
-        if (!transport) return;
-        args.push('--url', url.trim(), ...(transport.transport ? ['--transport', transport.transport] : []));
-      }
+      const url = await serverInput('Server URL. Add authentication headers to apm.yml, not the URL.',
+        'https://example.com/mcp', validateServerUrl);
+      if (url === undefined) return;
+      const transport = await vscode.window.showQuickPick([
+        { label: 'Detect automatically', transport: '' },
+        { label: 'Streamable HTTP', description: 'streamable-http', transport: 'streamable-http' },
+        { label: 'HTTP', description: 'http', transport: 'http' },
+        { label: 'Server-sent events', description: 'sse', transport: 'sse' }
+      ], { title: step(3), placeHolder: 'Choose the transport' });
+      if (!transport) return;
+      args.push('--url', url.trim(), ...(transport.transport ? ['--transport', transport.transport] : []));
       if (scope.kind === 'global') args.push('--global');
     }
     const separator = args.indexOf('--');
@@ -154,19 +165,6 @@ export class McpManager {
     void vscode.window.showInformationMessage(`Added MCP server "${server}" to ${where}.`);
   }
 
-  private async install(scope: Scope) {
-    const where = this.where(scope);
-    await this.manifest(scope);
-    const install = `apm install${scope.kind === 'global' ? ' --global' : ''}`;
-    const answer = await vscode.window.showWarningMessage(
-      `Install the dependencies declared in ${where}? Host: ${this.host.hostLabel()}. ${install} updates your agent configurations to match the declared MCP servers and may also install other declared dependencies.`, 'Install');
-    if (answer !== 'Install') return;
-    this.assertOpen(scope);
-    const result = await this.executeAndReport(scope, 'Installing declared dependencies', ['install', ...(scope.kind === 'global' ? ['--global'] : [])], `MCP server installation: ${scope.label}`);
-    if (result.exitCode !== 0) throw new Error(`${install} failed. Review the result document.`);
-    void vscode.window.showInformationMessage(`Installed the dependencies declared in ${where}.`);
-  }
-
   private async remove(scope: Scope, name: string) {
     const where = this.where(scope);
     if (!declaredMcpServers(await this.manifest(scope)).some(server => server.name === name)) {
@@ -174,7 +172,7 @@ export class McpManager {
     }
     const install = `apm install${scope.kind === 'global' ? ' --global' : ''}`;
     const answer = await vscode.window.showWarningMessage(
-      `Remove MCP server "${name}" from ${where}? Host: ${this.host.hostLabel()}. The extension then runs ${install} so APM removes it from your agent configurations; this may also install other declared dependencies.`, 'Remove');
+      `Remove MCP server "${name}" from ${where}? Host: ${this.host.hostLabel()}. The extension then runs ${install} so APM removes it from your agent configurations; this may also install other declared dependencies and execute trusted lifecycle scripts.`, 'Remove');
     if (answer !== 'Remove') return;
     const uri = vscode.Uri.file(projectManifestPath(scope.path));
     await this.host.serialize(async () => {

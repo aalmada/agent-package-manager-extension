@@ -63,6 +63,19 @@ test('project marketplace declarations are read without registering them', async
   } finally { await rm(root, { recursive: true, force: true }); }
 });
 
+test('project marketplace shorthand uses the normalized GITHUB_HOST origin', () => {
+  const previous = process.env.GITHUB_HOST;
+  process.env.GITHUB_HOST = ' HTTPS://Company.GHE.Com./ ';
+  try {
+    const [marketplace] = parseProjectMarketplaces(JSON.stringify({
+      marketplaces: [{ name: 'team', source: 'org/catalog' }]
+    }), '/home/example');
+    assert.equal(marketplace.source, 'https://company.ghe.com/org/catalog');
+  } finally {
+    if (previous === undefined) delete process.env.GITHUB_HOST; else process.env.GITHUB_HOST = previous;
+  }
+});
+
 test('Windows marketplace paths do not produce an empty host', () => {
   const manifest = JSON.stringify({ marketplaces: [
     { name: 'local', source: 'C:\\Users\\Public\\catalog' },

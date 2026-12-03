@@ -67,7 +67,25 @@ test('MCP rows report invalid manifests and missing files without throwing', () 
   assert.doesNotMatch(malformed, /hidden-value/);
   assert.match(describeMcpServers('demo', 'dependencies:\n  mcp: fetch\n', undefined).error ?? '', /must be a list/);
   assert.match(describeMcpServers('demo', 'dependencies:\n  mcp:\n    - command: npx\n', undefined).error ?? '', /needs a name/);
-  assert.deepEqual(describeMcpServers('demo', undefined, 'not: [valid'), { label: 'demo', manifest: false, servers: [] });
+  assert.match(describeMcpServers('demo', undefined, 'not: [valid').lockfileError ?? '', /invalid or has an unsupported/);
+});
+
+test('malformed or unsupported MCP lock state keeps declarations with unknown installation status', () => {
+  for (const lockfile of ['mcp_servers: [secret-value', '[]', 'lockfile_version: 99', 'lockfile_version: [1]', 'mcp_servers: wrong',
+    'mcp_servers: [good, 42]', 'mcp_target_servers: {copilot: wrong}', 'mcp_configs: []',
+    'mcp_config_provenance: {server: [42]}', 'deployments: invalid']) {
+    const group = describeMcpServers('demo', manifest, lockfile);
+    assert.match(group.lockfileError ?? '', /invalid or has an unsupported/);
+    assert.equal(group.error, undefined);
+    assert.deepEqual(group.servers.map(row => row.configured), [null, null, null, null]);
+    assert.doesNotMatch(JSON.stringify(group), /secret-value|secret-header/);
+  }
+  for (const version of ['1', '2', '3', '4']) {
+    assert.equal(describeMcpServers('demo', manifest, `lockfile_version: ${version}\nmcp_servers: [fetch]`).servers[1].configured, true);
+  }
+  const unreadable = describeMcpServers('demo', manifest, undefined, 'Permission denied');
+  assert.match(unreadable.lockfileError ?? '', /Permission denied/);
+  assert.equal(unreadable.servers[1].configured, null);
 });
 
 test('removing an MCP server preserves comments and the rest of the manifest', () => {
@@ -129,12 +147,14 @@ test('MCP inputs are tokenized and validated before reaching APM', () => {
 });
 
 test('MCP webview messages require a valid action, scope, and server name', () => {
-  assert.deepEqual(parseMessage({ type: 'mcp', action: 'remove', scope: 'project', name: 'io.github.example/server' }),
-    { type: 'mcp', action: 'remove', scope: 'project', name: 'io.github.example/server' });
+  assert.deepEqual(parseMessage({ type: 'mcp', action: 'remove', scope: 'project', name: 'io.github.example/server', projectKey: 'workspace:/project' }),
+    { type: 'mcp', action: 'remove', scope: 'project', name: 'io.github.example/server', projectKey: 'workspace:/project' });
   assert.deepEqual(parseMessage({ type: 'mcp', action: 'add' }), { type: 'mcp', action: 'add' });
   assert.deepEqual(parseMessage({ type: 'mcpServers' }), { type: 'mcpServers' });
   for (const message of [
     { type: 'mcp', action: 'run' },
+    { type: 'mcp', action: 'install', scope: 'project' },
+    { type: 'mcp', action: 'add', scope: 'project', projectKey: 123 },
     { type: 'mcp', action: 'remove', scope: 'project' },
     { type: 'mcp', action: 'reveal', scope: 'other', name: 'a' },
     { type: 'mcp', action: 'details', scope: 'global', name: '-rf' },

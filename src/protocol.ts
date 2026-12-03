@@ -69,13 +69,13 @@ export interface McpServerRow {
   dev?: boolean;
   /** Names of declared environment variables and headers. */
   settings?: string[];
-  /** Recorded in the lockfile by the last install. */
-  configured: boolean;
+  /** Recorded by the last install, or null when the lockfile cannot be read. */
+  configured: boolean | null;
   /** Agent runtimes APM configured the server for. */
   targets: string[];
   requiredBy?: string[];
 }
-export interface McpServerGroup { label: string; manifest: boolean; servers: McpServerRow[]; error?: string }
+export interface McpServerGroup { label: string; manifest: boolean; servers: McpServerRow[]; error?: string; lockfileError?: string }
 export interface McpConfig {
   global: McpServerGroup;
   /** Absent without a local workspace folder. */
@@ -129,10 +129,10 @@ export type Message =
   | { type: 'details'; id: string; scopeKey?: string }
   | { type: 'dependencyWhy'; id: string; scopeKey: string }
   | { type: 'packageAction'; action: PackageAction }
-  | { type: 'marketplace'; action: MarketplaceAction; scope?: MarketplaceScope; name?: string }
-  | { type: 'mcp'; action: McpAction; scope?: McpScope; name?: string }
+  | { type: 'marketplace'; action: MarketplaceAction; scope?: MarketplaceScope; name?: string; projectKey?: string }
+  | { type: 'mcp'; action: McpAction; scope?: McpScope; name?: string; projectKey?: string }
   | { type: 'external'; url: string }
-  | { type: 'workflow'; workflow: Workflow }
+  | { type: 'workflow'; workflow: Workflow; scopeKey?: string }
   | { type: 'navigate'; id: string }
   | { type: 'openTarget'; target: string };
 
@@ -157,24 +157,33 @@ export function parseMessage(value: unknown): Message {
     if (typeof value.id !== 'string' || (value.scopeKey !== undefined && typeof value.scopeKey !== 'string')) throw new Error('Invalid package details request.');
     return { type: 'details', id: value.id, ...(typeof value.scopeKey === 'string' ? { scopeKey: value.scopeKey } : {}) };
   }
-  if (value.type === 'workflow' && typeof value.workflow === 'string' && isWorkflow(value.workflow)) return { type: 'workflow', workflow: value.workflow };
+  if (value.type === 'workflow' && typeof value.workflow === 'string' && isWorkflow(value.workflow) &&
+    (value.scopeKey === undefined || typeof value.scopeKey === 'string')) {
+    return { type: 'workflow', workflow: value.workflow, ...(typeof value.scopeKey === 'string' ? { scopeKey: value.scopeKey } : {}) };
+  }
   const stringFields: Record<string, string> = { scope: 'key', filters: 'search', external: 'url', navigate: 'id', openTarget: 'target' };
   const field = stringFields[value.type];
   if (field && typeof value[field] === 'string') return { type: value.type, [field]: value[field] } as Message;
   if (value.type === 'marketplace' && marketplaceActions.includes(value.action as MarketplaceAction) &&
     (value.scope === undefined || value.scope === 'user' || value.scope === 'project') &&
+    (value.projectKey === undefined || typeof value.projectKey === 'string') &&
     (value.name === undefined || (typeof value.name === 'string' && /^[A-Za-z0-9._-]+$/.test(value.name)))) {
     if (value.action !== 'add' && value.action !== 'accounts' && (value.scope === undefined || value.name === undefined)) throw new Error('Invalid marketplace request.');
+    if ((value.scope === 'project' || value.action === 'copy') && !value.projectKey) throw new Error('Invalid marketplace project.');
     return { type: 'marketplace', action: value.action as MarketplaceAction,
-      ...(value.scope ? { scope: value.scope as MarketplaceScope } : {}), ...(typeof value.name === 'string' ? { name: value.name } : {}) };
+      ...(value.scope ? { scope: value.scope as MarketplaceScope } : {}), ...(typeof value.name === 'string' ? { name: value.name } : {}),
+      ...(typeof value.projectKey === 'string' ? { projectKey: value.projectKey } : {}) };
   }
   if (value.type === 'mcp' && mcpActions.includes(value.action as McpAction) &&
     (value.scope === undefined || value.scope === 'project' || value.scope === 'global') &&
+    (value.projectKey === undefined || typeof value.projectKey === 'string') &&
     (value.name === undefined || (typeof value.name === 'string' && value.name.length <= 256 && !value.name.startsWith('-') && /^\S+$/.test(value.name) && !hasControlCharacters(value.name)))) {
     const targeted = value.action === 'remove' || value.action === 'reveal' || value.action === 'details';
     if (targeted && (value.scope === undefined || value.name === undefined)) throw new Error('Invalid MCP server request.');
+    if (value.scope === 'project' && !value.projectKey) throw new Error('Invalid MCP server project.');
     return { type: 'mcp', action: value.action as McpAction,
-      ...(value.scope ? { scope: value.scope as McpScope } : {}), ...(typeof value.name === 'string' ? { name: value.name } : {}) };
+      ...(value.scope ? { scope: value.scope as McpScope } : {}), ...(typeof value.name === 'string' ? { name: value.name } : {}),
+      ...(typeof value.projectKey === 'string' ? { projectKey: value.projectKey } : {}) };
   }
   if (value.type === 'packageAction' && packageActions.includes(value.action as PackageAction)) return { type: 'packageAction', action: value.action as PackageAction };
   throw new Error('Unknown or malformed webview request.');

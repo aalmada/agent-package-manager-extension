@@ -21,7 +21,7 @@ Open the **Marketplaces** section from any of these places:
 
 When APM has no user marketplaces, the extension attempts to register the default `netfabric/intelligentium` marketplace on GitHub.com as `intelligentium` during its first trusted synchronization, unless it finds a saved retired marketplace setting or a previous synchronization record. It uses GitHub.com even when `GITHUB_HOST` is set. If registration fails, a full refresh, successful CLI setup, or a new session retries it. Once the registry has been seeded or an existing marketplace was found, the extension does not re-add the default if you remove it.
 
-The project group uses the selected workspace folder, or the first workspace folder while the global scope is selected. Changes require a trusted workspace.
+The project group uses the selected workspace folder, or the first workspace folder while the global scope is selected. In a multi-root workspace, use **Workspace folder** on this page to switch projects. Changing folders refreshes package and marketplace data and may use the network. Changes require a trusted workspace.
 
 ![Project and user marketplaces with compact action buttons](images/marketplaces.png)
 
@@ -81,6 +81,8 @@ Each supported repository row shows its provider and repository. Choose **Check 
 - `marketplace.json` URLs do not take a ref.
 - Project marketplaces must use an absolute or `~/` local path; APM rejects relative paths in `apm.yml`. For user marketplaces, a relative path is resolved against the project's workspace folder.
 - Do not put credentials in URLs; SSH usernames are allowed. Use [private repository authentication](private-repositories.md) instead.
+
+Package details follow APM's routing for hostless plugin sources in a catalog: `owner/repo` naming the catalog's own repository uses the catalog's host, and any other `owner/repo` uses `GITHUB_HOST` (GitHub.com when unset). Explicit hosts are kept. Approve a custom host before its details can load.
 
 For Remote Development, Git credentials and local marketplace paths must be available on the remote host.
 

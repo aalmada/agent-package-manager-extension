@@ -58,6 +58,7 @@ const theme = `:root {
 }`;
 
 const workspace: Scope = { kind: 'workspace', label: 'contoso-web', path: '/projects/contoso-web' };
+const secondWorkspace: Scope = { kind: 'workspace', label: 'contoso-api', path: '/projects/contoso-api' };
 const global: Scope = { kind: 'global', label: 'Global (user)', path: '/home/user/.apm' };
 const marketplaces = [
   { name: 'contoso-agents', source: 'contoso/agent-plugins' },
@@ -172,12 +173,12 @@ const shots: Shot[] = [
   { file: 'package-browser.png', width: 340, height: 820, state: browserState(), saved: { sizes: { catalog: 185, installed: 140, updates: 55 } } },
   { file: 'package-browser-window.png', width: 1100, height: 560, state: browserState({ mode: 'gallery', gallery: true, browserSearch: '' }) },
   { file: 'marketplaces.png', width: 1100, height: 650, saved: { gallerySection: 'marketplaces' },
-    state: browserState({ mode: 'gallery', gallery: true, browserSearch: '', marketplaceConfig: {
+    state: browserState({ mode: 'gallery', gallery: true, browserSearch: '', scopes: [workspace, secondWorkspace, global], marketplaceConfig: {
       user: [marketplaceRows[0], { ...marketplaceRows[1], shadowed: true }],
       project: { label: workspace.label, manifest: true, entries: [{ ...marketplaceRows[1], ref: 'stable' }] }
     } }) },
   { file: 'mcp-servers.png', width: 1100, height: 650, saved: { gallerySection: 'mcp' },
-    state: browserState({ mode: 'gallery', gallery: true, browserSearch: '', mcpConfig: {
+    state: browserState({ mode: 'gallery', gallery: true, browserSearch: '', scopes: [workspace, secondWorkspace, global], mcpConfig: {
       project: { label: workspace.label, manifest: true, servers: [
         { name: 'io.github.github/github-mcp-server', origin: 'registry', configured: true, targets: ['claude', 'copilot'] },
         { name: 'fetch', origin: 'selfDefined', transport: 'stdio', detail: 'npx -y @modelcontextprotocol/server-fetch', configured: true, targets: ['copilot'] },

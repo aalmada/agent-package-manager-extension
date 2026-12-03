@@ -991,7 +991,61 @@ test('plugin page buttons run package actions and show results in place', async 
   page.update();
   const labels = [...page.document.querySelectorAll('.toolbar button')].map(b => b.textContent);
   assert.deepEqual(labels.slice(0, 2), ['Install', 'Install version…']);
+  click('Install as dev…');
+  assert.equal(JSON.stringify(page.messages.at(-1)), '{"type":"packageAction","action":"installDev"}');
   assert.equal(labels.includes('Audit'), false);
+});
+
+test('package detail actions show descriptive tooltips on hover and keyboard focus', () => {
+  const page = browser();
+  try {
+    const tooltip = page.document.querySelector<HTMLElement>('#apm-webview-tooltip')!;
+    const check = (button: HTMLButtonElement, description: RegExp) => {
+      button.dispatchEvent(new page.dom.window.MouseEvent('mouseenter'));
+      assert.equal(tooltip.hidden, false);
+      assert.match(tooltip.textContent ?? '', description);
+      assert.equal(button.getAttribute('aria-describedby'), tooltip.id);
+      button.dispatchEvent(new page.dom.window.MouseEvent('mouseleave'));
+      assert.equal(tooltip.hidden, true);
+      assert.equal(button.hasAttribute('aria-describedby'), false);
+    };
+    for (const gallery of [false, true]) {
+      Object.assign(page.state, { mode: 'details', gallery, item: page.state.catalog[1], actionResult: undefined });
+      page.update();
+      for (const [action, description] of [
+        ['install', /destination.*confirm/i], ['installWithOptions', /version or ref/i],
+        ['previewInstall', /without changing files/i], ['previewWithOptions', /version or ref.*preview/i],
+        ['installDev', /preview or install.*development dependency/i]
+      ] as const) {
+        check(page.document.querySelector<HTMLButtonElement>(`#package-action-${action}`)!, description);
+      }
+      const dev = page.document.querySelector<HTMLButtonElement>('#package-action-installDev')!;
+      dev.focus();
+      assert.equal(tooltip.hidden, false);
+      assert.equal(dev.getAttribute('aria-describedby'), tooltip.id);
+      dev.blur();
+      assert.equal(tooltip.hidden, true);
+    }
+
+    const installed = { ...page.state.installed[0], scope: page.state.scopes[0] };
+    Object.assign(page.state, { item: installed, installed: [installed], actionResult: {
+      action: 'previewInstall', title: 'Preview install', status: 'success', command: 'apm install --dry-run', preview: true
+    } });
+    page.update();
+    for (const [action, description] of [
+      ['update', /current scope.*confirmation/i], ['previewUpdate', /without changing files/i],
+      ['uninstall', /current scope.*confirmation/i], ['audit', /security findings/i], ['applyPreview', /confirm.*preview/i]
+    ] as const) {
+      check(page.document.querySelector<HTMLButtonElement>(`#package-action-${action}`)!, description);
+    }
+    for (const [label, description] of [
+      ['Explain dependency', /why this package is required/i],
+      ['View workspace dependencies', /all installed dependencies in this scope/i]
+    ] as const) {
+      const button = [...page.document.querySelectorAll<HTMLButtonElement>('.toolbar button')].find(node => node.textContent === label)!;
+      check(button, description);
+    }
+  } finally { page.dom.window.close(); }
 });
 
 test('package browser manages project and user marketplaces in one section', () => {
@@ -1038,7 +1092,7 @@ test('package browser manages project and user marketplaces in one section', () 
       ['Add authentication for team', 'auth'], ['Check repository access for team', 'checkAccess'], ['Remove team', 'remove']
     ]) {
       findAction('marketplace-project-team', label)!.click();
-      assert.equal(JSON.stringify(page.messages.at(-1)), JSON.stringify({ type: 'marketplace', action, scope: 'project', name: 'team' }));
+      assert.equal(JSON.stringify(page.messages.at(-1)), JSON.stringify({ type: 'marketplace', action, scope: 'project', name: 'team', projectKey: 'workspace:/project' }));
     }
     const check = findAction('marketplace-project-team', 'Check repository access for team')!;
     check.focus();
@@ -1063,9 +1117,9 @@ test('package browser manages project and user marketplaces in one section', () 
     assert.equal(tooltip.textContent, blockedCopy.title);
     assert.ok(!findAction('marketplace-user-json', 'Change the ref of json'), 'marketplace.json URLs have no ref');
     findAction('marketplace-user-team', 'Copy team to project')!.click();
-    assert.equal(JSON.stringify(page.messages.at(-1)), JSON.stringify({ type: 'marketplace', action: 'copy', scope: 'user', name: 'team' }));
+    assert.equal(JSON.stringify(page.messages.at(-1)), JSON.stringify({ type: 'marketplace', action: 'copy', scope: 'user', name: 'team', projectKey: 'workspace:/project' }));
     document.querySelector<HTMLButtonElement>('#marketplace-add-project')!.click();
-    assert.equal(JSON.stringify(page.messages.at(-1)), JSON.stringify({ type: 'marketplace', action: 'add', scope: 'project' }));
+    assert.equal(JSON.stringify(page.messages.at(-1)), JSON.stringify({ type: 'marketplace', action: 'add', scope: 'project', projectKey: 'workspace:/project' }));
     document.querySelector<HTMLButtonElement>('#marketplace-add')!.click();
     assert.equal(JSON.stringify(page.messages.at(-1)), JSON.stringify({ type: 'marketplace', action: 'add' }));
 
@@ -1073,6 +1127,8 @@ test('package browser manages project and user marketplaces in one section', () 
     page.update();
     assert.equal(document.querySelector('#marketplace-add-project'), null);
     assert.match(document.querySelector('.marketplace-group')!.textContent!, /has no apm\.yml yet/);
+    [...document.querySelectorAll<HTMLButtonElement>('.marketplace-group button')].find(button => button.textContent === 'Initialize APM project')!.click();
+    assert.equal(JSON.stringify(page.messages.at(-1)), JSON.stringify({ type: 'workflow', workflow: 'initialize', scopeKey: 'workspace:/project' }));
     assert.ok(document.querySelector<HTMLButtonElement>('#marketplace-add')!.disabled === false);
   } finally { page.dom.window.close(); }
 });
@@ -1113,22 +1169,39 @@ test('package browser manages project and global MCP servers without showing set
       ['Show registry details for io.github.example/server', 'details'], ['Show io.github.example/server in apm.yml', 'reveal'], ['Remove io.github.example/server', 'remove']
     ]) {
       actions('io.github.example/server').find(node => node.getAttribute('aria-label') === label)!.click();
-      assert.equal(JSON.stringify(page.messages.at(-1)), JSON.stringify({ type: 'mcp', action, scope: 'project', name: 'io.github.example/server' }));
+      assert.equal(JSON.stringify(page.messages.at(-1)), JSON.stringify({ type: 'mcp', action, scope: 'project', name: 'io.github.example/server', projectKey: 'workspace:/project' }));
     }
     for (const [id, message] of [
       ['mcp-add', { type: 'mcp', action: 'add' }], ['mcp-browse', { type: 'mcp', action: 'browse' }], ['mcp-registry', { type: 'mcp', action: 'registry' }],
-      ['mcp-add-project', { type: 'mcp', action: 'add', scope: 'project' }], ['mcp-add-global', { type: 'mcp', action: 'add', scope: 'global' }],
-      ['mcp-install-project', { type: 'mcp', action: 'install', scope: 'project' }]
+      ['mcp-add-project', { type: 'mcp', action: 'add', scope: 'project', projectKey: 'workspace:/project' }], ['mcp-add-global', { type: 'mcp', action: 'add', scope: 'global' }],
+      ['mcp-install-project', { type: 'mcp', action: 'install', scope: 'project', projectKey: 'workspace:/project' }]
     ] as const) {
       document.querySelector<HTMLButtonElement>(`#${id}`)!.click();
       assert.equal(JSON.stringify(page.messages.at(-1)), JSON.stringify(message), id);
     }
     assert.match(document.querySelector('#mcp-group-global')!.parentElement!.textContent!, /No global MCP servers/);
-    assert.equal(document.querySelector('#mcp-install-global'), null, 'Install needs a declared server');
+    assert.equal(document.querySelector('#mcp-install-global'), null, 'Install needs a manifest');
+
+    page.state.mcpConfig = { ...page.state.mcpConfig!, global: { label: 'Global (user)', manifest: true, servers: [] } };
+    page.update();
+    assert.ok(document.querySelector('#mcp-install-global'), 'Install stays available after the last server disappears');
 
     page.state.mcpConfig = { ...page.state.mcpConfig!, global: { label: 'Global (user)', manifest: true, servers: [{ name: 'edited', origin: 'selfDefined', configured: true, targets: ['copilot'] }] } };
     page.update();
     assert.ok(document.querySelector('#mcp-install-global'), 'Install stays available so edited declarations can be reapplied');
+
+    page.state.mcpConfig = { global: { label: 'Global (user)', manifest: true, lockfileError: 'The lockfile is invalid.', servers: [
+      { name: 'unknown', origin: 'selfDefined', configured: null, targets: [] }
+    ] } };
+    page.update();
+    assert.match(document.querySelector('#mcp-global-unknown')!.textContent!, /Status unknown/);
+    assert.doesNotMatch(document.querySelector('#mcp-global-unknown')!.textContent!, /Not installed/);
+    assert.match(document.querySelector('#mcp-group-global')!.parentElement!.textContent!, /apm\.lock\.yaml: The lockfile is invalid/);
+    assert.ok(document.querySelector('#mcp-global-unknown .marketplace-actions button'));
+
+    page.state.mcpConfig = { global: { label: 'Global (user)', manifest: true, servers: [], error: 'bad yaml', lockfileError: 'bad lockfile' } };
+    page.update();
+    assert.match(document.querySelector('#mcp-group-global')!.parentElement!.textContent!, /Could not read apm\.yml: bad yaml.*apm\.lock\.yaml: bad lockfile/);
 
     page.state.mcpConfig = { global: { label: 'Global (user)', manifest: true, servers: [], error: 'bad yaml' }, project: { label: 'project', manifest: false, servers: [] } };
     page.update();
@@ -1138,6 +1211,38 @@ test('package browser manages project and global MCP servers without showing set
     assert.match(document.querySelector('#mcp-group-global')!.parentElement!.textContent!, /Could not read apm\.yml: bad yaml/);
     page.state.busy = true; page.update();
     assert.ok(document.querySelector<HTMLButtonElement>('#mcp-add')!.disabled);
+  } finally { page.dom.window.close(); }
+});
+
+test('management pages expose workspace selection without changing header add destinations', () => {
+  const page = browser();
+  try {
+    page.state.mode = 'gallery'; page.state.gallery = true;
+    page.state.scopes = [
+      { kind: 'workspace', label: 'project', path: '/project' },
+      { kind: 'workspace', label: 'project', path: '/other' },
+      { kind: 'global', label: 'Global (user)', path: '/user/.apm' }
+    ];
+    page.state.scopeKey = 'global:/user/.apm'; page.state.browserSearch = '@scope:global';
+    page.state.marketplaceConfig = { user: [], project: { label: 'project', manifest: true, entries: [] } };
+    page.state.mcpConfig = { global: { label: 'Global (user)', manifest: false, servers: [] }, project: { label: 'project', manifest: true, servers: [] } };
+    page.update();
+    for (const section of ['marketplaces', 'mcp'] as const) {
+      page.dom.window.dispatchEvent(new page.dom.window.MessageEvent('message', { data: { type: 'showSection', section } }));
+      const select = page.document.querySelector<HTMLSelectElement>('#gallery-workspace')!;
+      assert.ok(select.closest('label')?.textContent?.includes('Workspace folder'));
+      assert.equal(select.value, 'workspace:/project');
+      assert.deepEqual([...select.options].map(option => option.textContent), ['project (/project)', 'project (/other)']);
+      select.value = 'workspace:/other';
+      select.dispatchEvent(new page.dom.window.Event('change'));
+      assert.equal(JSON.stringify(page.messages.at(-1)), JSON.stringify({ type: 'scope', key: 'workspace:/other' }));
+      page.document.querySelector<HTMLButtonElement>(section === 'mcp' ? '#mcp-add' : '#marketplace-add')!.click();
+      assert.equal(JSON.stringify(page.messages.at(-1)), JSON.stringify({ type: section === 'mcp' ? 'mcp' : 'marketplace', action: 'add' }));
+    }
+    page.state.busy = true; page.update();
+    assert.ok(page.document.querySelector<HTMLSelectElement>('#gallery-workspace')!.disabled);
+    page.state.busy = false; page.state.mcpConfig = undefined; page.update();
+    assert.match(page.document.body.textContent!, /Could not load MCP servers/);
   } finally { page.dom.window.close(); }
 });
 

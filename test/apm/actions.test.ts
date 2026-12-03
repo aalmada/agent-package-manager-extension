@@ -173,6 +173,7 @@ test('long output keeps its tail', () => {
 
 test('package action messages are validated', () => {
   assert.deepEqual(parseMessage({ type: 'packageAction', action: 'audit' }), { type: 'packageAction', action: 'audit' });
+  assert.deepEqual(parseMessage({ type: 'packageAction', action: 'installDev' }), { type: 'packageAction', action: 'installDev' });
   assert.throws(() => parseMessage({ type: 'packageAction', action: 'rm -rf' }));
   assert.throws(() => parseMessage({ type: 'packageAction' }));
 });

@@ -49,6 +49,8 @@ Grant organization SSO access where your organization requires it.
 
 Approve a host before adding credentials for it: choose **Approve repository host**, enter its HTTPS origin without a path, and choose its provider (`github`, `gitlab`, or `azure`). Existing SSH aliases are not treated as HTTPS API hosts.
 
+For GitHub Enterprise Cloud, approve the repository origin (`https://company.ghe.com`); the extension uses its corresponding `https://api.company.ghe.com` API.
+
 Choose **Manage approved hosts** in **APM: Manage Repository Accounts** or under **Repository accounts** on the Marketplaces page to review hosts and revoke a custom approval. Built-in hosts cannot be revoked. Revoking prevents the extension from using credentials on that host but retains its saved bindings and tokens; approving the same host and provider again makes them available. Remove repository authentication before revoking if you also want to delete its saved token. This does not change APM's own Git or SSH authentication.
 
 Other Git hosts keep working through the CLI and SSH, but the extension cannot browse their remote contents.
@@ -78,6 +80,7 @@ APM does not provide enforceable per-repository credential routing across its wh
 
 - One GitHub account can cover multiple declared repositories.
 - Resolver operations with saved bindings outside their known repository context, mixed origins, or unsupported credential types are blocked conservatively.
+- If a marketplace package's remote repository cannot be verified, the extension does not inject a managed credential. Approve its repository host or use repository-aware Git or SSH authentication.
 - Mixed-account installs, updates, and transitive dependency resolution need upstream APM support. A newer APM version number alone does not remove this limitation.
 - Extension-managed GitHub credentials require APM 0.39.2 or newer. The extension enables APM's strict-host credential mode and requires the repository origin to match `GITHUB_HOST` (or `github.com` when unset).
 - APM's strict mode distinguishes hostnames, not ports. If different HTTPS ports on one hostname have different trust boundaries, use repository-aware Git or SSH authentication instead of extension-managed CLI credentials.

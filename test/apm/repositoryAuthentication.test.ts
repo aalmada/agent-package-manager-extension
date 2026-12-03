@@ -727,6 +727,22 @@ test('private enterprise metadata uses a repository-specific account without cha
   assert.equal(host.auth.generation, generation);
 });
 
+test('enterprise cloud credentials are routed only to the approved tenant API', async () => {
+  const host = harness();
+  host.state.picks.push('Approve repository host', 'github');
+  host.state.inputs.push('https://company.ghe.com');
+  await host.auth.manage();
+  host.state.enterprise = 'https://company.ghe.com';
+  host.state.respond = (_url, headers) => new Response('private', { status: headers.has('Authorization') ? 200 : 404 });
+  const response = await host.auth.fetch('https://api.company.ghe.com/repos/org/a/contents/apm.yml');
+  assert.equal(await response.text(), 'private');
+  assert.ok(host.requests.every(request => request.url.startsWith('https://api.company.ghe.com/repos/org/a')));
+  assert.equal(host.requests.at(-1)?.headers.get('Authorization'), 'Bearer token-one');
+  const count = host.requests.length;
+  await assert.rejects(host.auth.fetch('https://api.other.ghe.com/repos/org/a/contents/apm.yml'), /approved repository/);
+  assert.equal(host.requests.length, count);
+});
+
 test('repository PATs stay in SecretStorage, expire explicitly, and are deleted only by native management', async () => {
   const host = harness();
   const repository: Repository = { provider: 'gitlab', origin: 'https://gitlab.com', path: 'group/repo' };

@@ -293,6 +293,37 @@ test('all plugins from one project marketplace contribute their repository crede
   });
 });
 
+test('packed URL and inferred marketplace sources participate in mixed-account checks', async () => {
+  await fixture(async home => {
+    const cache = join(home, '.apm', 'cache', 'marketplace');
+    await mkdir(cache, { recursive: true });
+    for (const source of [
+      { type: 'url', url: 'https://github.com/other/plugin', path: 'plugins/tool' },
+      { repo: 'other/plugin', subdir: 'plugins/tool' }
+    ]) {
+      await writeFile(join(cache, 'first.json'), JSON.stringify({ plugins: [{ name: 'plugin', source }] }));
+      const mixed = authentication([credential('team/repo-a', 'catalog-token'), credential('other/plugin', 'plugin-token')], []);
+      await assert.rejects(cliEnvironment(mixed.auth, ['install', 'plugin@first'], home, home),
+        /Different credentials.*team\/repo-a.*other\/plugin/);
+      assert.deepEqual(mixed.calls[0], [repository('team/repo-a'), repository('other/plugin')]);
+    }
+  });
+});
+
+test('an unverified remote marketplace source never receives a managed resolver credential', async () => {
+  await fixture(async home => {
+    const cache = join(home, '.apm', 'cache', 'marketplace');
+    await mkdir(cache, { recursive: true });
+    await writeFile(join(cache, 'first.json'), JSON.stringify({
+      plugins: [{ name: 'plugin', source: { type: 'url', url: 'https://unapproved.example/org/plugin' } }]
+    }));
+    const managed = authentication([credential('team/repo-a', 'catalog-token')], []);
+    await assert.rejects(cliEnvironment(managed.auth, ['install', 'plugin@first'], home, home), /repository could not be verified/);
+    const unmanaged = authentication();
+    assert.deepEqual(await cliEnvironment(unmanaged.auth, ['install', 'plugin@first'], home, home), {});
+  });
+});
+
 test('global installs ignore project declarations when collecting marketplace credentials', async () => {
   await fixture(async home => {
     await writeFile(join(home, 'apm.yml'), 'marketplaces: [\n');

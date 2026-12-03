@@ -6,6 +6,7 @@ import type { RepositoryHost } from '../../src/auth/repositories';
 
 const hosts: readonly RepositoryHost[] = [
   { origin: 'https://code.example.com', provider: 'github' },
+  { origin: 'https://company.ghe.com', provider: 'github' },
   { origin: 'https://git.example.com', provider: 'gitlab' },
   { origin: 'https://team.visualstudio.com', provider: 'azure' }
 ];
@@ -31,6 +32,7 @@ function listing(provider: RemoteSource['repository']['provider'], paths: string
 
 for (const [label, location, origin, provider] of [
   ['GitHub.com', 'https://github.com/org/project', 'https://api.github.com', 'github'],
+  ['GitHub Enterprise Cloud', 'https://company.ghe.com/org/project', 'https://api.company.ghe.com', 'github'],
   ['GitHub Enterprise', 'https://code.example.com/org/project', 'https://code.example.com', 'github'],
   ['GitLab', 'https://gitlab.com/group/subgroup/project', 'https://gitlab.com', 'gitlab'],
   ['Azure DevOps', 'https://dev.azure.com/org/project/_git/repo', 'https://dev.azure.com', 'azure']
@@ -51,7 +53,7 @@ for (const [label, location, origin, provider] of [
       assert.equal(new Headers(init?.headers).get('authorization'), null);
       const file = filePath(url, provider);
       if (provider === 'github') {
-        assert.ok(url.pathname.startsWith(label === 'GitHub.com' ? '/repos/' : '/api/v3/repos/'));
+        assert.ok(url.pathname.startsWith(label === 'GitHub Enterprise' ? '/api/v3/repos/' : '/repos/'));
         if (file) {
           assert.equal(url.searchParams.get('ref'), 'a'.repeat(40));
           assert.equal(new Headers(init?.headers).get('accept'), 'application/vnd.github.raw+json');
@@ -116,6 +118,96 @@ test('relative plugin paths inherit repository and marketplace refs, while exter
   assert.equal(source('https://team.visualstudio.com/project/_git/repo').repository.provider, 'azure');
   assert.equal(remoteSource('plugins/demo', { ...marketplace, source: 'org/catalog', host: 'code.example.com' }, hosts)?.repository.origin,
     'https://code.example.com');
+});
+
+test('packed URL and inferred marketplace sources resolve their actual repositories', () => {
+  const url = remoteSource({ type: 'url', url: 'https://github.com/other/plugin', path: 'plugins/tool' }, marketplace);
+  assert.equal(url?.repository.path, 'other/plugin');
+  assert.equal(url?.path, 'plugins/tool');
+  const inferred = remoteSource({ repo: 'other/plugin', subdir: 'plugins/tool' }, marketplace);
+  assert.equal(inferred?.repository.path, 'other/plugin');
+  assert.equal(inferred?.path, 'plugins/tool');
+  const conflicting = remoteSource({
+    type: 'GitHub', source: 'url', repo: 'other/plugin', url: 'https://github.com/other/wrong'
+  }, marketplace);
+  assert.equal(conflicting?.repository.path, 'other/plugin');
+});
+
+test('same-repository shorthand inherits an approved enterprise marketplace host only for that repository', () => {
+  const previous = process.env.GITHUB_HOST;
+  delete process.env.GITHUB_HOST;
+  try {
+    const enterpriseMarketplace = {
+      name: 'catalog', source: 'https://company.ghe.com/org/catalog', host: 'company.ghe.com'
+    };
+    const sameRepositorySources = [
+      { repo: 'org/catalog', subdir: 'plugins/tool' },
+      { type: 'github', repo: 'org/catalog' },
+      { type: 'url', url: 'org/catalog', path: 'plugins/tool' }
+    ];
+    for (const source of sameRepositorySources) {
+      assert.equal(remoteSource(source, enterpriseMarketplace, hosts)?.repository.origin, 'https://company.ghe.com');
+    }
+    assert.equal(remoteSource({ repo: 'other/plugin', subdir: 'plugins/tool' },
+      enterpriseMarketplace, hosts)?.repository.origin, 'https://github.com');
+    assert.equal(remoteSource({ type: 'github', repo: 'other/plugin' },
+      enterpriseMarketplace, hosts)?.repository.origin, 'https://github.com');
+    assert.equal(remoteSource({ type: 'url', url: 'https://github.com/other/plugin', path: 'plugins/tool' },
+      enterpriseMarketplace, hosts)?.repository.origin, 'https://github.com');
+  } finally {
+    if (previous === undefined) delete process.env.GITHUB_HOST; else process.env.GITHUB_HOST = previous;
+  }
+});
+
+test('cross-repository shorthand follows the configured GITHUB_HOST like APM', () => {
+  const previous = process.env.GITHUB_HOST;
+  process.env.GITHUB_HOST = 'COMPANY.ghe.com';
+  try {
+    const enterpriseMarketplace = {
+      name: 'catalog', source: 'https://company.ghe.com/org/catalog', host: 'company.ghe.com'
+    };
+    for (const source of [
+      { repo: 'other/plugin', subdir: 'plugins/tool' },
+      { type: 'github', repo: 'other/plugin' },
+      { type: 'url', url: 'other/plugin', path: 'plugins/tool' }
+    ]) {
+      const remote = remoteSource(source, enterpriseMarketplace, hosts);
+      assert.equal(remote?.repository.origin, 'https://company.ghe.com');
+      assert.equal(remote?.repository.path, 'other/plugin');
+    }
+    assert.equal(remoteSource({ type: 'url', url: 'https://github.com/other/plugin' },
+      enterpriseMarketplace, hosts)?.repository.origin, 'https://github.com');
+    assert.equal(remoteSource({ type: 'github', repo: 'other/plugin', host: 'github.com' },
+      enterpriseMarketplace, hosts)?.repository.origin, 'https://github.com');
+    process.env.GITHUB_HOST = 'not a host';
+    assert.equal(remoteSource({ type: 'github', repo: 'other/plugin' }, enterpriseMarketplace, hosts), undefined);
+  } finally {
+    if (previous === undefined) delete process.env.GITHUB_HOST; else process.env.GITHUB_HOST = previous;
+  }
+});
+
+test('marketplace subdirectories follow APM precedence and normalize safely', () => {
+  let deeplyEncodedTraversal = '%2e%2e';
+  for (let depth = 0; depth < 8; depth++) deeplyEncodedTraversal = deeplyEncodedTraversal.replace(/%/g, '%25');
+  for (const kind of ['github', 'git-subdir', 'gitlab']) {
+    const repo = kind === 'gitlab' ? 'https://gitlab.com/group/plugin' : 'other/plugin';
+    const remote = (fields: Record<string, unknown>) => remoteSource({ type: kind, repo, ...fields }, marketplace);
+    assert.equal(remote({ subdir: ' /plugins//tool/ ', path: 'wrong' })?.path, 'plugins/tool');
+    assert.equal(remote({ subdir: '  ', path: 'plugins\\tool' })?.path, 'plugins/tool');
+    assert.equal(remote({ subdir: null, path: null })?.path, '');
+    for (const path of ['plugins/../private', 'plugins/%2e%2e/private', 'plugins/%252e%252e/private', 'plugins%2f..%2fprivate',
+      'plugins/%255c..%255cprivate', 'plugins/%2500private', `plugins/${deeplyEncodedTraversal}/private`, 'plugins/\0private', '.']) {
+      assert.throws(() => remote({ subdir: path, path: 'valid' }), /unsafe repository path/);
+    }
+    assert.throws(() => remote({ subdir: false, path: 'valid' }), /unsafe repository path/);
+  }
+  const url = (fields: Record<string, unknown>) => remoteSource({
+    type: 'url', url: 'https://github.com/other/plugin', ...fields
+  }, marketplace);
+  assert.equal(url({ subdir: 'wrong', path: 'plugins//tool' })?.path, 'plugins/tool');
+  assert.equal(url({ subdir: 'wrong', path: '.' })?.path, '');
+  assert.equal(url({ subdir: 'wrong', path: '  ' })?.path, '');
+  assert.throws(() => url({ path: '%252e%252e/private' }), /unsafe repository path/);
 });
 
 test('unknown enterprise hosts, provider mismatches and escaping package paths never produce requests', () => {

@@ -20,7 +20,8 @@ test('utility commands stay contextual instead of cluttering the Command Palette
     assert.ok(manifest.contributes.commands.some((entry: { command: string }) => entry.command === command), command);
     assert.ok(menus.commandPalette.some((entry: { command: string; when: string }) => entry.command === command && entry.when.includes('isWorkspaceTrusted')), command);
   }
-  for (const command of ['apm.mcp.discover', 'apm.mcp.install', 'apm.reports.dependencies']) {
+  for (const command of ['apm.mcp.discover', 'apm.mcp.install', 'apm.reports.dependencies', 'apm.restore', 'apm.restoreFrozen']) {
+    assert.ok(manifest.contributes.commands.some((entry: { command: string }) => entry.command === command), command);
     assert.equal(menus.commandPalette.find((entry: { command: string }) => entry.command === command)?.when, 'isWorkspaceTrusted');
   }
   assert.equal(menus.commandPalette.find((entry: { command: string }) => entry.command === 'apm.lifecycle')?.when, 'isWorkspaceTrusted && workspaceFolderCount != 0');

@@ -24,7 +24,7 @@ export function parseDependencyTree(text: string): DependencyTreeNode {
   const root: DependencyTreeNode = { label: rootLabel, children: [] };
   const parents: DependencyTreeNode[] = [root];
   for (const line of lines) {
-    const match = /^((?:[│|][\x20]{3}|[\x20]{4})*)(?:├──[\x20]|└──[\x20]|\|--[\x20]|\+--[\x20])(.*)$/.exec(line);
+    const match = /^((?:[│|][\x20]{3}|[\x20]{4})*)(?:├──[\x20]|└──[\x20]|\|--[\x20]|\+--[\x20]|`--[\x20])(.*)$/.exec(line);
     if (!match || !match[2].trim()) throw new Error('APM returned an unrecognized dependency tree format.');
     const depth = match[1].length / 4 + 1;
     const parent = parents[depth - 1];

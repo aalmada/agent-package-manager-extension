@@ -1,4 +1,4 @@
-import { repositoryFromSource, type Repository, type RepositoryHost } from '../auth/repositories';
+import { defaultGithubOrigin, githubApiBase, repositoryFromSource, type Repository, type RepositoryHost } from '../auth/repositories';
 import { hasControlCharacters, record } from './adapters';
 import type { Marketplace } from './types';
 
@@ -19,6 +19,33 @@ export function repositoryPath(path: string): string {
   return normalized;
 }
 
+function marketplaceSourcePath(source: Record<string, unknown>, kind: string): string {
+  for (const key of kind === 'url' ? ['path'] : ['subdir', 'path']) {
+    const raw = source[key];
+    if (raw === undefined || raw === null || raw === '') continue;
+    if (typeof raw !== 'string') throw new Error('The plugin source contains an unsafe repository path.');
+    if (!raw.trim()) continue;
+    if (hasControlCharacters(raw)) throw new Error('The plugin source contains an unsafe repository path.');
+    const path = raw.trim().replace(/\\/g, '/').split('/').filter(Boolean).join('/');
+    if (!path || (kind === 'url' && path === '.')) return '';
+    for (const part of path.split('/')) {
+      let decoded = part;
+      for (let depth = 0; depth < 8; depth++) {
+        let next: string;
+        try { next = decodeURIComponent(decoded); } catch { break; }
+        if (next === decoded) break;
+        decoded = next;
+      }
+      if (decoded === '.' || decoded === '..' || /[/\\]/.test(decoded) ||
+          /%[0-9a-f]{2}/i.test(decoded) || hasControlCharacters(decoded)) {
+        throw new Error('The plugin source contains an unsafe repository path.');
+      }
+    }
+    return repositoryPath(path);
+  }
+  return '';
+}
+
 export function marketplaceRepository(marketplace: Marketplace, hosts?: readonly RepositoryHost[]): Repository | undefined {
   return repositoryFromSource(repositoryLocation(marketplace.source, marketplace.host, hosts), hosts);
 }
@@ -32,22 +59,40 @@ export function remoteSource(source: unknown, marketplace: Marketplace, hosts?: 
     return repository ? { repository, path: repositoryPath(source), ref: repositoryRef(marketplace.ref || fragmentRef(marketplace.source) || 'HEAD') } : undefined;
   }
   if (!record(source)) return undefined;
-  const kind = source.source ?? source.type ?? source.kind;
-  if (typeof kind !== 'string' || !['github', 'git', 'git-subdir', 'gitlab', 'azure', 'azure-devops'].includes(kind.toLowerCase())) return undefined;
-  const locationValue = [source.url, source.repo, source.repository].find(value => typeof value === 'string') as string | undefined;
+  const explicitKind = [source.type, source.source, source.kind]
+    .find((value): value is string => typeof value === 'string' && !!value.trim());
+  const kind = explicitKind?.trim().toLowerCase() ??
+    (typeof source.repo === 'string' && source.repo.includes('/') ?
+      typeof source.subdir === 'string' && source.subdir.trim() ? 'git-subdir' : 'github' : '');
+  if (!['github', 'git', 'git-subdir', 'gitlab', 'azure', 'azure-devops', 'url'].includes(kind)) return undefined;
+  const locations = kind === 'url' ? [source.url] :
+    kind === 'github' ? [source.repo, source.repository, source.url] :
+      kind === 'git-subdir' || kind === 'gitlab' ? [source.repo, source.url, source.repository] :
+        [source.url, source.repo, source.repository];
+  const locationValue = locations.find((value): value is string => typeof value === 'string' && !!value.trim());
   if (!locationValue) return undefined;
-  const provider = kind.toLowerCase().startsWith('azure') ? 'azure' : kind.toLowerCase();
+  const provider = kind.startsWith('azure') ? 'azure' : kind;
+  const shorthandRepository = locationValue.trim().split('#', 1)[0].replace(/\/+$/, '').replace(/\.git$/i, '');
+  const sameRepository = parent?.provider === 'github' && shorthandRepository.toLowerCase() === parent.path.toLowerCase();
+  let githubDefault: string | undefined;
+  if (typeof source.host !== 'string' && !sameRepository && ['github', 'git-subdir', 'url'].includes(kind)) {
+    // APM resolves bare owner/repo against GITHUB_HOST, not the marketplace host.
+    try { githubDefault = new URL(defaultGithubOrigin()).host; } catch { return undefined; }
+  }
   const hint = typeof source.host === 'string' ? source.host :
-    parent?.provider === provider ? new URL(parent.origin).host : provider === 'gitlab' ? 'gitlab.com' : undefined;
-  const location = repositoryLocation(locationValue, hint, hosts);
+    sameRepository ? new URL(parent.origin).host :
+      parent?.provider === provider && provider !== 'github' ? new URL(parent.origin).host :
+        provider === 'gitlab' ? 'gitlab.com' : githubDefault;
+  const location = repositoryLocation(locationValue.trim(), hint, hosts);
   const repository = repositoryFromSource(location, hosts);
   if (!repository) return undefined;
-  if (['github', 'gitlab', 'azure', 'azure-devops'].includes(kind.toLowerCase()) &&
-      repository.provider !== (kind.toLowerCase().startsWith('azure') ? 'azure' : kind.toLowerCase())) return undefined;
-  const path = typeof source.path === 'string' ? source.path : typeof source.subdir === 'string' ? source.subdir : '';
+  if (['github', 'gitlab', 'azure', 'azure-devops'].includes(kind) &&
+      repository.provider !== (kind.startsWith('azure') ? 'azure' : kind)) return undefined;
+  const path = ['github', 'git-subdir', 'gitlab', 'url'].includes(kind) ? marketplaceSourcePath(source, kind) :
+    repositoryPath(typeof source.path === 'string' ? source.path : typeof source.subdir === 'string' ? source.subdir : '');
   const ref = typeof source.sha === 'string' && /^[a-f0-9]{40}$/i.test(source.sha) ? source.sha :
     typeof source.ref === 'string' && source.ref ? source.ref : fragmentRef(location) || 'HEAD';
-  return { repository, path: repositoryPath(path), ref: repositoryRef(ref) };
+  return { repository, path, ref: repositoryRef(ref) };
 }
 
 /** Refs select versions of a package; its repository and subdirectory identify the package itself. */
@@ -81,7 +126,7 @@ function fragmentRef(source: string): string | undefined {
 
 function apiRoot(repository: Repository): string {
   if (repository.provider === 'github') {
-    return `${repository.origin === 'https://github.com' ? 'https://api.github.com' : `${repository.origin}/api/v3`}/repos/${repository.path.split('/').map(encodeURIComponent).join('/')}`;
+    return `${githubApiBase(repository.origin)}/repos/${repository.path.split('/').map(encodeURIComponent).join('/')}`;
   }
   if (repository.provider === 'gitlab') return `${repository.origin}/api/v4/projects/${encodeURIComponent(repository.path)}/repository`;
   const parts = repository.path.split('/');
@@ -112,10 +157,10 @@ function fileUrl(source: RemoteSource, file: string): URL {
   return url;
 }
 
-async function request(url: URL, name: string, fetcher: typeof fetch, raw = false): Promise<Response> {
+async function request(url: URL, name: string, fetcher: typeof fetch, raw = false, github = false): Promise<Response> {
   const response = await fetcher(url.toString(), {
     signal: AbortSignal.timeout(10_000), redirect: 'error', credentials: 'omit',
-    headers: { Accept: raw && (url.hostname === 'api.github.com' || url.pathname.startsWith('/api/v3/')) ?
+    headers: { Accept: raw && github ?
       'application/vnd.github.raw+json' : raw ? 'application/octet-stream' : 'application/json' }
   });
   if (response.status !== 404 && !response.ok) {
@@ -208,7 +253,7 @@ export function remoteReader(source: RemoteSource, fetcher: typeof fetch): {
         const path = repositoryPath([repositoryPath(source.path), repositoryPath(file)].filter(Boolean).join('/'));
         if (!files.paths.includes(path)) return undefined;
       }
-      return responseText(await request(fileUrl(source, file), file, fetcher, true),
+      return responseText(await request(fileUrl(source, file), file, fetcher, true, source.repository.provider === 'github'),
         file, frontmatter ? maxFrontmatterBytes : limit, frontmatter);
     },
     tree

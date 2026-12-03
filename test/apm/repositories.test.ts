@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { repositoryForRequest, repositoryFromPackageSource, repositoryFromSource, repositoryProbeUrl } from '../../src/auth/repositories';
+import { defaultGithubOrigin, repositoryForRequest, repositoryFromPackageSource, repositoryFromSource, repositoryProbeUrl } from '../../src/auth/repositories';
 
 test('repository sources normalize transport and preserve provider-specific paths', () => {
   for (const source of ['owner/repo', 'github.com/owner/repo', 'https://github.com/owner/repo.git#main', 'git@github.com:owner/repo.git', 'ssh://git@github.com/owner/repo']) {
@@ -56,5 +56,42 @@ test('metadata request routes identify exactly one contained repository', () => 
     'https://evil.test/repos/org/a', 'https://user@api.github.com/repos/org/a',
     'https://api.github.com/repos/org/a%2Fb', 'http://api.github.com/repos/org/a']) {
     assert.equal(repositoryForRequest(new URL(url)), undefined, url);
+  }
+});
+
+test('enterprise cloud API requests map only to the explicitly approved repository host', () => {
+  const hosts = [{ origin: 'https://company.ghe.com', provider: 'github' as const }];
+  const repository = repositoryFromSource('https://company.ghe.com/org/private', hosts)!;
+  assert.equal(repositoryProbeUrl(repository), 'https://api.company.ghe.com/repos/org/private');
+  for (const suffix of ['', '/contents/README.md', '/git/trees/HEAD', '/readme']) {
+    const url = new URL(`https://api.company.ghe.com/repos/org/private${suffix}`);
+    assert.deepEqual(repositoryForRequest(url, hosts), repository);
+    assert.equal(repositoryForRequest(url), undefined);
+  }
+  for (const url of ['https://company.ghe.com/api/v3/repos/org/private', 'https://api.other.ghe.com/repos/org/private',
+    'https://api.company.ghe.com.evil.test/repos/org/private', 'https://api.company.ghe.com:444/repos/org/private',
+    'https://api.company.ghe.com/repos/org/private/issues', 'https://user@api.company.ghe.com/repos/org/private']) {
+    assert.equal(repositoryForRequest(new URL(url), hosts), undefined, url);
+  }
+});
+
+test('GITHUB_HOST accepts APM-normalized origins without accepting paths or credentials', () => {
+  const previous = process.env.GITHUB_HOST;
+  try {
+    for (const [value, expected] of [
+      ['', 'https://github.com'], ['  HTTPS://Company.GHE.Com./  ', 'https://company.ghe.com'],
+      ['http://Company.GHE.Com:8443/', 'https://company.ghe.com:8443'], ['company.ghe.com.', 'https://company.ghe.com']
+    ]) {
+      process.env.GITHUB_HOST = value;
+      assert.equal(defaultGithubOrigin(), expected);
+    }
+    for (const value of ['https://user:token@company.ghe.com/', 'https://company.ghe.com/path',
+      'https://company.ghe.com/?token=x', 'https://company.ghe.com/#ref', 'ssh://company.ghe.com',
+      'company.ghe.com:0', 'company.ghe.com:65536', 'company.ghe.com:', 'company..ghe.com']) {
+      process.env.GITHUB_HOST = value;
+      assert.throws(defaultGithubOrigin, /GITHUB_HOST/);
+    }
+  } finally {
+    if (previous === undefined) delete process.env.GITHUB_HOST; else process.env.GITHUB_HOST = previous;
   }
 });

@@ -19,7 +19,7 @@ Open the **MCP servers** section from any of these places:
 | Command Palette | Run **APM: Manage MCP Servers**. |
 | More APM Actions | Choose **Manage MCP Servers**. |
 
-The project group uses the selected workspace folder, or the first workspace folder while the global scope is selected. The page reads only local `apm.yml` and `apm.lock.yaml` files; it does not run APM or contact the registry. Changes require a trusted workspace.
+The project group uses the selected workspace folder, or the first workspace folder while the global scope is selected. In a multi-root workspace, use **Workspace folder** on this page to switch projects; changing folders refreshes package and marketplace data and may use the network. The MCP lists themselves read only local `apm.yml` and `apm.lock.yaml` files and do not query the MCP registry. Changes require a trusted workspace.
 
 ![Project and global MCP servers with compact action buttons](images/mcp-servers.png)
 
@@ -35,6 +35,7 @@ Each row shows the server name and badges:
 | **stdio**, **http**, **sse**, **streamable-http** | The transport. |
 | **Dev** | Declared in `devDependencies`. |
 | **Not installed** | Declared but not recorded by the last install. Choose **Install declared servers** to configure it. |
+| **Status unknown** | The lockfile could not be read or uses an unsupported format. Check `apm.lock.yaml` before relying on installation state. |
 
 Below the name, a row can show the command or URL, the agents it is configured for, the packages that require it, and the names of its environment variables and headers. Their values are never shown.
 
@@ -51,15 +52,21 @@ Below the name, a row can show the command or URL, the agents it is configured f
 
    | Kind | Details | APM command |
    | --- | --- | --- |
-   | **From the MCP registry** | The exact registry name. Use **Browse MCP registry** to find it. | `apm install --mcp <name>` |
+   | **From the MCP registry** | The exact registry name and an optional version. Use **Browse MCP registry** to find the name. | `apm install --mcp <name> [--mcp-version <version>]` |
    | **Local command (stdio)** | A server name and the command that starts it | `apm install --mcp <name> --transport stdio -- <command>` |
    | **Remote server (HTTP)** | A server name, the URL, and the transport | `apm install --mcp <name> --url <url> [--transport <transport>]` |
 
 3. Review the command in the notification and choose **Add**.
 
-Global servers add `--global`. The result opens in a read-only document. Only add servers you trust: a local command runs on your computer whenever an agent starts it. Do not put secrets in commands or URLs; APM saves them in `apm.yml`. To limit accidental exposure, the confirmation, APM Output, and server rows show local commands with option values masked (for example `--port [redacted]`), except after flags such as `-y` that take no value.
+Leave the registry version empty to use APM's latest version. Global servers add `--global`. The result opens in a read-only document. Only add servers you trust: a local command runs on your computer whenever an agent starts it. Do not put secrets in commands or URLs; APM saves them in `apm.yml`. To limit accidental exposure, the confirmation, APM Output, and server rows show local commands with option values masked (for example `--port [redacted]`), except after flags such as `-y` that take no value.
 
 If an MCP server needs a value such as an API key, VS Code asks for it in a hidden input box. Values already set as environment variables are used without asking. See [MCP server values](managing-packages.md#mcp-server-values).
+
+### Environment references in APM 0.39.4
+
+APM 0.39.4 keeps environment-variable references in Gemini and Codex MCP configurations instead of resolving them at install time. Define the variables in the environment where you start the harness; a value provided only during installation may not be available there.
+
+Codex can forward a referenced server environment variable only when its key and referenced variable have the same name, such as `API_TOKEN: ${API_TOKEN}`. A differently named reference or a reference embedded in text causes APM to skip that server for Codex and show a warning; other targets are unaffected. Correct the declaration and run **Install declared servers** again. See the [APM 0.39.4 release notes](https://github.com/microsoft/apm/releases/tag/v0.39.4).
 
 ### Row actions
 
@@ -69,9 +76,9 @@ Each row offers icon buttons. Hover over or focus a button to see its tooltip.
 | --- | --- | --- |
 | **Registry details** | Registry servers | Runs `apm mcp show <name>` and opens the report. Uses the network. |
 | **Show in apm.yml** | Declared servers | Opens `apm.yml` at the server entry. |
-| **Remove** | Declared servers | After confirmation, removes the entry from `apm.yml`, keeping comments and other fields, then runs `apm install` (or `apm install --global`) so APM removes the server from your agent configurations, and opens the APM output in a read-only document. The install may also install other declared dependencies. |
+| **Remove** | Declared servers | After confirmation, removes the entry from `apm.yml`, keeping comments and other fields, then runs `apm install` (or `apm install --global`) so APM removes the server from your agent configurations, and opens the APM output in a read-only document. The install may also install other declared dependencies and execute trusted lifecycle scripts. |
 
-When a group's `apm.yml` declares servers, or the last install recorded servers it no longer declares, its heading shows **Install declared servers**. Use it after adding, removing, or editing a server in `apm.yml`, including changes to its command, URL, or settings. After confirmation, it runs `apm install` (or `apm install --global`) so your agent configurations match `apm.yml`, then opens the APM output in a read-only document; this may also install other declared dependencies.
+When a group has an `apm.yml`, its heading shows **Install declared servers**, even if no servers remain. Use it after adding, removing, or editing a server in `apm.yml`, including changes to its command, URL, or settings. After confirmation, it runs a [normal dependency restore](managing-packages.md#restore-declared-dependencies) so your agent configurations match `apm.yml`, then opens the APM output in a read-only document. This also installs other declared dependencies and may run trusted lifecycle scripts.
 
 Servers from a dependency are managed by that package; remove or update the package instead. If `apm.yml` has unsaved changes, save or revert it before removing a server.
 

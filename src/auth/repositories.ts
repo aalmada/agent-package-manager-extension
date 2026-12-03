@@ -20,9 +20,18 @@ export function validOrigin(origin: string): boolean {
 
 /** APM resolves unqualified GitHub sources against GITHUB_HOST, or github.com. */
 export function defaultGithubOrigin(): string {
-  const host = process.env.GITHUB_HOST || 'github.com';
-  if (!/^[A-Za-z0-9.-]+(?::\d+)?$/.test(host)) throw new Error('GITHUB_HOST must be a hostname, optionally followed by a port.');
-  try { return new URL(`https://${host}`).origin; }
+  const raw = process.env.GITHUB_HOST?.trim();
+  if (!raw) return 'https://github.com';
+  const value = raw.replace(/^https?:\/\//i, '').replace(/\/$/, '');
+  const match = /^([A-Za-z0-9_.-]+)(?::(\d+))?$/.exec(value);
+  const host = match?.[1].toLowerCase().replace(/\.+$/, '');
+  const port = match?.[2];
+  if (!host || host.length > 253 ||
+      !/^[a-z0-9_](?:[a-z0-9_-]*[a-z0-9_])?(?:\.[a-z0-9_](?:[a-z0-9_-]*[a-z0-9_])?)*$/.test(host) ||
+      (port !== undefined && (Number(port) < 1 || Number(port) > 65535))) {
+    throw new Error('GITHUB_HOST must be a valid hostname, optionally followed by a port.');
+  }
+  try { return new URL(`https://${host}${port ? `:${port}` : ''}`).origin; }
   catch { throw new Error('GITHUB_HOST must be a valid hostname, optionally followed by a port.'); }
 }
 
@@ -106,9 +115,15 @@ export function repositoryFromPackageSource(source: string, hosts: readonly Repo
   return repository?.provider === 'github' ? repository : undefined;
 }
 
+export function githubApiBase(origin: string): string {
+  if (origin === 'https://github.com') return 'https://api.github.com';
+  const url = new URL(origin);
+  return url.hostname.endsWith('.ghe.com') ? `https://api.${url.host}` : `${origin}/api/v3`;
+}
+
 export function repositoryProbeUrl(repository: Repository): string {
   const { origin, path, provider } = repository;
-  if (provider === 'github') return `${origin === 'https://github.com' ? 'https://api.github.com' : origin + '/api/v3'}/repos/${path}`;
+  if (provider === 'github') return `${githubApiBase(origin)}/repos/${path}`;
   if (provider === 'gitlab') return `${origin}/api/v4/projects/${encodeURIComponent(path)}`;
   const parts = path.split('/').map(part => encodeURIComponent(part));
   const repo = parts.pop();
@@ -125,9 +140,9 @@ export function repositoryForRequest(url: URL, hosts: readonly RepositoryHost[] 
   } else {
     for (const host of repositoryHosts(hosts)) {
       if (host.provider === 'github') {
-        const api = host.origin === 'https://github.com' ? 'https://api.github.com' : host.origin;
-        const prefix = host.origin === 'https://github.com' ? '' : '/api/v3';
-        if (url.origin !== api) continue;
+        const api = new URL(githubApiBase(host.origin));
+        const prefix = api.pathname === '/' ? '' : api.pathname;
+        if (url.origin !== api.origin) continue;
         const match = new RegExp(`^${prefix}/repos/([^/]+/[^/]+)(?:/(?:contents(?:/.*)?|git/(?:trees|blobs)/[^/]+|readme))?/?$`).exec(url.pathname);
         if (match) source = `${host.origin}/${match[1]}`;
       } else if (host.provider === 'gitlab' && url.origin === host.origin) {

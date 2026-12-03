@@ -43,6 +43,7 @@ export async function cliEnvironment(authentication: CliAuthentication, args: re
   if (args[0] === 'marketplace' && !['add', 'update', 'check'].includes(args[1])) return {};
   const registered = await readMarketplaces(home);
   const repositories = new Map<string, Repository>();
+  let unresolvedMarketplaceSource = false;
   const add = (source: unknown, origin: string, packageSource = false) => {
     if (typeof source !== 'string' || /^(?:file:|\/|\.\/|\.\.\/)/.test(source)) return;
     const qualified = qualifyHostlessSource(source, origin);
@@ -63,6 +64,8 @@ export async function cliEnvironment(authentication: CliAuthentication, args: re
         if (record(plugin)) {
           const source = remoteSource(plugin.source, marketplace, authentication.hosts());
           if (source) repositories.set(repositoryKey(source.repository), source.repository);
+          else if (record(plugin.source) && [plugin.source.url, plugin.source.repo, plugin.source.repository]
+            .some(value => typeof value === 'string' && !!value.trim())) unresolvedMarketplaceSource = true;
         }
       }
     }
@@ -97,6 +100,10 @@ export async function cliEnvironment(authentication: CliAuthentication, args: re
   const selected = await authentication.credentials([...repositories.values()], signal, pass);
   signal?.throwIfAborted();
   if (!selected.length) return {};
+  if (unresolvedMarketplaceSource) {
+    throw new Error(`${compatibilityError} A marketplace package's repository could not be verified. ` +
+      'Approve its repository host or use repository-aware Git/SSH authentication.');
+  }
   const tokens = new Set(selected.map(credential => credential.token));
   const origins = new Set([...repositories.values()].map(repository => repository.origin));
   const describe = (entries: readonly Repository[]) => entries.map(repository => `${repository.origin}/${repository.path}`).join(', ');
