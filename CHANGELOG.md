@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.11.0
+
+- Add confirmed normal and frozen dependency restore workflows, and support development-dependency installation and previews.
+- Add workspace selectors to the Marketplaces and MCP servers pages, and support version pins when installing MCP servers from the registry.
+- Improve marketplace source resolution and authentication for subdirectories, cross-repository sources, and GitHub Enterprise hosts.
+- Show unknown MCP installation state when lockfile data cannot be interpreted.
+- Recognize ASCII dependency trees and add tooltips to package-detail actions.
+
 ## 0.10.0
 
 - Update the APM CLI compatibility baseline and command contract to 0.39.2.
