@@ -76,7 +76,7 @@ function harness(project: Scope | undefined, global: Scope, options: { picks?: s
       return { stdout: 'APM output', stderr: '', exitCode: options.exitCode ?? 0 };
     },
     showResult: async (_title: string, content: string) => { results.push(content); },
-    details: async () => {}, browse: async () => {},
+    report: async () => {}, browse: async () => {},
     serialize: async <T>(operation: () => Promise<T>) => operation(),
     changed: () => { changed++; }
   };
@@ -163,6 +163,18 @@ test('registry server installs can pin a version without bypassing scope or capa
     const dismissed = harness(project, global, { picks: ['From the MCP registry'], inputs: ['server'] });
     await dismissed.manager.run('add', 'project');
     assert.equal(dismissed.commands.length, 0);
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+test('adding a preset registry server asks only for the destination and version', async () => {
+  const { root, project, global } = await fixture();
+  try {
+    const preset = harness(project, global, { picks: ['Global (user)'], inputs: ['2.0.0'] });
+    await preset.manager.run('add', undefined, 'io.github.example/server', 'https://registry.example.com');
+    assert.equal(preset.choices.length, 1, 'Only the destination is chosen');
+    assert.deepEqual(plain(preset.commands[0]), { scope: global, args: ['install', '--mcp', 'io.github.example/server', '--mcp-version', '2.0.0', '--registry', 'https://registry.example.com', '--global'] });
+    assert.deepEqual(plain(preset.probes[0]), ['--mcp', '--mcp-version', '--registry', '--global']);
+    await assert.rejects(harness(project, global).manager.run('add', undefined, 'a b'), /without whitespace/);
   } finally { await rm(root, { recursive: true, force: true }); }
 });
 

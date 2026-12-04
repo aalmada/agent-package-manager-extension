@@ -1214,6 +1214,68 @@ test('package browser manages project and global MCP servers without showing set
   } finally { page.dom.window.close(); }
 });
 
+test('package browser shows MCP registry details in place without setting values', () => {
+  const page = browser();
+  try {
+    const server = { name: 'io.github.example/server', origin: 'customRegistry', version: '1.2.0', configured: true, targets: ['copilot'], settings: ['API_KEY'] };
+    Object.assign(page.state, { mode: 'gallery', gallery: true, browserSearch: '', mcpConfig: {
+      project: { label: 'project', manifest: true, servers: [server] }, global: { label: 'Global (user)', manifest: true, servers: [] }
+    } });
+    page.update();
+    page.dom.window.dispatchEvent(new page.dom.window.MessageEvent('message', { data: { type: 'showSection', section: 'mcp' } }));
+    const document = page.document;
+    const details = [...document.querySelectorAll<HTMLButtonElement>('#mcp-project-io\\.github\\.example\\/server .marketplace-actions button')][0];
+    assert.equal(details.title, 'Registry details', 'Custom-registry servers offer registry details');
+    details.click();
+    assert.equal(JSON.stringify(page.messages.at(-1)), JSON.stringify({ type: 'mcp', action: 'details', scope: 'project', name: server.name, projectKey: 'workspace:/project' }));
+
+    page.state.mcpDetail = { scope: 'project', projectKey: 'workspace:/project', name: server.name, version: '1.2.0', loading: true };
+    page.update();
+    assert.equal(document.querySelector('[data-page]')!.getAttribute('data-page'), 'details');
+    assert.equal(document.activeElement?.id, 'gallery-back');
+    assert.match(document.querySelector('#gallery-main')!.textContent!, /Loading registry details/);
+
+    page.state.mcpDetail = { ...page.state.mcpDetail, loading: false, fetchedAt: '2025-01-01T00:00:00Z',
+      registry: { url: 'https://registry.example', source: 'explicit' },
+      server: { name: server.name, title: 'Example', description: 'Does things', version: '1.2.0', status: 'deprecated', isLatest: false,
+        repositoryUrl: 'https://github.com/example/server',
+        remotes: [{ type: 'streamable-http', url: 'https://mcp.example/', headers: [{ name: 'Authorization', required: true, secret: true }] }],
+        packages: [{ registryType: 'npm', identifier: '@example/server', version: '1.2.0', transport: 'stdio', environmentVariables: [{ name: 'API_KEY', required: true, secret: true }], arguments: [] }] },
+      readmeHtml: '<h1>Readme</h1>' };
+    page.update();
+    const main = document.querySelector('#gallery-main')!;
+    assert.equal(main.querySelector('h1')!.textContent, 'Example');
+    assert.match(main.textContent!, /Declared in.*project\/apm\.yml.*Installed.*Configured for copilot.*Settings.*API_KEY \(values are not shown\).*Registry.*https:\/\/registry\.example — declared on this server in apm\.yml/);
+    assert.match(main.textContent!, /marks this server as deprecated/);
+    assert.match(main.textContent!, /pins version 1\.2\.0; the registry has a newer version/);
+    assert.match(main.textContent!, /Remote endpoints.*streamable-http.*https:\/\/mcp\.example\/.*Authorization.*Required.*Secret/);
+    assert.match(main.textContent!, /Packages.*npm.*@example\/server@1\.2\.0.*Transport: stdio.*API_KEY/);
+    assert.equal(main.querySelector('article.readme h1')!.textContent, 'Readme');
+    const toolbar = (text: string) => [...document.querySelectorAll<HTMLButtonElement>('#gallery-main .toolbar button')].find(node => node.textContent === text)!;
+    for (const [text, message] of [
+      ['Add to…', { type: 'mcp', action: 'add', name: server.name }],
+      ['Show in apm.yml', { type: 'mcp', action: 'reveal', scope: 'project', name: server.name, projectKey: 'workspace:/project' }],
+      ['Open APM report', { type: 'mcp', action: 'report', scope: 'project', name: server.name, projectKey: 'workspace:/project' }],
+      ['Refresh details', { type: 'mcp', action: 'refreshDetails', scope: 'project', name: server.name, projectKey: 'workspace:/project' }]
+    ] as const) {
+      toolbar(text).click();
+      assert.equal(JSON.stringify(page.messages.at(-1)), JSON.stringify(message), text);
+    }
+    main.querySelector<HTMLAnchorElement>('.toolbar a')!.click();
+    assert.equal(JSON.stringify(page.messages.at(-1)), JSON.stringify({ type: 'external', url: 'https://github.com/example/server' }));
+
+    page.state.mcpConfig = { ...page.state.mcpConfig!, project: { label: 'project', manifest: true, servers: [] } };
+    page.update();
+    assert.match(document.querySelector('#gallery-main')!.textContent!, /no longer declared/);
+    assert.ok(toolbar('Show in apm.yml').disabled && toolbar('Remove').disabled && !toolbar('Add to…').disabled);
+
+    document.querySelector<HTMLButtonElement>('#gallery-back')!.click();
+    assert.equal(JSON.stringify(page.messages.at(-1)), JSON.stringify({ type: 'back' }));
+    document.querySelector<HTMLButtonElement>('#gallery-nav-installed')!.click();
+    assert.equal(JSON.stringify(page.messages.at(-1)), JSON.stringify({ type: 'back' }), 'Leaving the section closes the detail page');
+  } finally { page.dom.window.close(); }
+});
+
 test('management pages expose workspace selection without changing header add destinations', () => {
   const page = browser();
   try {

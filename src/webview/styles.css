@@ -123,6 +123,11 @@ button.badge.update-type[aria-pressed="false"] { font-weight: normal; }
 .advanced summary { font-weight: 500; }
 .result { margin-top: 12px; padding: 16px; background: var(--vscode-textCodeBlock-background); max-height: 65vh; overflow: auto; }
 .source { overflow-wrap: anywhere; }
+.mcp-local { margin: 12px 0; }
+.mcp-entries { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 12px; }
+.mcp-entries code { overflow-wrap: anywhere; }
+.mcp-inputs { margin: 6px 0 0 12px; }
+.mcp-inputs-title { font-weight: 600; }
 .readme { border-top: 1px solid var(--vscode-widget-border, transparent); margin-top: 24px; padding-top: 12px; }
 .readme img { max-width: 100%; }
 .readme table { border-collapse: collapse; }
