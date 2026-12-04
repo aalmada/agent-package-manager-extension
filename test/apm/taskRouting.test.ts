@@ -75,10 +75,13 @@ function harness(options: { failStart?: boolean; finishDuringStart?: boolean; fi
   home?: string;
   cancelConfirmation?: boolean; confirmInformation?: boolean; onConfirmation?: () => Promise<void>; onSerialize?: () => Promise<void>;
   errorChoice?: string; errorWait?: Promise<void>;
-  inputs?: (string | undefined)[]; picks?: (number | number[] | undefined)[]; scriptsEnabled?: boolean; token?: string;
+  inputs?: (string | undefined)[]; picks?: (number | number[] | undefined)[]; scriptsEnabled?: boolean;
+  scriptsEnabledByRoot?: Record<string, boolean>; token?: string;
   installed?: PackageItem[];
   catalog?: PackageItem[];
   marketplaces?: Marketplace[];
+  registeredMarketplaces?: Marketplace[];
+  registryReads?: Marketplace[][];
   tasks?: { definition: { workflow: string; script?: string }; scope: { uri: { fsPath: string } } }[];
   output?: (args: string[]) => { stdout: string; stderr: string; exitCode: number };
   supported?: boolean; rejectWithResult?: boolean;
@@ -100,9 +103,11 @@ function harness(options: { failStart?: boolean; finishDuringStart?: boolean; fi
   const contexts = new Map<string, unknown>();
   const saved = new Map<string, unknown>();
   const inputs = [...options.inputs ?? []], picks = [...options.picks ?? []];
+  let registryRead = 0;
   const root = options.root ?? '/project';
   const executionInputs: (readonly string[] | undefined)[] = [];
   const capabilityChecks: { command: string[]; flags: string[] }[] = [];
+  const registryCommands: string[][] = [];
   let serializations = 0, refreshes = 0, terminations = 0;
   const finish = (execution: Execution, exitCode?: number) => {
     for (const listener of [...processListeners]) listener({ execution, exitCode });
@@ -128,7 +133,10 @@ function harness(options: { failStart?: boolean; finishDuringStart?: boolean; fi
     workspace: {
       isTrusted: options.trusted !== false,
       workspaceFolders: [root, '/other'].map(path => ({ uri: { scheme: 'file', fsPath: path } })),
-      getConfiguration: () => ({ get: (key: string) => key === 'tasks.includeScripts' ? options.scriptsEnabled ?? false : 'apm' }),
+      getConfiguration: (_section?: string, resource?: { fsPath: string }) => ({
+        get: (key: string) => key === 'tasks.includeScripts'
+          ? (resource && options.scriptsEnabledByRoot?.[resource.fsPath]) ?? options.scriptsEnabled ?? false : 'apm'
+      }),
       getWorkspaceFolder: () => ({ name: 'project', uri: { fsPath: root } }),
       openTextDocument: async (uri: { fsPath: string }) => { opened.push(uri.fsPath); return { uri, getText: () => readFileSync(uri.fsPath, 'utf8') }; }
     },
@@ -198,7 +206,7 @@ function harness(options: { failStart?: boolean; finishDuringStart?: boolean; fi
     module, exports: module.exports,
     require: (id: string) => id === 'vscode' ? vscode : id === 'node:os' && options.home
       ? { ...nodeRequire(id), homedir: () => options.home } : nodeRequire(id),
-    process, Buffer, console, setTimeout, clearTimeout, AbortController, URL, Date
+    process, Buffer, console, setTimeout, clearTimeout, AbortController, URL, URLSearchParams, Date
   });
   const extension: Harness = Object.assign(Object.create(module.exports.ApmExtension.prototype), {
     context: { workspaceState: { get: (_key: string, fallback: unknown) => fallback, update: async (key: string, value: unknown) => { saved.set(key, value); } } },
@@ -224,7 +232,11 @@ function harness(options: { failStart?: boolean; finishDuringStart?: boolean; fi
     client: (scope?: Scope) => ({
       home: '/home/test',
       supports: async (command: string[], flags: string[]) => { capabilityChecks.push({ command, flags }); return options.supported !== false; },
-      getMarketplaces: async () => options.marketplaces ?? [],
+      getMarketplaces: async () => options.registryReads?.[registryRead++] ?? options.registeredMarketplaces ?? options.marketplaces ?? [],
+      getCommandMarketplaces: async (args: string[]) => {
+        registryCommands.push(Array.from(args));
+        return options.registryReads?.[registryRead++] ?? options.registeredMarketplaces ?? options.marketplaces ?? [];
+      },
       getCatalog: async () => ({ items: options.catalog ?? [], errors: [] }),
       getInstalled: async () => options.installed ?? [],
       execute: async (args: string[], execution?: { inputLines?: readonly string[] }) => {
@@ -247,7 +259,7 @@ function harness(options: { failStart?: boolean; finishDuringStart?: boolean; fi
   const run = (id: string, commandOptions: Record<string, unknown> = {}) =>
     extension.runCommand({ type: 'command', id, args: {}, options: commandOptions }, panel);
   return {
-    extension, panel, run, finish, executions, argv, executionInputs, executionScopes, capabilityChecks, choices, messages, confirmations, confirmationDetails, progressLocations, pickers, prompts, notices, errors, errorActions, previews, opened, commands, contexts, saved, vscode,
+    extension, panel, run, finish, executions, argv, executionInputs, executionScopes, capabilityChecks, registryCommands, choices, messages, confirmations, confirmationDetails, progressLocations, pickers, prompts, notices, errors, errorActions, previews, opened, commands, contexts, saved, vscode,
     counts: () => ({ serializations, refreshes, terminations, processListeners: processListeners.size, endListeners: endListeners.size })
   };
 }
@@ -1381,6 +1393,38 @@ test('native initialization collects all CLI fields and initializes the selected
   } finally { await rm(root, { recursive: true, force: true }); }
 });
 
+test('project context actions reject nested and external resources instead of using another project', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'apm-context-scope-'));
+  try {
+    await writeFile(join(root, 'apm.yml'), 'name: root\n');
+    const rootFolder = harness({ root });
+    await rootFolder.extension.workflow('initialize', { scheme: 'file', fsPath: root });
+    assert.deepEqual(rootFolder.opened, [join(root, 'apm.yml')]);
+
+    const rootManifest = harness({ root });
+    await rootManifest.extension.workflow('validate', { scheme: 'file', fsPath: join(root, 'apm.yml') });
+    assert.deepEqual(Array.from(rootManifest.argv[0]), ['compile', '--validate']);
+    assert.equal(rootManifest.executionScopes[0]?.path, root);
+
+    for (const [workflow, path] of [
+      ['initialize', join(root, 'nested')],
+      ['validate', join(root, 'nested', 'apm.yml')],
+      ['previewCompile', join(root, 'nested', 'apm.yml')],
+      ['auditWorkspace', join(root, 'nested', 'apm.yml')]
+    ] as const) {
+      const host = harness({ root });
+      await assert.rejects(host.extension.workflow(workflow, { scheme: 'file', fsPath: path }), /workspace folder root/);
+      assert.equal(host.argv.length, 0);
+      assert.equal(host.opened.length, 0);
+    }
+
+    const external = harness({ root });
+    Reflect.set(external.vscode.workspace, 'getWorkspaceFolder', () => undefined);
+    await assert.rejects(external.extension.workflow('validate', { scheme: 'file', fsPath: '/outside/apm.yml' }), /workspace folder root/);
+    assert.equal(external.argv.length, 0);
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
 test('cancelling any initialization field or target choice never starts initialization', async () => {
   const root = await mkdtemp(join(tmpdir(), 'apm-init-cancel-'));
   try {
@@ -1446,6 +1490,23 @@ test('native validation, previews and doctor execute without command forms or un
   assert.equal(untrusted.argv.length, 0);
 });
 
+test('untrusted error recovery opens workspace trust instead of offering unusable commands', async () => {
+  const untrusted = harness({ trusted: false, errorChoice: 'Manage Workspace Trust' });
+  untrusted.extension.report(new Error('Trust this workspace before running APM.'), {
+    mode: 'native', extra: {}, retry: async () => assert.fail('Retry must not run while untrusted')
+  });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(untrusted.errorActions[0], ['Show APM Output', 'Manage Workspace Trust']);
+  assert.ok(untrusted.commands.includes('workbench.trust.manage'));
+  assert.equal(untrusted.argv.length, 0);
+
+  const trusted = harness();
+  trusted.extension.report(new Error('APM operation failed.'));
+  await new Promise(resolve => setImmediate(resolve));
+  assert.ok(trusted.errorActions[0].includes('Run Doctor'));
+  assert.ok(!trusted.errorActions[0].includes('Manage Workspace Trust'));
+});
+
 test('policy explanations and read-only trust reports bypass the contract mutation annotation', async () => {
   const packageItem: PackageItem = {
     id: 'owner/repo', name: 'repo', marketplace: '', version: 'v1', source: 'owner/repo', installed: true,
@@ -1459,6 +1520,22 @@ test('policy explanations and read-only trust reports bypass the contract mutati
   assert.deepEqual(Array.from(explanation.argv[0]), ['policy', 'explain', 'owner/repo']);
   assert.equal(explanation.confirmations.length, 0);
   assert.match(explanation.previews[0].content, /Effective decision: denied/);
+
+  const globalScope: Scope = { kind: 'global', label: 'Global (user)', path: '/home/test/.apm' };
+  const globalExplanation = harness({
+    scope: globalScope, installed: [{ ...packageItem, scope: globalScope }], picks: [0],
+    output: () => ({ stdout: 'Global decision: allowed', stderr: '', exitCode: 0 })
+  });
+  await globalExplanation.extension.workflow('policy');
+  assert.deepEqual(Array.from(globalExplanation.argv[0]), ['policy', 'explain', '--global', 'owner/repo']);
+  assert.equal(globalExplanation.executionScopes[0]?.kind, 'global');
+  assert.match(globalExplanation.previews[0].content, /Global decision: allowed/);
+  assert.deepEqual(Array.from(globalExplanation.capabilityChecks[0].command), ['policy', 'explain']);
+  assert.deepEqual(Array.from(globalExplanation.capabilityChecks[0].flags), ['--global']);
+
+  const unsupported = harness({ scope: globalScope, installed: [{ ...packageItem, scope: globalScope }], picks: [0], supported: false });
+  await assert.rejects(unsupported.extension.workflow('policy'), /cannot explain global package policy/);
+  assert.equal(unsupported.argv.length, 0);
 
   const report = harness({
     picks: [1],
@@ -1497,6 +1574,32 @@ test('executable trust changes preserve package scope and confirm the personal d
   assert.equal(denied.argv.length, 0);
 });
 
+test('executable trust reports preserve global scope without a workspace', async () => {
+  const global: Scope = { kind: 'global', label: 'Global (user)', path: '/home/test/.apm' };
+  for (const [index, args] of [
+    [0, ['policy', 'status', '--json', '--global']],
+    [1, ['approve', '--pending', '--global']],
+    [2, ['approve', '--list', '--global']]
+  ] as const) {
+    const host = harness({
+      scope: global, picks: [index],
+      output: command => ({ stdout: command[0] === 'policy' ? '{"source":"global"}' : 'Global trust report.', stderr: '', exitCode: 0 })
+    });
+    host.extension.state.scopes = [global];
+    await host.extension.reviewExecutableTrust();
+    assert.deepEqual(Array.from(host.argv[0]), [...args]);
+    assert.equal(host.executionScopes[0]?.kind, 'global');
+    assert.match(host.previews[0].title, /Global \(user\)/);
+    assert.ok(host.capabilityChecks[0].flags.includes('--global'));
+    assert.equal(host.confirmations.length, 0);
+  }
+
+  const unsupported = harness({ scope: global, picks: [1], supported: false });
+  unsupported.extension.state.scopes = [global];
+  await assert.rejects(unsupported.extension.reviewExecutableTrust(), /cannot report global executable trust/);
+  assert.equal(unsupported.argv.length, 0);
+});
+
 test('shared executable trust changes require an existing project manifest', async () => {
   const root = await mkdtemp(join(tmpdir(), 'apm-trust-policy-'));
   try {
@@ -1526,19 +1629,95 @@ test('marketplace health offers explicit offline checks and preserves failing re
   assert.match(host.previews[0].content, /Marketplace entry could not be resolved from cache/);
   assert.match(host.previews[0].content, /Exit code: 1/);
   assert.match(host.confirmations[0], /reported findings or exited with code 1/);
+  assert.match(host.choices[0].labels[1], /authored.*offline/i);
 });
 
-test('marketplace validation selects a registered marketplace without exposing its source URL', async () => {
-  const host = harness({
-    picks: [4, 0],
-    marketplaces: [{ name: 'central', source: 'https://example.test/marketplace.json' }],
-    output: () => ({ stdout: 'Marketplace structure is valid.', stderr: '', exitCode: 0 })
+test('marketplace health offers registered reports without a workspace and selects projects only for authoring checks', async () => {
+  const global: Scope = { kind: 'global', label: 'Global (user)', path: '/home/test/.apm' };
+  const noWorkspace = harness({
+    scope: global, picks: [0, 0], registeredMarketplaces: [{ name: 'central', source: '/catalog' }],
+    output: () => ({ stdout: 'Valid marketplace.', stderr: '', exitCode: 0 })
   });
+  noWorkspace.extension.state.scopes = [global];
+  await noWorkspace.extension.marketplaceHealth();
+  assert.deepEqual(noWorkspace.choices[0].labels, [
+    'Validate a user-registered marketplace (network)', 'Audit user-registered marketplace dependencies (network)'
+  ]);
+  assert.deepEqual(Array.from(noWorkspace.argv[0]), ['marketplace', 'validate', 'central']);
+  assert.equal(noWorkspace.executionScopes[0]?.kind, 'global');
+
+  const project = harness({
+    scope: global, picks: [1, 1], output: () => ({ stdout: 'Offline check.', stderr: '', exitCode: 0 })
+  });
+  await project.extension.marketplaceHealth();
+  assert.deepEqual(project.choices[1].labels, ['project', 'other']);
+  assert.deepEqual(Array.from(project.argv[0]), ['marketplace', 'check', '--offline']);
+  assert.equal(project.executionScopes[0]?.path, '/other');
+});
+
+test('marketplace authoring reports keep the original project while the report picker is open', async () => {
+  const host = harness({ picks: [1], output: () => ({ stdout: 'Offline check.', stderr: '', exitCode: 0 }) });
+  let selected = host.extension.state.scopes[0];
+  Reflect.set(host.extension, 'scope', () => selected);
+  const pick = host.vscode.window.showQuickPick;
+  host.vscode.window.showQuickPick = async (items, input) => {
+    const result = await pick(items, input);
+    selected = host.extension.state.scopes[1];
+    return result;
+  };
   await host.extension.marketplaceHealth();
-  assert.deepEqual(Array.from(host.argv[0]), ['marketplace', 'validate', 'central']);
-  assert.match(host.previews[0].title, /central/);
-  assert.doesNotMatch(host.choices[1].labels.join(' '), /example\.test/);
-  assert.equal(host.confirmations.length, 0);
+  assert.equal(host.executionScopes[0]?.path, '/project');
+  assert.match(host.previews[0].title, /project/);
+
+  const closed = harness({ picks: [1] });
+  const pickBeforeClose = closed.vscode.window.showQuickPick;
+  closed.vscode.window.showQuickPick = async (items, input) => {
+    const result = await pickBeforeClose(items, input);
+    closed.extension.state.scopes = closed.extension.state.scopes.filter(scope => scope.path !== '/project');
+    return result;
+  };
+  await assert.rejects(closed.extension.marketplaceHealth(), /selected APM project is no longer open/);
+  assert.equal(closed.argv.length, 0);
+});
+
+test('marketplace validation and audit select the user registration, not a project override', async () => {
+  const project = [
+    { name: 'central', source: 'https://project.example.test/catalog', projectDeclared: true },
+    { name: 'project-only', source: 'https://project.example.test/only', projectDeclared: true }
+  ];
+  const registered = [{ name: 'central', source: 'https://user.example.test/catalog?token=synthetic-secret', ref: 'main', path: 'nested/marketplace.json' }];
+  for (const [index, command] of [[4, 'validate'], [5, 'audit']] as const) {
+    const host = harness({
+      picks: [index, 0], marketplaces: project, registeredMarketplaces: registered,
+      output: () => ({ stdout: 'Marketplace report.', stderr: '', exitCode: 0 })
+    });
+    await host.extension.marketplaceHealth();
+    assert.deepEqual(host.choices[1].labels, ['central']);
+    assert.match(host.choices[1].details[0]!, /User registry: https:\/\/user\.example\.test\/catalog\?token=\[redacted\]/);
+    assert.match(host.choices[1].details[0]!, /nested\/marketplace\.json/);
+    assert.doesNotMatch(host.choices[1].details[0]!, /synthetic-secret|project\.example/);
+    assert.deepEqual(Array.from(host.argv[0]), ['marketplace', command, 'central']);
+    assert.deepEqual(host.registryCommands, [['marketplace', command], ['marketplace', command, 'central']]);
+    assert.equal(host.executionScopes[0]?.kind, 'global');
+    assert.match(host.previews[0].title, /User registry/);
+    assert.equal(host.confirmations.length, 0);
+  }
+
+  const absent = harness({ picks: [4], marketplaces: project, registeredMarketplaces: [] });
+  await assert.rejects(absent.extension.marketplaceHealth(), /No user-registered marketplaces/);
+  assert.equal(absent.argv.length, 0);
+
+  const changed = harness({ picks: [4, 0], registryReads: [registered, [{ ...registered[0], ref: 'changed' }]] });
+  await assert.rejects(changed.extension.marketplaceHealth(), /selected user marketplace changed/i);
+  assert.equal(changed.argv.length, 0);
+
+  const duplicate = harness({ picks: [4, 0], registeredMarketplaces: [registered[0], { ...registered[0], name: 'CENTRAL' }] });
+  await assert.rejects(duplicate.extension.marketplaceHealth(), /duplicate marketplace names/i);
+  assert.equal(duplicate.argv.length, 0);
+
+  const invalid = harness({ picks: [4, 0], registeredMarketplaces: [{ name: '--help', source: '/catalog' }] });
+  await assert.rejects(invalid.extension.marketplaceHealth(), /invalid name/i);
+  assert.equal(invalid.argv.length, 0);
 });
 
 test('MCP registry discovery runs only the selected explicit query and preserves nonzero output', async () => {
@@ -1742,15 +1921,25 @@ test('lifecycle discovery and dry runs stay read-only while execution requires e
     assert.equal(dryRun.confirmations.length, 0);
     assert.match(dryRun.previews[0].content, /would fire 1 script/);
 
+    const compileDryRun = harness({
+      root, picks: [2, 6], output: () => ({ stdout: 'Dry-run: pre-compile.', stderr: '', exitCode: 0 })
+    });
+    await compileDryRun.extension.lifecycleWorkflows();
+    assert.deepEqual(Array.from(compileDryRun.argv[0]), ['lifecycle', 'test', 'pre-compile']);
+    assert.equal(compileDryRun.confirmations.length, 0);
+
     const executed = harness({
-      root,
-      picks: [3, 0],
+      root, picks: [3, 6],
       output: () => ({ stdout: 'Lifecycle event fired.', stderr: '', exitCode: 0 })
     });
     await executed.extension.lifecycleWorkflows();
-    assert.deepEqual(Array.from(executed.argv[0]), ['lifecycle', 'test', '--execute', 'pre-install']);
+    assert.deepEqual(Array.from(executed.argv[0]), ['lifecycle', 'test', '--execute', 'pre-compile']);
     assert.match(executed.confirmations[0], /runs project-defined commands/);
     assert.match(executed.previews[0].content, /Lifecycle event fired/);
+
+    const cancelled = harness({ root, picks: [3, 6], cancelConfirmation: true });
+    await cancelled.extension.lifecycleWorkflows();
+    assert.equal(cancelled.argv.length, 0);
   } finally { await rm(root, { recursive: true, force: true }); }
 });
 
@@ -1769,7 +1958,7 @@ test('lifecycle trust changes and forced initialization use confirmed APM mutati
     });
     await trusted.extension.lifecycleWorkflows();
     assert.deepEqual(Array.from(trusted.argv[0]), ['lifecycle', 'trust']);
-    assert.match(trusted.confirmations[0], /during future installs/);
+    assert.match(trusted.confirmations[0], /during future installs, updates, uninstalls, and compilation/);
 
     const replaced = harness({
       root,
@@ -1999,6 +2188,30 @@ test('More APM actions picker exposes recently added workflows', async () => {
   assert.deepEqual(devArgs, [undefined, false, false, true]);
 });
 
+test('More APM actions hides project-only workflows without hiding global reports', async () => {
+  const global: Scope = { kind: 'global', label: 'Global (user)', path: '/home/test/.apm' };
+  const withWorkspace = harness({ scope: global });
+  await withWorkspace.extension.moreActions();
+  assert.ok(withWorkspace.choices[0].labels.includes('Find File Owner'));
+  assert.ok(withWorkspace.choices[0].labels.includes('Manage Lifecycle Workflows'));
+
+  for (const [index, method] of [[3, 'reviewExecutableTrust'], [6, 'marketplaceHealth']] as const) {
+    const withoutWorkspace = harness({ scope: global, picks: [index] });
+    withoutWorkspace.extension.state.scopes = [global];
+    Reflect.set(withoutWorkspace.vscode.workspace, 'workspaceFolders', undefined);
+    let invoked = false;
+    Reflect.set(withoutWorkspace.extension, method, async () => { invoked = true; });
+    await withoutWorkspace.extension.moreActions();
+    const labels = withoutWorkspace.choices[0].labels;
+    assert.ok(!labels.includes('Find File Owner'));
+    assert.ok(!labels.includes('Manage Lifecycle Workflows'));
+    assert.ok(labels.includes('Review Executable Trust'));
+    assert.ok(labels.includes('Check Marketplace Health'));
+    assert.equal(invoked, true);
+    assert.equal(withoutWorkspace.argv.length, 0);
+  }
+});
+
 test('dependency links navigate to the package scope in the existing browser without running a tree command', async () => {
   const host = harness();
   await host.extension.handle({ type: 'dependencies' }, {
@@ -2136,6 +2349,31 @@ test('native script selection starts only the chosen folder-bound VS Code task',
     const cancelled = harness({ root, scriptsEnabled: true, tasks });
     await cancelled.extension.workflow('runScript');
     assert.equal(cancelled.executions.length, 0);
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+test('script execution uses the selected folder opt-in in a multi-root workspace', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'apm-script-scope-'));
+  try {
+    const other = join(root, 'other');
+    await mkdir(other);
+    await writeFile(join(root, 'apm.yml'), 'name: first\nscripts:\n  check: echo first\n');
+    await writeFile(join(other, 'apm.yml'), 'name: second\nscripts:\n  check: echo second\n');
+    const global: Scope = { kind: 'global', label: 'Global (user)', path: '/home/test/.apm' };
+    const tasks = [{ definition: { workflow: 'script', script: 'check' }, scope: { uri: { fsPath: other } } }];
+    const enabled = harness({
+      root, scope: global, scriptsEnabled: false, scriptsEnabledByRoot: { [other]: true }, picks: [1, 0], tasks
+    });
+    enabled.extension.state.scopes[1] = { kind: 'workspace', label: 'other', path: other };
+    await enabled.extension.workflow('runScript');
+    assert.equal(enabled.executions[0].task, tasks[0]);
+
+    const disabled = harness({
+      root, scope: global, scriptsEnabled: true, scriptsEnabledByRoot: { [root]: false, [other]: true }, picks: [0], tasks
+    });
+    disabled.extension.state.scopes[1] = { kind: 'workspace', label: 'other', path: other };
+    await assert.rejects(disabled.extension.workflow('runScript'), /includeScripts/);
+    assert.equal(disabled.executions.length, 0);
   } finally { await rm(root, { recursive: true, force: true }); }
 });
 

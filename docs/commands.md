@@ -17,7 +17,7 @@ Every extension command starts with **APM:** in the Command Palette (**View** > 
 | **APM: Open Package Browser** | Browse packages in a large window. See [Package browser window](package-browser.md#package-browser-window). | **Open Package Browser** in the APM view toolbar | Always |
 | **APM: Manage Marketplaces** | Open the package browser on **Marketplaces** to add, change, copy, or remove project and user marketplaces. See [Marketplaces](marketplaces.md#manage-marketplaces). | **Add marketplace** in the APM view; **Marketplaces** in the package browser | Always; changes require a trusted workspace |
 | **APM: Install or Upgrade CLI** | Install or upgrade the APM CLI. See [Set up the APM CLI](getting-started.md#set-up-the-apm-cli). | **Install APM CLI** in the APM view; **Update APM** in compatibility notifications | Always |
-| **APM: Run Doctor** | Run `apm doctor` and open the health check in a read-only document. | **Run Doctor** in error notifications | Always |
+| **APM: Run Doctor** | Run `apm doctor` and open the health check in a read-only document. | **Run Doctor** in error notifications | Trusted |
 | **APM: Sign in to GitHub** | Authorize a GitHub account through VS Code Accounts. See [Private repositories](private-repositories.md). | Authentication error notifications | Always |
 | **APM: Manage MCP Servers** | Open the package browser on **MCP servers** to add, remove, or inspect project and global MCP servers. See [Manage MCP servers](mcp-servers.md#manage-mcp-servers). | **MCP servers** in the package browser; More APM Actions | Always; changes require a trusted workspace |
 | **APM: Manage Repository Accounts** | Connect accounts, add tokens, approve hosts, or remove repository credentials. | Authentication error notifications, **Repository accounts** on the package browser's **Marketplaces** page | Always |
@@ -31,7 +31,7 @@ Every extension command starts with **APM:** in the Command Palette (**View** > 
 | **APM: Preview Compilation** | Open the `apm compile --dry-run` plan in read-only editors. | `apm.yml` editor title | Trusted, folder |
 | **APM: Validate Manifest and Primitives** | Run `apm compile --validate`. | `apm.yml` editor title; `apm.yml` Explorer context menu; `validate` task | Trusted, folder |
 | **APM: Audit Workspace** | Open a read-only audit report and publish findings to **Problems**. | `apm.yml` Explorer context menu; `audit` task | Trusted, folder |
-| **APM: Run Script** | Pick and run a named manifest script as a task. See [Manifest scripts](projects.md#manifest-scripts). | **Tasks: Run Task** | Trusted, folder, `apm.tasks.includeScripts` enabled |
+| **APM: Run Script** | Pick and run a named manifest script as a task. See [Manifest scripts](projects.md#manifest-scripts). | **Tasks: Run Task** | Trusted, folder; the selected folder must enable `apm.tasks.includeScripts` to run |
 | **APM: Manage Lifecycle Workflows** | Inspect, test, run, and trust lifecycle scripts. See [Lifecycle workflows](projects.md#lifecycle-workflows). | More APM Actions | Trusted, folder |
 
 ### Dependencies
@@ -47,17 +47,17 @@ Every extension command starts with **APM:** in the Command Palette (**View** > 
 
 | Command | What it does | Also available from | Shown when |
 | --- | --- | --- | --- |
-| **APM: Review Executable Trust** | Open policy status, pending approvals, or effective trust decisions. See [Security and trust](security-and-trust.md#executable-trust-and-policy). | More APM Actions | Trusted, folder |
+| **APM: Review Executable Trust** | Open policy status, pending approvals, or effective trust decisions. See [Security and trust](security-and-trust.md#executable-trust-and-policy). | More APM Actions | Trusted |
 | **APM: Explain Package Policy** | Explain a package's effective policy decision. | **Explain Policy** in error notifications; More APM Actions | Trusted |
 | **APM: Manage Executable Trust** | Approve or deny a package's executable primitives. | More APM Actions | Trusted |
-| **APM: Check Marketplace Health** | Run marketplace checks, outdated reports, validation, or audits. See [Check marketplace health](marketplaces.md#check-marketplace-health). | More APM Actions | Trusted, folder |
+| **APM: Check Marketplace Health** | Run marketplace checks, outdated reports, validation, or audits. See [Check marketplace health](marketplaces.md#check-marketplace-health). | More APM Actions | Trusted; authoring checks also require a folder |
 | **APM: Discover MCP Servers** | List, search, or show servers in the MCP registry. See [MCP servers](mcp-servers.md). | More APM Actions | Trusted |
 | **APM: Add MCP Server** | Add a registry, local command, or remote MCP server to a project or your user manifest. See [Add an MCP server](mcp-servers.md#add-an-mcp-server). | **Add MCP server** on the package browser's **MCP servers** page; More APM Actions | Trusted |
-| **More APM Action...** | Open the More APM Actions picker. | The APM view's **...** menu | Trusted |
+| **APM: More APM Action...** | Open the More APM Actions picker. | **More APM Action...** in the APM view's **...** menu | Trusted |
 
 ## More APM Actions
 
-**More APM Actions** groups the less frequent workflows in one searchable picker. Open it from the **...** menu at the top right of the APM view, or run **More APM Action...**. It contains:
+**More APM Actions** groups the less frequent workflows in one searchable picker. Open **More APM Action...** from the **...** menu at the top right of the APM view, or run **APM: More APM Action...** from the Command Palette. It contains:
 
 - **Dependency Reports**, **View Dependency Tree**, **Explain Dependency**, and **Find File Owner**.
 - **Restore Dependencies** and **Restore Dependencies (Frozen)**.
@@ -66,6 +66,8 @@ Every extension command starts with **APM:** in the Command Palette (**View** > 
 - **Check Marketplace Health**.
 - **Discover MCP Servers**, **Add MCP Server**, and **Manage MCP Servers**.
 - **Manage Lifecycle Workflows**.
+
+**Find File Owner** and **Manage Lifecycle Workflows** appear only when a workspace folder is open. Global trust and registered-marketplace reports remain available without one.
 
 ## Commands outside the Command Palette
 

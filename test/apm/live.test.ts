@@ -5,17 +5,62 @@ import { mkdtemp, mkdir, readFile, writeFile, rm, readdir } from 'node:fs/promis
 import { isSeq, parseDocument } from 'yaml';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { pathToFileURL } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
 import { record } from '../../src/apm/adapters';
 import { ApmClient } from '../../src/apm/client';
-import { formatWorkspaceAudit, parseAudit } from '../../src/apm/actions';
+import { formatWorkspaceAudit, parseAudit, parseTargets } from '../../src/apm/actions';
 import { descriptors } from '../../src/apm/commands';
 import { addArguments, matches, parseEntry } from '../../src/config/marketplaces';
 import { readProjectMarketplaces } from '../../src/apm/manifest';
 
 const executable = process.env.APM_TEST_EXECUTABLE;
 const git = promisify(execFile);
+test('settings target choices stay aligned with the APM CLI', { skip: !executable, timeout: 30_000 }, async () => {
+  const home = await mkdtemp(join(tmpdir(), 'apm-target-settings-'));
+  try {
+    const client = new ApmClient({ executable: executable!, cwd: home, home });
+    const result = await client.execute(['install', '--help']);
+    assert.equal(result.exitCode, 0, result.stdout + result.stderr);
+    const manifest = JSON.parse(await readFile('package.json', 'utf8')) as {
+      contributes: { configuration: { properties: Record<string, { items?: { enum?: string[] } }> }[] }
+    };
+    const choices = manifest.contributes.configuration.flatMap(group => group.properties['apm.config.target']?.items?.enum ?? []);
+    assert.deepEqual(choices, parseTargets(result.stdout));
+  } finally { await rm(home, { recursive: true }); }
+});
+
+test('real lifecycle tests support the pre-compile event without execution', { skip: !executable, timeout: 30_000 }, async () => {
+  const home = await mkdtemp(join(tmpdir(), 'apm-lifecycle-test-'));
+  try {
+    await writeFile(join(home, 'apm.yml'), 'name: lifecycle-test\nversion: 1.0.0\n');
+    const client = new ApmClient({ executable: executable!, cwd: home, home });
+    const result = await client.execute(['lifecycle', 'test', 'pre-compile']);
+    assert.equal(result.exitCode, 0, result.stdout + result.stderr);
+    assert.match(result.stdout, /pre-compile/i);
+  } finally { await rm(home, { recursive: true, force: true }); }
+});
+
+test('real executable trust reports support global scope without a project', { skip: !executable, timeout: 30_000 }, async () => {
+  const home = await mkdtemp(join(tmpdir(), 'apm-global-policy-'));
+  try {
+    const apmHome = join(home, '.apm');
+    await mkdir(apmHome);
+    await writeFile(join(apmHome, 'apm.yml'), 'name: global-test\nversion: 1.0.0\ndependencies:\n  apm: []\n');
+    const client = new ApmClient({
+      executable: executable!, cwd: home, home, environment: async () => ({ APM_HOME: apmHome })
+    });
+    for (const args of [
+      ['policy', 'status', '--json', '--global'], ['approve', '--pending', '--global'], ['approve', '--list', '--global']
+    ]) {
+      const result = await client.execute(args);
+      assert.equal(result.exitCode, 0, result.stdout + result.stderr);
+      assert.ok(result.stdout.trim(), args.join(' '));
+      if (args[0] === 'policy') assert.doesNotThrow(() => JSON.parse(result.stdout));
+    }
+  } finally { await rm(home, { recursive: true, force: true }); }
+});
+
 test('real workspace audit renders its JSON as a readable report', { skip: !executable, timeout: 30_000 }, async () => {
   const home = await mkdtemp(join(tmpdir(), 'apm-audit-report-'));
   try {
@@ -273,6 +318,45 @@ test('project-declared marketplace overrides a same-named registered catalog', {
     assert.equal(install.exitCode, 0, install.stdout + install.stderr);
     assert.match(await readFile(join(project, '.agents', 'skills', 'sample', 'SKILL.md'), 'utf8'), /PROJECT/);
   } finally { await rm(home, { recursive: true }); }
+});
+
+test('real marketplace health reports target the user registration outside a project', { skip: !executable, timeout: 60_000 }, async () => {
+  const home = await mkdtemp(join(tmpdir(), 'apm-marketplace-health-'));
+  try {
+    const project = join(home, 'project'), registered = join(home, 'registered'), declared = join(home, 'declared');
+    await mkdir(project); await mkdir(registered); await mkdir(declared);
+    await writeFile(join(registered, 'marketplace.json'), JSON.stringify({
+      name: 'shared', owner: { name: 'Example' }, plugins: [
+        { name: 'registered', source: './package', version: '1.0.0', description: 'Registered package' }
+      ]
+    }));
+    await writeFile(join(declared, 'marketplace.json'), JSON.stringify({
+      name: 'shared', owner: { name: 'Example' }, plugins: [
+        { name: 'project-one', source: './one', version: '1.0.0', description: 'First project package' },
+        { name: 'project-two', source: './two', version: '1.0.0', description: 'Second project package' }
+      ]
+    }));
+    await writeFile(join(project, 'apm.yml'), `name: project\nversion: 1.0.0\nmarketplaces:\n  - name: shared\n    source: ${JSON.stringify(declared)}\n  - name: project-only\n    source: ${JSON.stringify(declared)}\n`);
+    await mkdir(join(home, '.apm'));
+    await writeFile(join(home, '.apm', 'marketplaces.json'), JSON.stringify({ marketplaces: [{ name: 'shared', url: declared }] }));
+    const apmHome = join(home, 'custom-apm-home');
+    const client = new ApmClient({
+      executable: executable!, cwd: home, home, environment: async () => ({ APM_HOME: apmHome })
+    });
+    const added = await client.execute(['marketplace', 'add', registered, '--name', 'shared']);
+    assert.equal(added.exitCode, 0, added.stdout + added.stderr);
+    assert.equal((await client.getMarketplaces())[0].source, declared);
+    const source = (await client.getCommandMarketplaces(['marketplace', 'validate']))[0].source;
+    assert.equal(source.startsWith('file:') ? fileURLToPath(source) : source, registered);
+    const validation = await client.execute(['marketplace', 'validate', 'shared']);
+    assert.equal(validation.exitCode, 0, validation.stdout + validation.stderr);
+    assert.match(validation.stdout, /Found 1 plugins/);
+    const audit = await client.execute(['marketplace', 'audit', 'shared']);
+    assert.equal(audit.exitCode, 0, audit.stdout + audit.stderr);
+    assert.match(audit.stdout, /Checking 1 plugin/);
+    const projectOnly = await client.execute(['marketplace', 'validate', 'project-only']);
+    assert.notEqual(projectOnly.exitCode, 0);
+  } finally { await rm(home, { recursive: true, force: true }); }
 });
 
 test('real project SSH marketplace reads the checkout cached by APM', {

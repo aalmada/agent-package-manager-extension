@@ -100,6 +100,54 @@ test('marketplace registry reads both current and legacy shapes without writing'
   } finally { await rm(home, { recursive: true }); }
 });
 
+test('command marketplace registry follows the CLI APM_HOME and working directory', async () => {
+  const home = await mkdtemp(join(tmpdir(), 'apm-command-registry-'));
+  try {
+    const cwd = join(home, 'project');
+    for (const [directory, name] of [
+      [home, 'home-root'], [join(home, '.apm'), 'default'], [join(home, 'custom'), 'home-custom'], [join(cwd, 'custom'), 'project-custom']
+    ]) {
+      await mkdir(directory, { recursive: true });
+      await writeFile(join(directory, 'marketplaces.json'), JSON.stringify({ marketplaces: [{ name, url: `/catalog/${name}` }] }));
+    }
+    let apmHome = '';
+    const client = new ApmClient({ executable: '/must-not-start', cwd, home, environment: async () => ({ APM_HOME: apmHome }) });
+    for (const [configured, expected] of [
+      ['', 'default'], ['~', 'home-root'], [join(home, 'custom'), 'home-custom'], ['custom', 'project-custom'], ['~/custom', 'home-custom']
+    ]) {
+      apmHome = configured;
+      assert.equal((await client.getCommandMarketplaces(['marketplace', 'validate']))[0].name, expected);
+    }
+    apmHome = '~another-user/custom';
+    await assert.rejects(client.getCommandMarketplaces(['marketplace', 'audit']), /Use an absolute path/);
+  } finally { await rm(home, { recursive: true, force: true }); }
+});
+
+test('command marketplace registry preserves symlink traversal in APM_HOME', { skip: process.platform === 'win32' }, async () => {
+  const home = await mkdtemp(join(tmpdir(), 'apm-command-registry-symlink-'));
+  try {
+    const cwd = join(home, 'project'), actual = join(home, 'actual');
+    await mkdir(join(actual, 'child'), { recursive: true });
+    await mkdir(join(actual, 'registry'), { recursive: true });
+    await mkdir(join(cwd, 'registry'), { recursive: true });
+    await symlink(join(actual, 'child'), join(cwd, 'link'), 'dir');
+    for (const [directory, name] of [
+      [join(actual, 'registry'), 'symlink-target'], [join(cwd, 'registry'), 'normalized-path']
+    ]) {
+      await writeFile(join(directory, 'marketplaces.json'), JSON.stringify({ marketplaces: [{ name, url: `/catalog/${name}` }] }));
+    }
+
+    let apmHome = '';
+    const client = new ApmClient({
+      executable: '/must-not-start', cwd, home,
+      environment: async () => ({ APM_HOME: apmHome })
+    });
+    for (apmHome of ['link/../registry', '~/project/link/../registry']) {
+      assert.equal((await client.getCommandMarketplaces(['marketplace', 'validate']))[0].name, 'symlink-target');
+    }
+  } finally { await rm(home, { recursive: true }); }
+});
+
 test('catalog details use the plugin repository fetcher without requiring a globally authenticated CLI view', async t => {
   const home = await mkdtemp(join(tmpdir(), 'apm-private-details-'));
   try {

@@ -2,7 +2,7 @@
 
 An APM project is a workspace folder with an `apm.yml` manifest. This page covers creating a project, editing its manifest, and running project workflows such as compilation, validation, audits, tasks, and lifecycle scripts.
 
-Project workflows require a trusted workspace with an open folder. When a workflow starts from a manifest, it uses that manifest's folder; otherwise it uses the current folder or asks you to choose a project. A running workflow keeps the folder it started with.
+Project workflows require a trusted workspace with an open folder. Context actions accept only a workspace-root folder or its root `apm.yml`; nested and external resources are rejected. Other entry points use the current folder or ask you to choose a project. A running workflow keeps the folder it started with.
 
 ## Initialize a project
 
@@ -10,7 +10,7 @@ Project workflows require a trusted workspace with an open folder. When a workfl
 | --- | --- |
 | APM view | Choose **Initialize APM project**. It appears when the current folder has no manifest. |
 | Command Palette | Run **APM: Initialize Project**. |
-| Explorer | Right-click a folder and choose **APM: Initialize Project**. |
+| Explorer | Right-click a workspace-root folder and choose **APM: Initialize Project**. |
 
 The extension asks for each value in a native input box:
 
@@ -106,26 +106,26 @@ Supported `workflow` values are `compile`, `watch`, `validate`, `audit`, and `sc
 
 Named scripts in `apm.yml` run project-defined commands, so they are off by default.
 
-1. Enable `apm.tasks.includeScripts` in Settings. APM's experimental script support must also be enabled.
+1. Enable `apm.tasks.includeScripts` for the project folder in Settings. APM's experimental script support must also be enabled.
 2. Run **APM: Run Script** from the Command Palette and pick a script, or run its `script: <name>` task from **Tasks: Run Task**. Saved script tasks also set `"script": "<name>"`.
 3. Confirm the run.
 
-**APM: Run Script** appears in the Command Palette only when the setting is enabled. Interactive scripts run in their own terminal. Script tasks keep their existing environment and Git or SSH authentication; they do not receive the extension's repository credentials.
+**APM: Run Script** appears in the Command Palette when a trusted workspace has a folder. The selected project's setting is checked before a script can run. Interactive scripts run in their own terminal. Script tasks keep their existing environment and Git or SSH authentication; they do not receive the extension's repository credentials.
 
 Stop any task with **Tasks: Terminate Task**. Task output stays in its terminal; native workflow logs stay in the **APM** output channel. Compilation and script tasks can change project files, so inspect the project and preview compilation when appropriate.
 
 ## Lifecycle workflows
 
-APM lifecycle scripts run around package installs, updates, and uninstalls. Run **APM: Manage Lifecycle Workflows** from the Command Palette or **More APM Actions**, choose a project, then choose an action:
+APM lifecycle scripts run around package installs, updates, uninstalls, and compilation. Run **APM: Manage Lifecycle Workflows** from the Command Palette or **More APM Actions**, choose a project, then choose an action:
 
 | Action | Effect | Confirmation |
 | --- | --- | --- |
 | **Inspect discovered lifecycle scripts** | Lists scripts APM discovers from project, user, and policy sources. | No |
 | **Validate lifecycle scripts** | Checks discovered script files without running them. | No |
-| **Test lifecycle event (dry run)** | Previews the scripts matching one of the six events: `pre-install`, `post-install`, `pre-update`, `post-update`, `pre-uninstall`, or `post-uninstall`. | No |
+| **Test lifecycle event (dry run)** | Previews the scripts matching `pre-install`, `post-install`, `pre-update`, `post-update`, `pre-uninstall`, `post-uninstall`, or `pre-compile`. | No |
 | **Execute lifecycle event scripts** | Runs the scripts for the chosen event. | Yes |
-| **Trust project lifecycle scripts** | Allows the project's lifecycle block to run during installs. | Yes |
-| **Revoke lifecycle trust** | Prevents the project's lifecycle block from running during installs. | Yes |
+| **Trust project lifecycle scripts** | Allows the project's lifecycle block to run during supported APM operations. | Yes |
+| **Revoke lifecycle trust** | Prevents the project's lifecycle block from running during supported APM operations. | Yes |
 | **Add starter lifecycle block** | Adds an example block to `apm.yml`. Edit and validate it before trusting it. | Yes |
 | **Replace lifecycle block (overwrite)** | Overwrites the existing lifecycle definition. | Yes |
 

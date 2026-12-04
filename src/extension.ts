@@ -401,11 +401,14 @@ class ApmExtension implements vscode.Disposable {
     this.notifyError(message, context);
   }
   private notifyError(message: string, context?: PanelContext) {
-    const labels = recoveryActions(message).map(action => ({ output: 'Show APM Output', doctor: 'Run Doctor', authentication: 'Authentication Help', policy: 'Explain Policy', targets: 'Show Targets', retry: 'Retry' })[action]);
-    if (context?.retry && !labels.includes('Retry')) labels.push('Retry');
+    const trusted = vscode.workspace.isTrusted;
+    const labels = trusted
+      ? recoveryActions(message).map(action => ({ output: 'Show APM Output', doctor: 'Run Doctor', authentication: 'Authentication Help', policy: 'Explain Policy', targets: 'Show Targets', retry: 'Retry' })[action])
+      : ['Show APM Output', 'Manage Workspace Trust'];
+    if (trusted && context?.retry && !labels.includes('Retry')) labels.push('Retry');
     const forceUpdate = context?.forceUpdate;
     const failureDetails = context?.extra.actionResult?.output;
-    const canForceUpdate = !!forceUpdate && context?.extra.actionResult?.action === 'update' &&
+    const canForceUpdate = trusted && !!forceUpdate && context?.extra.actionResult?.action === 'update' &&
       context.extra.actionResult.status === 'failed' && isFileUpdateConflict([message, failureDetails].filter(Boolean).join('\n'));
     if (canForceUpdate) labels.unshift('Force Update');
     if (labels.includes('Authentication Help')) labels.unshift('Manage Repository Accounts', 'Sign in to GitHub');
@@ -418,6 +421,7 @@ class ApmExtension implements vscode.Disposable {
     void vscode.window.showErrorMessage(message, ...labels).then(choice => {
       const workflow = choice === 'Run Doctor' ? 'doctor' : choice === 'Explain Policy' ? 'policy' : undefined;
       if (choice === 'Show APM Output') this.output.show();
+      else if (choice === 'Manage Workspace Trust') void vscode.commands.executeCommand('workbench.trust.manage').then(undefined, error => this.report(error, context));
       else if (workflow) void this.workflow(workflow, undefined, scope).catch(error => this.report(error, context));
       else if (choice === 'Show Targets') void this.showTargets(context).catch(error => this.report(error, context));
       else if (choice === 'Authentication Help') void vscode.env.openExternal(vscode.Uri.parse('https://microsoft.github.io/apm/getting-started/authentication/'));
@@ -876,7 +880,19 @@ class ApmExtension implements vscode.Disposable {
     return vscode.window.showQuickPick(items, { title: `${title} — ${scope.label}`, placeHolder });
   }
   async workflow(workflow: Workflow, uri?: vscode.Uri, capturedScope?: Scope) {
-    const scope = await this.workflowScope(uri, capturedScope, workflow !== 'previewInstall' && workflow !== 'doctor' && workflow !== 'policy');
+    const projectOnly = workflow !== 'previewInstall' && workflow !== 'doctor' && workflow !== 'policy';
+    if (uri && projectOnly) {
+      this.requireTrust();
+      const folder = uri.scheme === 'file' ? vscode.workspace.getWorkspaceFolder(uri) : undefined;
+      const selectedPath = folder && relative(folder.uri.fsPath, uri.fsPath);
+      if (!folder || (selectedPath !== '' && (workflow === 'initialize' || selectedPath !== 'apm.yml')) ||
+        (capturedScope && (capturedScope.kind !== 'workspace' || relative(folder.uri.fsPath, capturedScope.path) !== ''))) {
+        throw new Error(workflow === 'initialize'
+          ? 'Select an open workspace folder root to initialize an APM project.'
+          : 'Select an open workspace folder root or its root apm.yml for this APM action.');
+      }
+    }
+    const scope = await this.workflowScope(uri, capturedScope, projectOnly);
     if (!scope) return;
     if (workflow === 'previewInstall') { await this.installPackage(scope, true); return; }
     if (workflow === 'runScript') { await this.runProjectScript(scope); return; }
@@ -887,7 +903,11 @@ class ApmExtension implements vscode.Disposable {
         'Select an installed dependency', 'Install a package before inspecting its policy.');
       if (!item) return;
       const packageName = this.checkedInstalledIdentity(item);
-      await this.showPolicyReport(scope, `Executable trust policy: ${packageName}`, ['policy', 'explain', packageName]);
+      if (scope.kind === 'global' && !await this.client(scope).supports(['policy', 'explain'], ['--global'])) {
+        throw new Error('This APM CLI cannot explain global package policy. Upgrade APM.');
+      }
+      await this.showPolicyReport(scope, `Executable trust policy: ${packageName} — ${scope.label}`,
+        ['policy', 'explain', ...(scope.kind === 'global' ? ['--global'] : []), packageName]);
       return;
     }
     let inputLines: string[] | undefined;
@@ -947,7 +967,7 @@ class ApmExtension implements vscode.Disposable {
   }
   async reviewExecutableTrust() {
     this.requireTrust();
-    const scope = await this.workflowScope(undefined, undefined, true);
+    const scope = await this.workflowScope();
     if (!scope) return;
     const reports = [
       { label: 'Policy status', description: 'Discovery source, cache, and effective rules', title: 'APM policy status', args: ['policy', 'status', '--json'], json: true },
@@ -956,32 +976,57 @@ class ApmExtension implements vscode.Disposable {
     ];
     const picked = await this.chooseScopedAction(reports, scope, 'Review executable trust', 'Choose a read-only policy report');
     if (!picked) return;
-    await this.showPolicyReport(scope, picked.title, picked.args, picked.json);
+    const args = [...picked.args, ...(scope.kind === 'global' ? ['--global'] : [])];
+    if (scope.kind === 'global' && !await this.client(scope).supports(
+      picked.args.filter(arg => !arg.startsWith('--')), args.filter(arg => arg.startsWith('--'))
+    )) throw new Error('This APM CLI cannot report global executable trust. Upgrade APM.');
+    await this.showPolicyReport(scope, `${picked.title} — ${scope.label}`, args, picked.json);
   }
   async marketplaceHealth() {
     this.requireTrust();
-    const scope = await this.workflowScope(undefined, undefined, true);
-    if (!scope) return;
+    const capturedScope = { ...this.scope() };
     const reports = [
-      { label: 'Check marketplace entries (network)', description: 'Resolve entries from the project marketplace configuration', title: 'Marketplace entry check', args: ['marketplace', 'check'] },
-      { label: 'Check marketplace entries (offline)', description: 'Validate schema and cached refs without network access', title: 'Offline marketplace entry check', args: ['marketplace', 'check', '--offline'] },
-      { label: 'Show outdated marketplace packages (network)', description: 'Look for available upgrades', title: 'Outdated marketplace packages', args: ['marketplace', 'outdated'] },
-      { label: 'Show outdated packages (offline)', description: 'Use cached refs only', title: 'Offline outdated marketplace packages', args: ['marketplace', 'outdated', '--offline'] },
-      { label: 'Validate a registered marketplace', description: 'Check marketplace structure and plugin schema', title: 'Marketplace validation', args: ['marketplace', 'validate'], marketplaceCommand: 'validate' as const },
-      { label: 'Audit marketplace dependencies (may fetch refs)', description: 'Check whether plugin dependencies resolve through the marketplace', title: 'Marketplace dependency audit', args: ['marketplace', 'audit'], marketplaceCommand: 'audit' as const }
+      { label: 'Check authored marketplace entries (network)', description: 'Resolve entries from the project marketplace: block', title: 'Marketplace entry check', args: ['marketplace', 'check'], projectOnly: true },
+      { label: 'Check authored marketplace entries (offline)', description: 'Validate the authored marketplace schema and cached refs', title: 'Offline marketplace entry check', args: ['marketplace', 'check', '--offline'], projectOnly: true },
+      { label: 'Show outdated authored marketplace packages (network)', description: 'Look for upgrades to entries in the project marketplace: block', title: 'Outdated marketplace packages', args: ['marketplace', 'outdated'], projectOnly: true },
+      { label: 'Show outdated authored marketplace packages (offline)', description: 'Check authored marketplace entries using cached refs only', title: 'Offline outdated marketplace packages', args: ['marketplace', 'outdated', '--offline'], projectOnly: true },
+      { label: 'Validate a user-registered marketplace (network)', description: 'Check marketplace structure and plugin schema', title: 'Marketplace validation', args: ['marketplace', 'validate'], marketplaceCommand: 'validate' as const },
+      { label: 'Audit user-registered marketplace dependencies (network)', description: 'Check dependency resolution and fetch package refs as needed', title: 'Marketplace dependency audit', args: ['marketplace', 'audit'], marketplaceCommand: 'audit' as const }
     ];
-    const picked = await this.chooseScopedAction(reports, scope, 'Marketplace health', 'Choose a read-only check; network actions are labeled');
+    const hasWorkspace = this.state.scopes.some(scope => scope.kind === 'workspace');
+    const picked = await vscode.window.showQuickPick(reports.filter(report => !('projectOnly' in report) || hasWorkspace), {
+      title: 'Marketplace health', placeHolder: 'Choose a read-only check; network actions are labeled'
+    });
     if (!picked) return;
+    const scope = 'projectOnly' in picked ? await this.workflowScope(undefined, capturedScope, true) : this.globalScope();
+    if (!scope) return;
+    if (scope.kind === 'workspace' && !this.state.scopes.some(candidate => isSameScope(candidate, scope))) {
+      throw new Error('The selected APM project is no longer open. Run marketplace health again.');
+    }
     const args = [...picked.args];
     let title = `${picked.title} — ${scope.label}`;
     if ('marketplaceCommand' in picked) {
-      if (!this.state.marketplaces.length) throw new Error('No registered marketplaces are available to validate or audit.');
-      const selected = await vscode.window.showQuickPick(this.state.marketplaces.map(marketplace => ({
-        label: marketplace.name, marketplace
-      })), { title: picked.title, placeHolder: 'Choose a registered marketplace' });
+      const client = this.client(scope);
+      const registered = await client.getCommandMarketplaces(args);
+      if (!registered.length) throw new Error('No user-registered marketplaces are available to validate or audit.');
+      const selected = await vscode.window.showQuickPick(registered.map(marketplace => ({
+        label: redact(marketplace.name),
+        detail: `User registry: ${redact(marketplace.source)}${marketplace.ref ? ` (${redact(marketplace.ref)})` : ''}${typeof marketplace.path === 'string' && marketplace.path ? ` — ${redact(marketplace.path)}` : ''}`,
+        marketplace
+      })), { title: picked.title, placeHolder: 'Choose a marketplace from the user registry' });
       if (!selected) return;
+      if (!selected.marketplace.name || selected.marketplace.name.startsWith('-') || /[\r\n\0]/.test(selected.marketplace.name)) {
+        throw new Error('The selected user marketplace has an invalid name. Correct the registration and retry.');
+      }
+      const matches = registered.filter(marketplace => marketplace.name.toLowerCase() === selected.marketplace.name.toLowerCase());
+      if (matches.length !== 1) throw new Error(`The user registry contains duplicate marketplace names for "${redact(selected.marketplace.name)}". Resolve the duplicates first.`);
       args.push(selected.marketplace.name);
-      title = `${picked.title}: ${selected.marketplace.name} — ${scope.label}`;
+      const current = (await client.getCommandMarketplaces(args))
+        .filter(marketplace => marketplace.name.toLowerCase() === selected.marketplace.name.toLowerCase());
+      if (current.length !== 1 || marketplaceCatalogKey(current[0]) !== marketplaceCatalogKey(selected.marketplace)) {
+        throw new Error('The selected user marketplace changed. Run marketplace health again.');
+      }
+      title = `${picked.title}: ${redact(selected.marketplace.name)} — ${selected.detail}`;
     }
     await this.showInspectionReport(scope, title, args, {
       emptyMessage: 'APM returned an empty marketplace health report. Review APM Output.'
@@ -1033,8 +1078,8 @@ class ApmExtension implements vscode.Disposable {
       { label: 'Validate lifecycle scripts', description: 'Check discovered script files without running them', actionType: 'report', args: ['lifecycle', 'validate'], title: 'Lifecycle script validation' },
       { label: 'Test lifecycle event (dry run)', description: 'Preview matching scripts without running commands or requests', actionType: 'test', execute: false },
       { label: 'Execute lifecycle event scripts', description: 'Run project-defined scripts; explicit confirmation required', actionType: 'test', execute: true },
-      { label: 'Trust project lifecycle scripts', description: 'Allow this project lifecycle block to run during installs', actionType: 'command', id: 'lifecycle trust', options: {}, title: 'Trust project lifecycle scripts' },
-      { label: 'Revoke lifecycle trust', description: 'Prevent this project lifecycle block from running during installs', actionType: 'command', id: 'lifecycle untrust', options: {}, title: 'Revoke project lifecycle trust' },
+      { label: 'Trust project lifecycle scripts', description: 'Allow this project lifecycle block to run during APM operations', actionType: 'command', id: 'lifecycle trust', options: {}, title: 'Trust project lifecycle scripts' },
+      { label: 'Revoke lifecycle trust', description: 'Prevent this project lifecycle block from running during APM operations', actionType: 'command', id: 'lifecycle untrust', options: {}, title: 'Revoke project lifecycle trust' },
       { label: 'Add starter lifecycle block', description: 'Add an example lifecycle block to apm.yml', actionType: 'command', id: 'lifecycle init', options: {}, title: 'Add starter lifecycle block' },
       { label: 'Replace lifecycle block (overwrite)', description: 'Overwrite the existing lifecycle definition in apm.yml', actionType: 'command', id: 'lifecycle init', options: { '--force': true }, title: 'Replace lifecycle block' }
     ];
@@ -1045,10 +1090,10 @@ class ApmExtension implements vscode.Disposable {
       return;
     }
     if (action.actionType === 'test') {
-      const events = ['pre-install', 'post-install', 'pre-update', 'post-update', 'pre-uninstall', 'post-uninstall'];
+      const events = ['pre-install', 'post-install', 'pre-update', 'post-update', 'pre-uninstall', 'post-uninstall', 'pre-compile'];
       const event = await vscode.window.showQuickPick(events.map(label => ({ label })), {
         title: action.execute ? 'Execute lifecycle event scripts' : 'Dry-run lifecycle event',
-        placeHolder: 'Choose one of the six lifecycle events'
+        placeHolder: 'Choose a lifecycle event'
       });
       if (!event) return;
       const args = { event: event.label };
@@ -1061,11 +1106,12 @@ class ApmExtension implements vscode.Disposable {
     await this.runNativeReportCommand(scope, action.id, {}, action.options, `${action.title} — ${scope.label}`);
   }
   async moreActions() {
+    const hasWorkspace = this.state.scopes.some(scope => scope.kind === 'workspace');
     const actions = [
       { label: 'Dependency Reports', description: 'Check outdated packages or generate an SBOM', run: () => this.dependencyReports() },
       { label: 'View Dependency Tree', description: 'Inspect the selected scope dependency tree', run: () => this.refreshDependencyTree() },
       { label: 'Explain Dependency', description: 'Inspect why an installed package is present', run: () => this.explainDependency() },
-      { label: 'Find File Owner', description: 'Find which APM package deployed a file', run: () => this.findDependencyFile() },
+      ...(hasWorkspace ? [{ label: 'Find File Owner', description: 'Find which APM package deployed a file', run: () => this.findDependencyFile() }] : []),
       { label: 'Review Executable Trust', description: 'Review executable policy and pending approvals', run: () => this.reviewExecutableTrust() },
       { label: 'Manage Executable Trust', description: 'Approve or deny a package executable primitives', run: () => this.manageExecutableTrust() },
       { label: 'Explain Package Policy', description: 'Inspect a package effective policy decision', run: () => this.workflow('policy') },
@@ -1073,7 +1119,7 @@ class ApmExtension implements vscode.Disposable {
       { label: 'Discover MCP Servers', description: 'Search the configured MCP registry', run: () => this.discoverMcpServers() },
       { label: 'Add MCP Server', description: 'Add a registry, local command, or remote MCP server', run: () => this.installMcpServer() },
       { label: 'Manage MCP Servers', description: 'Review project and global MCP servers in the package browser', run: () => this.openPackageBrowser('mcp') },
-      { label: 'Manage Lifecycle Workflows', description: 'Inspect and manage APM lifecycle scripts', run: () => this.lifecycleWorkflows() },
+      ...(hasWorkspace ? [{ label: 'Manage Lifecycle Workflows', description: 'Inspect and manage APM lifecycle scripts', run: () => this.lifecycleWorkflows() }] : []),
       { label: 'Restore Dependencies', description: 'Install all declared dependencies', run: () => this.restoreDependencies(false) },
       { label: 'Restore Dependencies (Frozen)', description: 'Require the lockfile to match the manifest', run: () => this.restoreDependencies(true) },
       { label: 'Install Development Dependency', description: 'Install or preview a package in devDependencies', run: () => this.installPackage(undefined, false, false, true) }
@@ -2266,7 +2312,7 @@ class ApmExtension implements vscode.Disposable {
             : lifecycleReplacement
               ? `Overwrite the existing lifecycle block in apm.yml in ${scope.label}? Host: ${this.hostLabel()}. This replaces the project's lifecycle definition. Only proceed for projects you trust.`
               : lifecycleTrustChange
-                ? `${descriptor.id === 'lifecycle trust' ? 'Trust' : 'Revoke trust for'} lifecycle scripts from apm.yml in ${scope.label}? Host: ${this.hostLabel()}. ${descriptor.id === 'lifecycle trust' ? 'This allows' : 'This prevents'} APM from running these project-defined commands during future installs.`
+                ? `${descriptor.id === 'lifecycle trust' ? 'Trust' : 'Revoke trust for'} lifecycle scripts from apm.yml in ${scope.label}? Host: ${this.hostLabel()}. ${descriptor.id === 'lifecycle trust' ? 'This allows' : 'This prevents'} APM from running these project-defined commands during future installs, updates, uninstalls, and compilation.`
                 : descriptor.id === 'lifecycle init'
                   ? `Add a starter lifecycle block to apm.yml in ${scope.label}? Host: ${this.hostLabel()}. Edit and validate the scripts before trusting them.`
               : `${descriptor.label} in ${scope.label}? Host: ${this.hostLabel()}. ${options['--force'] === true ? 'WARNING: force can overwrite authored files and bypass critical security findings. ' : ''}${descriptor.id === 'init' && inputLines ? `Name: ${inputLines[0]}\nVersion: ${inputLines[1] || 'APM default'}\nDescription: ${inputLines[2] || 'APM default'}\nAuthor: ${inputLines[3] || 'APM default'}\nTargets: ${String(options['--target'] ?? 'APM auto-detection')}` : 'APM may write manifests or deployed files. Preview compilation first to inspect planned changes.'}\nOnly proceed for projects you trust.`,

@@ -102,18 +102,18 @@ To show packages from a single marketplace, open the filter (funnel) menu and ch
 
 ## Check marketplace health
 
-**APM: Check Marketplace Health** runs read-only marketplace reports. Run it from the Command Palette or from **More APM Actions** in the view's **...** menu. It requires a trusted workspace with an open folder.
+**APM: Check Marketplace Health** runs read-only marketplace reports. Run it from the Command Palette or from **More APM Actions** in the view's **...** menu. A trusted workspace is required; registered-marketplace reports also work without an open folder.
 
 | Report | What it does |
 | --- | --- |
-| **Check marketplace entries (network)** | Resolves the entries in the project's marketplace configuration. |
-| **Check marketplace entries (offline)** | Validates schema and cached refs without network access. |
-| **Show outdated marketplace packages (network)** | Looks for available upgrades. |
-| **Show outdated packages (offline)** | Uses cached refs only. |
-| **Validate a registered marketplace** | Checks the structure and plugin schema of a marketplace you pick. |
-| **Audit marketplace dependencies (may fetch refs)** | Checks whether plugin dependencies resolve through a marketplace you pick. |
+| **Check authored marketplace entries (network)** | Resolves entries in the project's authored marketplace. |
+| **Check authored marketplace entries (offline)** | Validates the authored marketplace schema and cached refs without network access. |
+| **Show outdated authored marketplace packages (network)** | Looks for available upgrades to authored entries. |
+| **Show outdated authored marketplace packages (offline)** | Uses cached refs only. |
+| **Validate a user-registered marketplace (network)** | Checks the structure and plugin schema of a marketplace from the user registry. |
+| **Audit user-registered marketplace dependencies (network)** | Checks whether plugin dependencies resolve through a marketplace from the user registry. |
 
-Network and offline variants are labeled separately. Reports open in read-only documents. A report that exits with a nonzero code still opens, together with a warning notification, so you can review the findings.
+Authoring checks use the project selected when the command opens, or ask you to choose one if the current scope is global. They need an authored `marketplace:` block in `apm.yml` or a legacy `marketplace.yml`; a consumer `marketplaces:` list is not enough. Validation and audit use the selected user-registered source, even when a project declares a different marketplace with the same name. They read the registry from `APM_HOME` when set, otherwise from `~/.apm`; use an absolute, relative, or current-user `~` path for `APM_HOME`. Project-only marketplaces are not available for these reports. Network and offline variants are labeled separately. Reports open in read-only documents. A report that exits with a nonzero code still opens, together with a warning notification, so you can review the findings.
 
 ## Private marketplaces
 

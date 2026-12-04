@@ -114,7 +114,8 @@
       },
       {
         "command": "apm.actions",
-        "title": "More APM Action..."
+        "title": "More APM Action...",
+        "category": "APM"
       },
       {
         "command": "apm.dependencies.refresh",
@@ -633,6 +634,10 @@
           "when": "isWorkspaceTrusted && workspaceFolderCount != 0"
         },
         {
+          "command": "apm.doctor",
+          "when": "isWorkspaceTrusted"
+        },
+        {
           "command": "apm.targets",
           "when": "false"
         },
@@ -666,7 +671,7 @@
         },
         {
           "command": "apm.policy.review",
-          "when": "isWorkspaceTrusted && workspaceFolderCount != 0"
+          "when": "isWorkspaceTrusted"
         },
         {
           "command": "apm.policy.explain",
@@ -678,7 +683,7 @@
         },
         {
           "command": "apm.marketplace.health",
-          "when": "isWorkspaceTrusted && workspaceFolderCount != 0"
+          "when": "isWorkspaceTrusted"
         },
         {
           "command": "apm.mcp.discover",
@@ -706,7 +711,7 @@
         },
         {
           "command": "apm.runScript",
-          "when": "isWorkspaceTrusted && workspaceFolderCount != 0 && config.apm.tasks.includeScripts"
+          "when": "isWorkspaceTrusted && workspaceFolderCount != 0"
         },
         {
           "command": "apm.filter.installed",
