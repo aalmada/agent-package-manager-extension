@@ -2152,6 +2152,30 @@ test('More APM actions picker exposes recently added workflows', async () => {
   assert.deepEqual(devArgs, [undefined, false, false, true]);
 });
 
+test('More APM actions hides project-only workflows without hiding global reports', async () => {
+  const global: Scope = { kind: 'global', label: 'Global (user)', path: '/home/test/.apm' };
+  const withWorkspace = harness({ scope: global });
+  await withWorkspace.extension.moreActions();
+  assert.ok(withWorkspace.choices[0].labels.includes('Find File Owner'));
+  assert.ok(withWorkspace.choices[0].labels.includes('Manage Lifecycle Workflows'));
+
+  for (const [index, method] of [[3, 'reviewExecutableTrust'], [6, 'marketplaceHealth']] as const) {
+    const withoutWorkspace = harness({ scope: global, picks: [index] });
+    withoutWorkspace.extension.state.scopes = [global];
+    Reflect.set(withoutWorkspace.vscode.workspace, 'workspaceFolders', undefined);
+    let invoked = false;
+    Reflect.set(withoutWorkspace.extension, method, async () => { invoked = true; });
+    await withoutWorkspace.extension.moreActions();
+    const labels = withoutWorkspace.choices[0].labels;
+    assert.ok(!labels.includes('Find File Owner'));
+    assert.ok(!labels.includes('Manage Lifecycle Workflows'));
+    assert.ok(labels.includes('Review Executable Trust'));
+    assert.ok(labels.includes('Check Marketplace Health'));
+    assert.equal(invoked, true);
+    assert.equal(withoutWorkspace.argv.length, 0);
+  }
+});
+
 test('dependency links navigate to the package scope in the existing browser without running a tree command', async () => {
   const host = harness();
   await host.extension.handle({ type: 'dependencies' }, {

@@ -1098,11 +1098,12 @@ class ApmExtension implements vscode.Disposable {
     await this.runNativeReportCommand(scope, action.id, {}, action.options, `${action.title} — ${scope.label}`);
   }
   async moreActions() {
+    const hasWorkspace = this.state.scopes.some(scope => scope.kind === 'workspace');
     const actions = [
       { label: 'Dependency Reports', description: 'Check outdated packages or generate an SBOM', run: () => this.dependencyReports() },
       { label: 'View Dependency Tree', description: 'Inspect the selected scope dependency tree', run: () => this.refreshDependencyTree() },
       { label: 'Explain Dependency', description: 'Inspect why an installed package is present', run: () => this.explainDependency() },
-      { label: 'Find File Owner', description: 'Find which APM package deployed a file', run: () => this.findDependencyFile() },
+      ...(hasWorkspace ? [{ label: 'Find File Owner', description: 'Find which APM package deployed a file', run: () => this.findDependencyFile() }] : []),
       { label: 'Review Executable Trust', description: 'Review executable policy and pending approvals', run: () => this.reviewExecutableTrust() },
       { label: 'Manage Executable Trust', description: 'Approve or deny a package executable primitives', run: () => this.manageExecutableTrust() },
       { label: 'Explain Package Policy', description: 'Inspect a package effective policy decision', run: () => this.workflow('policy') },
@@ -1110,7 +1111,7 @@ class ApmExtension implements vscode.Disposable {
       { label: 'Discover MCP Servers', description: 'Search the configured MCP registry', run: () => this.discoverMcpServers() },
       { label: 'Add MCP Server', description: 'Add a registry, local command, or remote MCP server', run: () => this.installMcpServer() },
       { label: 'Manage MCP Servers', description: 'Review project and global MCP servers in the package browser', run: () => this.openPackageBrowser('mcp') },
-      { label: 'Manage Lifecycle Workflows', description: 'Inspect and manage APM lifecycle scripts', run: () => this.lifecycleWorkflows() },
+      ...(hasWorkspace ? [{ label: 'Manage Lifecycle Workflows', description: 'Inspect and manage APM lifecycle scripts', run: () => this.lifecycleWorkflows() }] : []),
       { label: 'Restore Dependencies', description: 'Install all declared dependencies', run: () => this.restoreDependencies(false) },
       { label: 'Restore Dependencies (Frozen)', description: 'Require the lockfile to match the manifest', run: () => this.restoreDependencies(true) },
       { label: 'Install Development Dependency', description: 'Install or preview a package in devDependencies', run: () => this.installPackage(undefined, false, false, true) }

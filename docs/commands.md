@@ -53,11 +53,11 @@ Every extension command starts with **APM:** in the Command Palette (**View** > 
 | **APM: Check Marketplace Health** | Run marketplace checks, outdated reports, validation, or audits. See [Check marketplace health](marketplaces.md#check-marketplace-health). | More APM Actions | Trusted; authoring checks also require a folder |
 | **APM: Discover MCP Servers** | List, search, or show servers in the MCP registry. See [MCP servers](mcp-servers.md). | More APM Actions | Trusted |
 | **APM: Add MCP Server** | Add a registry, local command, or remote MCP server to a project or your user manifest. See [Add an MCP server](mcp-servers.md#add-an-mcp-server). | **Add MCP server** on the package browser's **MCP servers** page; More APM Actions | Trusted |
-| **More APM Action...** | Open the More APM Actions picker. | The APM view's **...** menu | Trusted |
+| **APM: More APM Action...** | Open the More APM Actions picker. | **More APM Action...** in the APM view's **...** menu | Trusted |
 
 ## More APM Actions
 
-**More APM Actions** groups the less frequent workflows in one searchable picker. Open it from the **...** menu at the top right of the APM view, or run **More APM Action...**. It contains:
+**More APM Actions** groups the less frequent workflows in one searchable picker. Open **More APM Action...** from the **...** menu at the top right of the APM view, or run **APM: More APM Action...** from the Command Palette. It contains:
 
 - **Dependency Reports**, **View Dependency Tree**, **Explain Dependency**, and **Find File Owner**.
 - **Restore Dependencies** and **Restore Dependencies (Frozen)**.
@@ -66,6 +66,8 @@ Every extension command starts with **APM:** in the Command Palette (**View** > 
 - **Check Marketplace Health**.
 - **Discover MCP Servers**, **Add MCP Server**, and **Manage MCP Servers**.
 - **Manage Lifecycle Workflows**.
+
+**Find File Owner** and **Manage Lifecycle Workflows** appear only when a workspace folder is open. Global trust and registered-marketplace reports remain available without one.
 
 ## Commands outside the Command Palette
 

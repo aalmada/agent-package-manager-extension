@@ -114,7 +114,8 @@
       },
       {
         "command": "apm.actions",
-        "title": "More APM Action..."
+        "title": "More APM Action...",
+        "category": "APM"
       },
       {
         "command": "apm.dependencies.refresh",
