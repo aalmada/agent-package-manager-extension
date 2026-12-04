@@ -79,6 +79,8 @@ function harness(options: { failStart?: boolean; finishDuringStart?: boolean; fi
   installed?: PackageItem[];
   catalog?: PackageItem[];
   marketplaces?: Marketplace[];
+  registeredMarketplaces?: Marketplace[];
+  registryReads?: Marketplace[][];
   tasks?: { definition: { workflow: string; script?: string }; scope: { uri: { fsPath: string } } }[];
   output?: (args: string[]) => { stdout: string; stderr: string; exitCode: number };
   supported?: boolean; rejectWithResult?: boolean;
@@ -100,6 +102,7 @@ function harness(options: { failStart?: boolean; finishDuringStart?: boolean; fi
   const contexts = new Map<string, unknown>();
   const saved = new Map<string, unknown>();
   const inputs = [...options.inputs ?? []], picks = [...options.picks ?? []];
+  let registryRead = 0;
   const root = options.root ?? '/project';
   const executionInputs: (readonly string[] | undefined)[] = [];
   const capabilityChecks: { command: string[]; flags: string[] }[] = [];
@@ -198,7 +201,7 @@ function harness(options: { failStart?: boolean; finishDuringStart?: boolean; fi
     module, exports: module.exports,
     require: (id: string) => id === 'vscode' ? vscode : id === 'node:os' && options.home
       ? { ...nodeRequire(id), homedir: () => options.home } : nodeRequire(id),
-    process, Buffer, console, setTimeout, clearTimeout, AbortController, URL, Date
+    process, Buffer, console, setTimeout, clearTimeout, AbortController, URL, URLSearchParams, Date
   });
   const extension: Harness = Object.assign(Object.create(module.exports.ApmExtension.prototype), {
     context: { workspaceState: { get: (_key: string, fallback: unknown) => fallback, update: async (key: string, value: unknown) => { saved.set(key, value); } } },
@@ -224,7 +227,7 @@ function harness(options: { failStart?: boolean; finishDuringStart?: boolean; fi
     client: (scope?: Scope) => ({
       home: '/home/test',
       supports: async (command: string[], flags: string[]) => { capabilityChecks.push({ command, flags }); return options.supported !== false; },
-      getMarketplaces: async () => options.marketplaces ?? [],
+      getMarketplaces: async () => options.registryReads?.[registryRead++] ?? options.registeredMarketplaces ?? options.marketplaces ?? [],
       getCatalog: async () => ({ items: options.catalog ?? [], errors: [] }),
       getInstalled: async () => options.installed ?? [],
       execute: async (args: string[], execution?: { inputLines?: readonly string[] }) => {
@@ -1576,17 +1579,38 @@ test('marketplace health offers explicit offline checks and preserves failing re
   assert.match(host.confirmations[0], /reported findings or exited with code 1/);
 });
 
-test('marketplace validation selects a registered marketplace without exposing its source URL', async () => {
-  const host = harness({
-    picks: [4, 0],
-    marketplaces: [{ name: 'central', source: 'https://example.test/marketplace.json' }],
-    output: () => ({ stdout: 'Marketplace structure is valid.', stderr: '', exitCode: 0 })
-  });
-  await host.extension.marketplaceHealth();
-  assert.deepEqual(Array.from(host.argv[0]), ['marketplace', 'validate', 'central']);
-  assert.match(host.previews[0].title, /central/);
-  assert.doesNotMatch(host.choices[1].labels.join(' '), /example\.test/);
-  assert.equal(host.confirmations.length, 0);
+test('marketplace validation and audit select the user registration, not a project override', async () => {
+  const project = [
+    { name: 'central', source: 'https://project.example.test/catalog', projectDeclared: true },
+    { name: 'project-only', source: 'https://project.example.test/only', projectDeclared: true }
+  ];
+  const registered = [{ name: 'central', source: 'https://user.example.test/catalog?token=synthetic-secret', ref: 'main' }];
+  for (const [index, command] of [[4, 'validate'], [5, 'audit']] as const) {
+    const host = harness({
+      picks: [index, 0], marketplaces: project, registeredMarketplaces: registered,
+      output: () => ({ stdout: 'Marketplace report.', stderr: '', exitCode: 0 })
+    });
+    await host.extension.marketplaceHealth();
+    assert.deepEqual(host.choices[1].labels, ['central']);
+    assert.match(host.choices[1].details[0]!, /User registry: https:\/\/user\.example\.test\/catalog\?token=\[redacted\]/);
+    assert.doesNotMatch(host.choices[1].details[0]!, /synthetic-secret|project\.example/);
+    assert.deepEqual(Array.from(host.argv[0]), ['marketplace', command, 'central']);
+    assert.equal(host.executionScopes[0]?.kind, 'global');
+    assert.match(host.previews[0].title, /User registry/);
+    assert.equal(host.confirmations.length, 0);
+  }
+
+  const absent = harness({ picks: [4], marketplaces: project, registeredMarketplaces: [] });
+  await assert.rejects(absent.extension.marketplaceHealth(), /No user-registered marketplaces/);
+  assert.equal(absent.argv.length, 0);
+
+  const changed = harness({ picks: [4, 0], registryReads: [registered, [{ ...registered[0], ref: 'changed' }]] });
+  await assert.rejects(changed.extension.marketplaceHealth(), /selected user marketplace changed/i);
+  assert.equal(changed.argv.length, 0);
+
+  const duplicate = harness({ picks: [4, 0], registeredMarketplaces: [registered[0], { ...registered[0], name: 'CENTRAL' }] });
+  await assert.rejects(duplicate.extension.marketplaceHealth(), /duplicate marketplace names/i);
+  assert.equal(duplicate.argv.length, 0);
 });
 
 test('MCP registry discovery runs only the selected explicit query and preserves nonzero output', async () => {

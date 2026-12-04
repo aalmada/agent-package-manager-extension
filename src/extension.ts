@@ -989,17 +989,29 @@ class ApmExtension implements vscode.Disposable {
     const picked = await this.chooseScopedAction(reports, scope, 'Marketplace health', 'Choose a read-only check; network actions are labeled');
     if (!picked) return;
     const args = [...picked.args];
+    let reportScope = scope;
     let title = `${picked.title} — ${scope.label}`;
     if ('marketplaceCommand' in picked) {
-      if (!this.state.marketplaces.length) throw new Error('No registered marketplaces are available to validate or audit.');
-      const selected = await vscode.window.showQuickPick(this.state.marketplaces.map(marketplace => ({
-        label: marketplace.name, marketplace
-      })), { title: picked.title, placeHolder: 'Choose a registered marketplace' });
+      reportScope = this.globalScope();
+      const registered = await this.client(reportScope).getMarketplaces();
+      if (!registered.length) throw new Error('No user-registered marketplaces are available to validate or audit.');
+      const selected = await vscode.window.showQuickPick(registered.map(marketplace => ({
+        label: redact(marketplace.name),
+        detail: `User registry: ${redact(marketplace.source)}${marketplace.ref ? ` (${redact(marketplace.ref)})` : ''}`,
+        marketplace
+      })), { title: picked.title, placeHolder: 'Choose a marketplace from the user registry' });
       if (!selected) return;
+      const matches = registered.filter(marketplace => marketplace.name.toLowerCase() === selected.marketplace.name.toLowerCase());
+      if (matches.length !== 1) throw new Error(`The user registry contains duplicate marketplace names for "${redact(selected.marketplace.name)}". Resolve the duplicates first.`);
+      const current = (await this.client(reportScope).getMarketplaces())
+        .filter(marketplace => marketplace.name.toLowerCase() === selected.marketplace.name.toLowerCase());
+      if (current.length !== 1 || marketplaceCatalogKey(current[0]) !== marketplaceCatalogKey(selected.marketplace)) {
+        throw new Error('The selected user marketplace changed. Run marketplace health again.');
+      }
       args.push(selected.marketplace.name);
-      title = `${picked.title}: ${selected.marketplace.name} — ${scope.label}`;
+      title = `${picked.title}: ${redact(selected.marketplace.name)} — ${selected.detail}`;
     }
-    await this.showInspectionReport(scope, title, args, {
+    await this.showInspectionReport(reportScope, title, args, {
       emptyMessage: 'APM returned an empty marketplace health report. Review APM Output.'
     });
   }

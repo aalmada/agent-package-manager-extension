@@ -289,6 +289,37 @@ test('project-declared marketplace overrides a same-named registered catalog', {
   } finally { await rm(home, { recursive: true }); }
 });
 
+test('real marketplace health reports target the user registration outside a project', { skip: !executable, timeout: 60_000 }, async () => {
+  const home = await mkdtemp(join(tmpdir(), 'apm-marketplace-health-'));
+  try {
+    const project = join(home, 'project'), registered = join(home, 'registered'), declared = join(home, 'declared');
+    await mkdir(project); await mkdir(registered); await mkdir(declared);
+    await writeFile(join(registered, 'marketplace.json'), JSON.stringify({
+      name: 'shared', owner: { name: 'Example' }, plugins: [
+        { name: 'registered', source: './package', version: '1.0.0', description: 'Registered package' }
+      ]
+    }));
+    await writeFile(join(declared, 'marketplace.json'), JSON.stringify({
+      name: 'shared', owner: { name: 'Example' }, plugins: [
+        { name: 'project-one', source: './one', version: '1.0.0', description: 'First project package' },
+        { name: 'project-two', source: './two', version: '1.0.0', description: 'Second project package' }
+      ]
+    }));
+    await writeFile(join(project, 'apm.yml'), `name: project\nversion: 1.0.0\nmarketplaces:\n  - name: shared\n    source: ${JSON.stringify(declared)}\n  - name: project-only\n    source: ${JSON.stringify(declared)}\n`);
+    const client = new ApmClient({ executable: executable!, cwd: home, home });
+    const added = await client.execute(['marketplace', 'add', registered, '--name', 'shared']);
+    assert.equal(added.exitCode, 0, added.stdout + added.stderr);
+    const validation = await client.execute(['marketplace', 'validate', 'shared']);
+    assert.equal(validation.exitCode, 0, validation.stdout + validation.stderr);
+    assert.match(validation.stdout, /Found 1 plugins/);
+    const audit = await client.execute(['marketplace', 'audit', 'shared']);
+    assert.equal(audit.exitCode, 0, audit.stdout + audit.stderr);
+    assert.match(audit.stdout, /Checking 1 plugin/);
+    const projectOnly = await client.execute(['marketplace', 'validate', 'project-only']);
+    assert.notEqual(projectOnly.exitCode, 0);
+  } finally { await rm(home, { recursive: true, force: true }); }
+});
+
 test('real project SSH marketplace reads the checkout cached by APM', {
   skip: !executable || process.platform === 'win32', timeout: 60_000
 }, async () => {
