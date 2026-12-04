@@ -1460,6 +1460,22 @@ test('policy explanations and read-only trust reports bypass the contract mutati
   assert.equal(explanation.confirmations.length, 0);
   assert.match(explanation.previews[0].content, /Effective decision: denied/);
 
+  const globalScope: Scope = { kind: 'global', label: 'Global (user)', path: '/home/test/.apm' };
+  const globalExplanation = harness({
+    scope: globalScope, installed: [{ ...packageItem, scope: globalScope }], picks: [0],
+    output: () => ({ stdout: 'Global decision: allowed', stderr: '', exitCode: 0 })
+  });
+  await globalExplanation.extension.workflow('policy');
+  assert.deepEqual(Array.from(globalExplanation.argv[0]), ['policy', 'explain', '--global', 'owner/repo']);
+  assert.equal(globalExplanation.executionScopes[0]?.kind, 'global');
+  assert.match(globalExplanation.previews[0].content, /Global decision: allowed/);
+  assert.deepEqual(Array.from(globalExplanation.capabilityChecks[0].command), ['policy', 'explain']);
+  assert.deepEqual(Array.from(globalExplanation.capabilityChecks[0].flags), ['--global']);
+
+  const unsupported = harness({ scope: globalScope, installed: [{ ...packageItem, scope: globalScope }], picks: [0], supported: false });
+  await assert.rejects(unsupported.extension.workflow('policy'), /cannot explain global package policy/);
+  assert.equal(unsupported.argv.length, 0);
+
   const report = harness({
     picks: [1],
     output: args => ({ stdout: args.join(' '), stderr: '', exitCode: 0 })

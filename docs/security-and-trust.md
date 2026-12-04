@@ -46,7 +46,7 @@ APM policy decides whether a package's executable primitives may run. The extens
 | Command | What it does |
 | --- | --- |
 | **APM: Review Executable Trust** | Choose a project, then open a read-only report: **Policy status** (discovery source, cache, and effective rules), **Pending executable approvals**, or **Effective trust decisions**. |
-| **APM: Explain Package Policy** | Pick an installed package in the current scope and open its effective policy decision. Error notifications about policy also offer **Explain Policy**. |
+| **APM: Explain Package Policy** | Pick an installed package in the current project or global scope and open its effective policy decision. Error notifications about policy also offer **Explain Policy**. |
 | **APM: Manage Executable Trust** | Approve or deny a package's executable primitives. |
 
 **APM: Manage Executable Trust** asks for:

@@ -887,7 +887,11 @@ class ApmExtension implements vscode.Disposable {
         'Select an installed dependency', 'Install a package before inspecting its policy.');
       if (!item) return;
       const packageName = this.checkedInstalledIdentity(item);
-      await this.showPolicyReport(scope, `Executable trust policy: ${packageName}`, ['policy', 'explain', packageName]);
+      if (scope.kind === 'global' && !await this.client(scope).supports(['policy', 'explain'], ['--global'])) {
+        throw new Error('This APM CLI cannot explain global package policy. Upgrade APM.');
+      }
+      await this.showPolicyReport(scope, `Executable trust policy: ${packageName}`,
+        ['policy', 'explain', ...(scope.kind === 'global' ? ['--global'] : []), packageName]);
       return;
     }
     let inputLines: string[] | undefined;
