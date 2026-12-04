@@ -984,6 +984,7 @@ class ApmExtension implements vscode.Disposable {
   }
   async marketplaceHealth() {
     this.requireTrust();
+    const capturedScope = { ...this.scope() };
     const reports = [
       { label: 'Check authored marketplace entries (network)', description: 'Resolve entries from the project marketplace: block', title: 'Marketplace entry check', args: ['marketplace', 'check'], projectOnly: true },
       { label: 'Check authored marketplace entries (offline)', description: 'Validate the authored marketplace schema and cached refs', title: 'Offline marketplace entry check', args: ['marketplace', 'check', '--offline'], projectOnly: true },
@@ -997,8 +998,11 @@ class ApmExtension implements vscode.Disposable {
       title: 'Marketplace health', placeHolder: 'Choose a read-only check; network actions are labeled'
     });
     if (!picked) return;
-    const scope = 'projectOnly' in picked ? await this.workflowScope(undefined, undefined, true) : this.globalScope();
+    const scope = 'projectOnly' in picked ? await this.workflowScope(undefined, capturedScope, true) : this.globalScope();
     if (!scope) return;
+    if (scope.kind === 'workspace' && !this.state.scopes.some(candidate => isSameScope(candidate, scope))) {
+      throw new Error('The selected APM project is no longer open. Run marketplace health again.');
+    }
     const args = [...picked.args];
     let title = `${picked.title} — ${scope.label}`;
     if ('marketplaceCommand' in picked) {

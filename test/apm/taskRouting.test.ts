@@ -1650,6 +1650,31 @@ test('marketplace health offers registered reports without a workspace and selec
   assert.equal(project.executionScopes[0]?.path, '/other');
 });
 
+test('marketplace authoring reports keep the original project while the report picker is open', async () => {
+  const host = harness({ picks: [1], output: () => ({ stdout: 'Offline check.', stderr: '', exitCode: 0 }) });
+  let selected = host.extension.state.scopes[0];
+  Reflect.set(host.extension, 'scope', () => selected);
+  const pick = host.vscode.window.showQuickPick;
+  host.vscode.window.showQuickPick = async (items, input) => {
+    const result = await pick(items, input);
+    selected = host.extension.state.scopes[1];
+    return result;
+  };
+  await host.extension.marketplaceHealth();
+  assert.equal(host.executionScopes[0]?.path, '/project');
+  assert.match(host.previews[0].title, /project/);
+
+  const closed = harness({ picks: [1] });
+  const pickBeforeClose = closed.vscode.window.showQuickPick;
+  closed.vscode.window.showQuickPick = async (items, input) => {
+    const result = await pickBeforeClose(items, input);
+    closed.extension.state.scopes = closed.extension.state.scopes.filter(scope => scope.path !== '/project');
+    return result;
+  };
+  await assert.rejects(closed.extension.marketplaceHealth(), /selected APM project is no longer open/);
+  assert.equal(closed.argv.length, 0);
+});
+
 test('marketplace validation and audit select the user registration, not a project override', async () => {
   const project = [
     { name: 'central', source: 'https://project.example.test/catalog', projectDeclared: true },

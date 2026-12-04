@@ -113,7 +113,7 @@ To show packages from a single marketplace, open the filter (funnel) menu and ch
 | **Validate a user-registered marketplace (network)** | Checks the structure and plugin schema of a marketplace from the user registry. |
 | **Audit user-registered marketplace dependencies (network)** | Checks whether plugin dependencies resolve through a marketplace from the user registry. |
 
-Authoring checks need an open project with an authored `marketplace:` block in `apm.yml` or a legacy `marketplace.yml`; a consumer `marketplaces:` list is not enough. Validation and audit use the selected user-registered source, even when a project declares a different marketplace with the same name. Project-only marketplaces are not available for these reports. Network and offline variants are labeled separately. Reports open in read-only documents. A report that exits with a nonzero code still opens, together with a warning notification, so you can review the findings.
+Authoring checks use the project selected when the command opens, or ask you to choose one if the current scope is global. They need an authored `marketplace:` block in `apm.yml` or a legacy `marketplace.yml`; a consumer `marketplaces:` list is not enough. Validation and audit use the selected user-registered source, even when a project declares a different marketplace with the same name. Project-only marketplaces are not available for these reports. Network and offline variants are labeled separately. Reports open in read-only documents. A report that exits with a nonzero code still opens, together with a warning notification, so you can review the findings.
 
 ## Private marketplaces
 
