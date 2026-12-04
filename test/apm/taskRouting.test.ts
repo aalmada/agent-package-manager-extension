@@ -1577,6 +1577,30 @@ test('marketplace health offers explicit offline checks and preserves failing re
   assert.match(host.previews[0].content, /Marketplace entry could not be resolved from cache/);
   assert.match(host.previews[0].content, /Exit code: 1/);
   assert.match(host.confirmations[0], /reported findings or exited with code 1/);
+  assert.match(host.choices[0].labels[1], /authored.*offline/i);
+});
+
+test('marketplace health offers registered reports without a workspace and selects projects only for authoring checks', async () => {
+  const global: Scope = { kind: 'global', label: 'Global (user)', path: '/home/test/.apm' };
+  const noWorkspace = harness({
+    scope: global, picks: [0, 0], registeredMarketplaces: [{ name: 'central', source: '/catalog' }],
+    output: () => ({ stdout: 'Valid marketplace.', stderr: '', exitCode: 0 })
+  });
+  noWorkspace.extension.state.scopes = [global];
+  await noWorkspace.extension.marketplaceHealth();
+  assert.deepEqual(noWorkspace.choices[0].labels, [
+    'Validate a user-registered marketplace (network)', 'Audit user-registered marketplace dependencies (network)'
+  ]);
+  assert.deepEqual(Array.from(noWorkspace.argv[0]), ['marketplace', 'validate', 'central']);
+  assert.equal(noWorkspace.executionScopes[0]?.kind, 'global');
+
+  const project = harness({
+    scope: global, picks: [1, 1], output: () => ({ stdout: 'Offline check.', stderr: '', exitCode: 0 })
+  });
+  await project.extension.marketplaceHealth();
+  assert.deepEqual(project.choices[1].labels, ['project', 'other']);
+  assert.deepEqual(Array.from(project.argv[0]), ['marketplace', 'check', '--offline']);
+  assert.equal(project.executionScopes[0]?.path, '/other');
 });
 
 test('marketplace validation and audit select the user registration, not a project override', async () => {

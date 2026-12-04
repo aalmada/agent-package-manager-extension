@@ -50,7 +50,7 @@ Every extension command starts with **APM:** in the Command Palette (**View** > 
 | **APM: Review Executable Trust** | Open policy status, pending approvals, or effective trust decisions. See [Security and trust](security-and-trust.md#executable-trust-and-policy). | More APM Actions | Trusted, folder |
 | **APM: Explain Package Policy** | Explain a package's effective policy decision. | **Explain Policy** in error notifications; More APM Actions | Trusted |
 | **APM: Manage Executable Trust** | Approve or deny a package's executable primitives. | More APM Actions | Trusted |
-| **APM: Check Marketplace Health** | Run marketplace checks, outdated reports, validation, or audits. See [Check marketplace health](marketplaces.md#check-marketplace-health). | More APM Actions | Trusted, folder |
+| **APM: Check Marketplace Health** | Run marketplace checks, outdated reports, validation, or audits. See [Check marketplace health](marketplaces.md#check-marketplace-health). | More APM Actions | Trusted; authoring checks also require a folder |
 | **APM: Discover MCP Servers** | List, search, or show servers in the MCP registry. See [MCP servers](mcp-servers.md). | More APM Actions | Trusted |
 | **APM: Add MCP Server** | Add a registry, local command, or remote MCP server to a project or your user manifest. See [Add an MCP server](mcp-servers.md#add-an-mcp-server). | **Add MCP server** on the package browser's **MCP servers** page; More APM Actions | Trusted |
 | **More APM Action...** | Open the More APM Actions picker. | The APM view's **...** menu | Trusted |

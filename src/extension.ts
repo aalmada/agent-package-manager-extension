@@ -976,24 +976,25 @@ class ApmExtension implements vscode.Disposable {
   }
   async marketplaceHealth() {
     this.requireTrust();
-    const scope = await this.workflowScope(undefined, undefined, true);
-    if (!scope) return;
     const reports = [
-      { label: 'Check marketplace entries (network)', description: 'Resolve entries from the project marketplace configuration', title: 'Marketplace entry check', args: ['marketplace', 'check'] },
-      { label: 'Check marketplace entries (offline)', description: 'Validate schema and cached refs without network access', title: 'Offline marketplace entry check', args: ['marketplace', 'check', '--offline'] },
-      { label: 'Show outdated marketplace packages (network)', description: 'Look for available upgrades', title: 'Outdated marketplace packages', args: ['marketplace', 'outdated'] },
-      { label: 'Show outdated packages (offline)', description: 'Use cached refs only', title: 'Offline outdated marketplace packages', args: ['marketplace', 'outdated', '--offline'] },
-      { label: 'Validate a registered marketplace', description: 'Check marketplace structure and plugin schema', title: 'Marketplace validation', args: ['marketplace', 'validate'], marketplaceCommand: 'validate' as const },
-      { label: 'Audit marketplace dependencies (may fetch refs)', description: 'Check whether plugin dependencies resolve through the marketplace', title: 'Marketplace dependency audit', args: ['marketplace', 'audit'], marketplaceCommand: 'audit' as const }
+      { label: 'Check authored marketplace entries (network)', description: 'Resolve entries from the project marketplace: block', title: 'Marketplace entry check', args: ['marketplace', 'check'], projectOnly: true },
+      { label: 'Check authored marketplace entries (offline)', description: 'Validate the authored marketplace schema and cached refs', title: 'Offline marketplace entry check', args: ['marketplace', 'check', '--offline'], projectOnly: true },
+      { label: 'Show outdated authored marketplace packages (network)', description: 'Look for upgrades to entries in the project marketplace: block', title: 'Outdated marketplace packages', args: ['marketplace', 'outdated'], projectOnly: true },
+      { label: 'Show outdated authored marketplace packages (offline)', description: 'Check authored marketplace entries using cached refs only', title: 'Offline outdated marketplace packages', args: ['marketplace', 'outdated', '--offline'], projectOnly: true },
+      { label: 'Validate a user-registered marketplace (network)', description: 'Check marketplace structure and plugin schema', title: 'Marketplace validation', args: ['marketplace', 'validate'], marketplaceCommand: 'validate' as const },
+      { label: 'Audit user-registered marketplace dependencies (network)', description: 'Check dependency resolution and fetch package refs as needed', title: 'Marketplace dependency audit', args: ['marketplace', 'audit'], marketplaceCommand: 'audit' as const }
     ];
-    const picked = await this.chooseScopedAction(reports, scope, 'Marketplace health', 'Choose a read-only check; network actions are labeled');
+    const hasWorkspace = this.state.scopes.some(scope => scope.kind === 'workspace');
+    const picked = await vscode.window.showQuickPick(reports.filter(report => !('projectOnly' in report) || hasWorkspace), {
+      title: 'Marketplace health', placeHolder: 'Choose a read-only check; network actions are labeled'
+    });
     if (!picked) return;
+    const scope = 'projectOnly' in picked ? await this.workflowScope(undefined, undefined, true) : this.globalScope();
+    if (!scope) return;
     const args = [...picked.args];
-    let reportScope = scope;
     let title = `${picked.title} — ${scope.label}`;
     if ('marketplaceCommand' in picked) {
-      reportScope = this.globalScope();
-      const registered = await this.client(reportScope).getMarketplaces();
+      const registered = await this.client(scope).getMarketplaces();
       if (!registered.length) throw new Error('No user-registered marketplaces are available to validate or audit.');
       const selected = await vscode.window.showQuickPick(registered.map(marketplace => ({
         label: redact(marketplace.name),
@@ -1003,7 +1004,7 @@ class ApmExtension implements vscode.Disposable {
       if (!selected) return;
       const matches = registered.filter(marketplace => marketplace.name.toLowerCase() === selected.marketplace.name.toLowerCase());
       if (matches.length !== 1) throw new Error(`The user registry contains duplicate marketplace names for "${redact(selected.marketplace.name)}". Resolve the duplicates first.`);
-      const current = (await this.client(reportScope).getMarketplaces())
+      const current = (await this.client(scope).getMarketplaces())
         .filter(marketplace => marketplace.name.toLowerCase() === selected.marketplace.name.toLowerCase());
       if (current.length !== 1 || marketplaceCatalogKey(current[0]) !== marketplaceCatalogKey(selected.marketplace)) {
         throw new Error('The selected user marketplace changed. Run marketplace health again.');
@@ -1011,7 +1012,7 @@ class ApmExtension implements vscode.Disposable {
       args.push(selected.marketplace.name);
       title = `${picked.title}: ${redact(selected.marketplace.name)} — ${selected.detail}`;
     }
-    await this.showInspectionReport(reportScope, title, args, {
+    await this.showInspectionReport(scope, title, args, {
       emptyMessage: 'APM returned an empty marketplace health report. Review APM Output.'
     });
   }

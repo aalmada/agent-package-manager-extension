@@ -678,7 +678,7 @@
         },
         {
           "command": "apm.marketplace.health",
-          "when": "isWorkspaceTrusted && workspaceFolderCount != 0"
+          "when": "isWorkspaceTrusted"
         },
         {
           "command": "apm.mcp.discover",
