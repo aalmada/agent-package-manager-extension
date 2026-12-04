@@ -75,7 +75,8 @@ function harness(options: { failStart?: boolean; finishDuringStart?: boolean; fi
   home?: string;
   cancelConfirmation?: boolean; confirmInformation?: boolean; onConfirmation?: () => Promise<void>; onSerialize?: () => Promise<void>;
   errorChoice?: string; errorWait?: Promise<void>;
-  inputs?: (string | undefined)[]; picks?: (number | number[] | undefined)[]; scriptsEnabled?: boolean; token?: string;
+  inputs?: (string | undefined)[]; picks?: (number | number[] | undefined)[]; scriptsEnabled?: boolean;
+  scriptsEnabledByRoot?: Record<string, boolean>; token?: string;
   installed?: PackageItem[];
   catalog?: PackageItem[];
   marketplaces?: Marketplace[];
@@ -131,7 +132,10 @@ function harness(options: { failStart?: boolean; finishDuringStart?: boolean; fi
     workspace: {
       isTrusted: options.trusted !== false,
       workspaceFolders: [root, '/other'].map(path => ({ uri: { scheme: 'file', fsPath: path } })),
-      getConfiguration: () => ({ get: (key: string) => key === 'tasks.includeScripts' ? options.scriptsEnabled ?? false : 'apm' }),
+      getConfiguration: (_section?: string, resource?: { fsPath: string }) => ({
+        get: (key: string) => key === 'tasks.includeScripts'
+          ? (resource && options.scriptsEnabledByRoot?.[resource.fsPath]) ?? options.scriptsEnabled ?? false : 'apm'
+      }),
       getWorkspaceFolder: () => ({ name: 'project', uri: { fsPath: root } }),
       openTextDocument: async (uri: { fsPath: string }) => { opened.push(uri.fsPath); return { uri, getText: () => readFileSync(uri.fsPath, 'utf8') }; }
     },
@@ -2242,6 +2246,31 @@ test('native script selection starts only the chosen folder-bound VS Code task',
     const cancelled = harness({ root, scriptsEnabled: true, tasks });
     await cancelled.extension.workflow('runScript');
     assert.equal(cancelled.executions.length, 0);
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+test('script execution uses the selected folder opt-in in a multi-root workspace', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'apm-script-scope-'));
+  try {
+    const other = join(root, 'other');
+    await mkdir(other);
+    await writeFile(join(root, 'apm.yml'), 'name: first\nscripts:\n  check: echo first\n');
+    await writeFile(join(other, 'apm.yml'), 'name: second\nscripts:\n  check: echo second\n');
+    const global: Scope = { kind: 'global', label: 'Global (user)', path: '/home/test/.apm' };
+    const tasks = [{ definition: { workflow: 'script', script: 'check' }, scope: { uri: { fsPath: other } } }];
+    const enabled = harness({
+      root, scope: global, scriptsEnabled: false, scriptsEnabledByRoot: { [other]: true }, picks: [1, 0], tasks
+    });
+    enabled.extension.state.scopes[1] = { kind: 'workspace', label: 'other', path: other };
+    await enabled.extension.workflow('runScript');
+    assert.equal(enabled.executions[0].task, tasks[0]);
+
+    const disabled = harness({
+      root, scope: global, scriptsEnabled: true, scriptsEnabledByRoot: { [root]: false, [other]: true }, picks: [0], tasks
+    });
+    disabled.extension.state.scopes[1] = { kind: 'workspace', label: 'other', path: other };
+    await assert.rejects(disabled.extension.workflow('runScript'), /includeScripts/);
+    assert.equal(disabled.executions.length, 0);
   } finally { await rm(root, { recursive: true, force: true }); }
 });
 

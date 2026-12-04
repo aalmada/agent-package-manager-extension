@@ -106,11 +106,11 @@ Supported `workflow` values are `compile`, `watch`, `validate`, `audit`, and `sc
 
 Named scripts in `apm.yml` run project-defined commands, so they are off by default.
 
-1. Enable `apm.tasks.includeScripts` in Settings. APM's experimental script support must also be enabled.
+1. Enable `apm.tasks.includeScripts` for the project folder in Settings. APM's experimental script support must also be enabled.
 2. Run **APM: Run Script** from the Command Palette and pick a script, or run its `script: <name>` task from **Tasks: Run Task**. Saved script tasks also set `"script": "<name>"`.
 3. Confirm the run.
 
-**APM: Run Script** appears in the Command Palette only when the setting is enabled. Interactive scripts run in their own terminal. Script tasks keep their existing environment and Git or SSH authentication; they do not receive the extension's repository credentials.
+**APM: Run Script** appears in the Command Palette when a trusted workspace has a folder. The selected project's setting is checked before a script can run. Interactive scripts run in their own terminal. Script tasks keep their existing environment and Git or SSH authentication; they do not receive the extension's repository credentials.
 
 Stop any task with **Tasks: Terminate Task**. Task output stays in its terminal; native workflow logs stay in the **APM** output channel. Compilation and script tasks can change project files, so inspect the project and preview compilation when appropriate.
 

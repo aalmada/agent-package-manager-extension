@@ -16,7 +16,7 @@ The extension's settings select the APM CLI, control a few extension behaviors, 
 | --- | --- | --- |
 | `apm.executablePath` | `"apm"` | Name or path of the APM executable on the workspace host (local, SSH, WSL, or container). See [Set up the APM CLI](getting-started.md#set-up-the-apm-cli). |
 | `apm.allowRemoteImages` | `false` | Allow package documentation to load HTTPS images from remote hosts. See [Remote images](security-and-trust.md#remote-images). |
-| `apm.tasks.includeScripts` | `false` | Include named manifest scripts in APM tasks and enable **APM: Run Script**. See [Manifest scripts](projects.md#manifest-scripts). |
+| `apm.tasks.includeScripts` | `false` | Include named manifest scripts in APM tasks and permit **APM: Run Script** for the selected folder. See [Manifest scripts](projects.md#manifest-scripts). |
 | `apm.config.autoIntegrate` | `true` | Discover `.prompt.md` files under `.github/prompts/` and `.apm/prompts/` and merge them into compiled `AGENTS.md` output. Mirrors APM's `auto-integrate`. |
 | `apm.config.target` | `[]` | Default targets for `apm install` and `apm update` when neither `--target` nor `apm.yml` sets them. Empty uses auto-detection. Mirrors APM's `target`; APM may canonicalize aliases such as `vscode` to `copilot`. |
 | `apm.config.preferSsh` | `false` | Prefer SSH transport for `owner/repo` shorthand dependencies. Mirrors APM's `prefer-ssh`. |

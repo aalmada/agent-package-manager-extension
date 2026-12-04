@@ -241,7 +241,7 @@ test('one browser view keeps search and filter controls above all sections', () 
   const allScopes = contributions.menus['apm.filter.scope'].find((entry: { command: string }) => entry.command === 'apm.filter.scope.all.checked');
   assert.equal(allScopes.when, "(apm.filter.scopeKind == '')");
   for (const id of ['apm.tools', 'apm.previewInstall', 'apm.chooseScope', 'apm.policy']) assert.ok(!contributions.commands.some((command: { command: string }) => command.command === id));
-  assert.match(contributions.menus.commandPalette.find((entry: { command: string }) => entry.command === 'apm.runScript').when, /config\.apm\.tasks\.includeScripts/);
+  assert.equal(contributions.menus.commandPalette.find((entry: { command: string }) => entry.command === 'apm.runScript').when, 'isWorkspaceTrusted && workspaceFolderCount != 0');
 });
 test('title actions use native overflow with Views before Settings', () => {
   const contributions = JSON.parse(readFileSync('package.json', 'utf8')).contributes;
