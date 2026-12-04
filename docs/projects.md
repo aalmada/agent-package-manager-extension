@@ -2,7 +2,7 @@
 
 An APM project is a workspace folder with an `apm.yml` manifest. This page covers creating a project, editing its manifest, and running project workflows such as compilation, validation, audits, tasks, and lifecycle scripts.
 
-Project workflows require a trusted workspace with an open folder. When a workflow starts from a manifest, it uses that manifest's folder; otherwise it uses the current folder or asks you to choose a project. A running workflow keeps the folder it started with.
+Project workflows require a trusted workspace with an open folder. Context actions accept only a workspace-root folder or its root `apm.yml`; nested and external resources are rejected. Other entry points use the current folder or ask you to choose a project. A running workflow keeps the folder it started with.
 
 ## Initialize a project
 
@@ -10,7 +10,7 @@ Project workflows require a trusted workspace with an open folder. When a workfl
 | --- | --- |
 | APM view | Choose **Initialize APM project**. It appears when the current folder has no manifest. |
 | Command Palette | Run **APM: Initialize Project**. |
-| Explorer | Right-click a folder and choose **APM: Initialize Project**. |
+| Explorer | Right-click a workspace-root folder and choose **APM: Initialize Project**. |
 
 The extension asks for each value in a native input box:
 

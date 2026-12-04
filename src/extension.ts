@@ -876,7 +876,19 @@ class ApmExtension implements vscode.Disposable {
     return vscode.window.showQuickPick(items, { title: `${title} — ${scope.label}`, placeHolder });
   }
   async workflow(workflow: Workflow, uri?: vscode.Uri, capturedScope?: Scope) {
-    const scope = await this.workflowScope(uri, capturedScope, workflow !== 'previewInstall' && workflow !== 'doctor' && workflow !== 'policy');
+    const projectOnly = workflow !== 'previewInstall' && workflow !== 'doctor' && workflow !== 'policy';
+    if (uri && projectOnly) {
+      this.requireTrust();
+      const folder = uri.scheme === 'file' ? vscode.workspace.getWorkspaceFolder(uri) : undefined;
+      const selectedPath = folder && relative(folder.uri.fsPath, uri.fsPath);
+      if (!folder || (selectedPath !== '' && (workflow === 'initialize' || selectedPath !== 'apm.yml')) ||
+        (capturedScope && (capturedScope.kind !== 'workspace' || relative(folder.uri.fsPath, capturedScope.path) !== ''))) {
+        throw new Error(workflow === 'initialize'
+          ? 'Select an open workspace folder root to initialize an APM project.'
+          : 'Select an open workspace folder root or its root apm.yml for this APM action.');
+      }
+    }
+    const scope = await this.workflowScope(uri, capturedScope, projectOnly);
     if (!scope) return;
     if (workflow === 'previewInstall') { await this.installPackage(scope, true); return; }
     if (workflow === 'runScript') { await this.runProjectScript(scope); return; }

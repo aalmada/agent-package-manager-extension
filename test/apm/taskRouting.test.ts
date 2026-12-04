@@ -1381,6 +1381,38 @@ test('native initialization collects all CLI fields and initializes the selected
   } finally { await rm(root, { recursive: true, force: true }); }
 });
 
+test('project context actions reject nested and external resources instead of using another project', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'apm-context-scope-'));
+  try {
+    await writeFile(join(root, 'apm.yml'), 'name: root\n');
+    const rootFolder = harness({ root });
+    await rootFolder.extension.workflow('initialize', { scheme: 'file', fsPath: root });
+    assert.deepEqual(rootFolder.opened, [join(root, 'apm.yml')]);
+
+    const rootManifest = harness({ root });
+    await rootManifest.extension.workflow('validate', { scheme: 'file', fsPath: join(root, 'apm.yml') });
+    assert.deepEqual(Array.from(rootManifest.argv[0]), ['compile', '--validate']);
+    assert.equal(rootManifest.executionScopes[0]?.path, root);
+
+    for (const [workflow, path] of [
+      ['initialize', join(root, 'nested')],
+      ['validate', join(root, 'nested', 'apm.yml')],
+      ['previewCompile', join(root, 'nested', 'apm.yml')],
+      ['auditWorkspace', join(root, 'nested', 'apm.yml')]
+    ] as const) {
+      const host = harness({ root });
+      await assert.rejects(host.extension.workflow(workflow, { scheme: 'file', fsPath: path }), /workspace folder root/);
+      assert.equal(host.argv.length, 0);
+      assert.equal(host.opened.length, 0);
+    }
+
+    const external = harness({ root });
+    Reflect.set(external.vscode.workspace, 'getWorkspaceFolder', () => undefined);
+    await assert.rejects(external.extension.workflow('validate', { scheme: 'file', fsPath: '/outside/apm.yml' }), /workspace folder root/);
+    assert.equal(external.argv.length, 0);
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
 test('cancelling any initialization field or target choice never starts initialization', async () => {
   const root = await mkdtemp(join(tmpdir(), 'apm-init-cancel-'));
   try {
