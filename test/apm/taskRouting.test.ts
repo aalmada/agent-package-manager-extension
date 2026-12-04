@@ -1569,6 +1569,32 @@ test('executable trust changes preserve package scope and confirm the personal d
   assert.equal(denied.argv.length, 0);
 });
 
+test('executable trust reports preserve global scope without a workspace', async () => {
+  const global: Scope = { kind: 'global', label: 'Global (user)', path: '/home/test/.apm' };
+  for (const [index, args] of [
+    [0, ['policy', 'status', '--json', '--global']],
+    [1, ['approve', '--pending', '--global']],
+    [2, ['approve', '--list', '--global']]
+  ] as const) {
+    const host = harness({
+      scope: global, picks: [index],
+      output: command => ({ stdout: command[0] === 'policy' ? '{"source":"global"}' : 'Global trust report.', stderr: '', exitCode: 0 })
+    });
+    host.extension.state.scopes = [global];
+    await host.extension.reviewExecutableTrust();
+    assert.deepEqual(Array.from(host.argv[0]), [...args]);
+    assert.equal(host.executionScopes[0]?.kind, 'global');
+    assert.match(host.previews[0].title, /Global \(user\)/);
+    assert.ok(host.capabilityChecks[0].flags.includes('--global'));
+    assert.equal(host.confirmations.length, 0);
+  }
+
+  const unsupported = harness({ scope: global, picks: [1], supported: false });
+  unsupported.extension.state.scopes = [global];
+  await assert.rejects(unsupported.extension.reviewExecutableTrust(), /cannot report global executable trust/);
+  assert.equal(unsupported.argv.length, 0);
+});
+
 test('shared executable trust changes require an existing project manifest', async () => {
   const root = await mkdtemp(join(tmpdir(), 'apm-trust-policy-'));
   try {

@@ -47,7 +47,7 @@ Every extension command starts with **APM:** in the Command Palette (**View** > 
 
 | Command | What it does | Also available from | Shown when |
 | --- | --- | --- | --- |
-| **APM: Review Executable Trust** | Open policy status, pending approvals, or effective trust decisions. See [Security and trust](security-and-trust.md#executable-trust-and-policy). | More APM Actions | Trusted, folder |
+| **APM: Review Executable Trust** | Open policy status, pending approvals, or effective trust decisions. See [Security and trust](security-and-trust.md#executable-trust-and-policy). | More APM Actions | Trusted |
 | **APM: Explain Package Policy** | Explain a package's effective policy decision. | **Explain Policy** in error notifications; More APM Actions | Trusted |
 | **APM: Manage Executable Trust** | Approve or deny a package's executable primitives. | More APM Actions | Trusted |
 | **APM: Check Marketplace Health** | Run marketplace checks, outdated reports, validation, or audits. See [Check marketplace health](marketplaces.md#check-marketplace-health). | More APM Actions | Trusted; authoring checks also require a folder |

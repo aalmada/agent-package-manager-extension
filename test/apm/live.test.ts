@@ -41,6 +41,26 @@ test('real lifecycle tests support the pre-compile event without execution', { s
   } finally { await rm(home, { recursive: true, force: true }); }
 });
 
+test('real executable trust reports support global scope without a project', { skip: !executable, timeout: 30_000 }, async () => {
+  const home = await mkdtemp(join(tmpdir(), 'apm-global-policy-'));
+  try {
+    const apmHome = join(home, '.apm');
+    await mkdir(apmHome);
+    await writeFile(join(apmHome, 'apm.yml'), 'name: global-test\nversion: 1.0.0\ndependencies:\n  apm: []\n');
+    const client = new ApmClient({
+      executable: executable!, cwd: home, home, environment: async () => ({ APM_HOME: apmHome })
+    });
+    for (const args of [
+      ['policy', 'status', '--json', '--global'], ['approve', '--pending', '--global'], ['approve', '--list', '--global']
+    ]) {
+      const result = await client.execute(args);
+      assert.equal(result.exitCode, 0, result.stdout + result.stderr);
+      assert.ok(result.stdout.trim(), args.join(' '));
+      if (args[0] === 'policy') assert.doesNotThrow(() => JSON.parse(result.stdout));
+    }
+  } finally { await rm(home, { recursive: true, force: true }); }
+});
+
 test('real workspace audit renders its JSON as a readable report', { skip: !executable, timeout: 30_000 }, async () => {
   const home = await mkdtemp(join(tmpdir(), 'apm-audit-report-'));
   try {

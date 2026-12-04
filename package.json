@@ -670,7 +670,7 @@
         },
         {
           "command": "apm.policy.review",
-          "when": "isWorkspaceTrusted && workspaceFolderCount != 0"
+          "when": "isWorkspaceTrusted"
         },
         {
           "command": "apm.policy.explain",

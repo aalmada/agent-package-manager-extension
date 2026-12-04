@@ -906,7 +906,7 @@ class ApmExtension implements vscode.Disposable {
       if (scope.kind === 'global' && !await this.client(scope).supports(['policy', 'explain'], ['--global'])) {
         throw new Error('This APM CLI cannot explain global package policy. Upgrade APM.');
       }
-      await this.showPolicyReport(scope, `Executable trust policy: ${packageName}`,
+      await this.showPolicyReport(scope, `Executable trust policy: ${packageName} — ${scope.label}`,
         ['policy', 'explain', ...(scope.kind === 'global' ? ['--global'] : []), packageName]);
       return;
     }
@@ -967,7 +967,7 @@ class ApmExtension implements vscode.Disposable {
   }
   async reviewExecutableTrust() {
     this.requireTrust();
-    const scope = await this.workflowScope(undefined, undefined, true);
+    const scope = await this.workflowScope();
     if (!scope) return;
     const reports = [
       { label: 'Policy status', description: 'Discovery source, cache, and effective rules', title: 'APM policy status', args: ['policy', 'status', '--json'], json: true },
@@ -976,7 +976,11 @@ class ApmExtension implements vscode.Disposable {
     ];
     const picked = await this.chooseScopedAction(reports, scope, 'Review executable trust', 'Choose a read-only policy report');
     if (!picked) return;
-    await this.showPolicyReport(scope, picked.title, picked.args, picked.json);
+    const args = [...picked.args, ...(scope.kind === 'global' ? ['--global'] : [])];
+    if (scope.kind === 'global' && !await this.client(scope).supports(
+      picked.args.filter(arg => !arg.startsWith('--')), args.filter(arg => arg.startsWith('--'))
+    )) throw new Error('This APM CLI cannot report global executable trust. Upgrade APM.');
+    await this.showPolicyReport(scope, `${picked.title} — ${scope.label}`, args, picked.json);
   }
   async marketplaceHealth() {
     this.requireTrust();
