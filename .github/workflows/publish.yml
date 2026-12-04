@@ -1,10 +1,10 @@
-name: Publish to VS Code Marketplace
+name: Publish extension
 on:
   workflow_dispatch:
 permissions:
   contents: read
 concurrency:
-  group: marketplace-publish
+  group: extension-publish
   cancel-in-progress: false
 jobs:
   validate-ref:
@@ -39,7 +39,7 @@ jobs:
         with:
           name: apm-ubuntu-latest
           path: release
-      - name: Publish the validated VSIX
+      - name: Publish the validated VSIX to VS Code Marketplace
         shell: bash
         run: |
           shopt -s nullglob
@@ -49,3 +49,60 @@ jobs:
             exit 1
           fi
           npx vsce publish --oidc --packagePath "${packages[0]}"
+  open-vsx:
+    needs: validate
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: apm-ubuntu-latest
+          path: release
+      - name: Publish the validated VSIX to Open VSX
+        shell: bash
+        run: |
+          shopt -s nullglob
+          packages=(release/*.vsix)
+          if [ "${#packages[@]}" -ne 1 ]; then
+            echo "::error::Expected exactly one VSIX from the Linux validation job."
+            exit 1
+          fi
+          npx ovsx publish "${packages[0]}" --trusted-publishing
+  github-release:
+    needs: validate
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: apm-ubuntu-latest
+          path: release
+      - name: Create GitHub release with the validated VSIX
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          shopt -s nullglob
+          packages=(release/*.vsix)
+          if [ "${#packages[@]}" -ne 1 ]; then
+            echo "::error::Expected exactly one VSIX from the Linux validation job."
+            exit 1
+          fi
+          tag="v$(node -p "require('./package.json').version")"
+          refs=$(git ls-remote --tags origin "refs/tags/$tag")
+          if [ -n "$refs" ]; then
+            echo "::error::Tag $tag already exists; inspect it and the release before proceeding."
+            exit 1
+          fi
+          gh release create "$tag" "${packages[0]}" --repo "$GITHUB_REPOSITORY" \
+            --target "$GITHUB_SHA" --title "$tag" --generate-notes
