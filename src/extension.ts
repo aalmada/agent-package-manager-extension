@@ -401,11 +401,14 @@ class ApmExtension implements vscode.Disposable {
     this.notifyError(message, context);
   }
   private notifyError(message: string, context?: PanelContext) {
-    const labels = recoveryActions(message).map(action => ({ output: 'Show APM Output', doctor: 'Run Doctor', authentication: 'Authentication Help', policy: 'Explain Policy', targets: 'Show Targets', retry: 'Retry' })[action]);
-    if (context?.retry && !labels.includes('Retry')) labels.push('Retry');
+    const trusted = vscode.workspace.isTrusted;
+    const labels = trusted
+      ? recoveryActions(message).map(action => ({ output: 'Show APM Output', doctor: 'Run Doctor', authentication: 'Authentication Help', policy: 'Explain Policy', targets: 'Show Targets', retry: 'Retry' })[action])
+      : ['Show APM Output', 'Manage Workspace Trust'];
+    if (trusted && context?.retry && !labels.includes('Retry')) labels.push('Retry');
     const forceUpdate = context?.forceUpdate;
     const failureDetails = context?.extra.actionResult?.output;
-    const canForceUpdate = !!forceUpdate && context?.extra.actionResult?.action === 'update' &&
+    const canForceUpdate = trusted && !!forceUpdate && context?.extra.actionResult?.action === 'update' &&
       context.extra.actionResult.status === 'failed' && isFileUpdateConflict([message, failureDetails].filter(Boolean).join('\n'));
     if (canForceUpdate) labels.unshift('Force Update');
     if (labels.includes('Authentication Help')) labels.unshift('Manage Repository Accounts', 'Sign in to GitHub');
@@ -418,6 +421,7 @@ class ApmExtension implements vscode.Disposable {
     void vscode.window.showErrorMessage(message, ...labels).then(choice => {
       const workflow = choice === 'Run Doctor' ? 'doctor' : choice === 'Explain Policy' ? 'policy' : undefined;
       if (choice === 'Show APM Output') this.output.show();
+      else if (choice === 'Manage Workspace Trust') void vscode.commands.executeCommand('workbench.trust.manage').then(undefined, error => this.report(error, context));
       else if (workflow) void this.workflow(workflow, undefined, scope).catch(error => this.report(error, context));
       else if (choice === 'Show Targets') void this.showTargets(context).catch(error => this.report(error, context));
       else if (choice === 'Authentication Help') void vscode.env.openExternal(vscode.Uri.parse('https://microsoft.github.io/apm/getting-started/authentication/'));

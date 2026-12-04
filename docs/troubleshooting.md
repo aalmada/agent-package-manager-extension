@@ -1,6 +1,6 @@
 # Troubleshooting
 
-Start with the error notification: it offers recovery actions for the problem it reports. For more detail, check the **APM** output channel or run **APM: Run Doctor**.
+Start with the error notification: it offers recovery actions for the problem it reports. For more detail, check the **APM** output channel or, in a trusted workspace, run **APM: Run Doctor**.
 
 ## Recovery actions
 
@@ -9,7 +9,8 @@ Error notifications offer only the actions relevant to the error:
 | Action | What it does |
 | --- | --- |
 | **Show APM Output** | Opens the **APM** output channel. |
-| **Run Doctor** | Runs **APM: Run Doctor** in the same scope. |
+| **Manage Workspace Trust** | Opens Workspace Trust management when the workspace is untrusted. |
+| **Run Doctor** | Runs **APM: Run Doctor** in the same trusted scope. |
 | **Sign in to GitHub**, **Manage Repository Accounts**, **Authentication Help** | Fix repository access. See [Private repositories](private-repositories.md). **Authentication Help** opens the [APM authentication guide](https://microsoft.github.io/apm/getting-started/authentication/). |
 | **Explain Policy** | Explains the package's effective executable policy. |
 | **Show Targets** | Lists the deployment targets APM resolves. See [Deployment targets](projects.md#deployment-targets). |

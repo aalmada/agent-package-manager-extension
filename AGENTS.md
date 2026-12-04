@@ -44,7 +44,7 @@ On macOS, do not launch ad hoc GUI test instances with a redirected `HOME`: they
 
 ## Boundaries
 
-- Preserve Workspace Trust checks, command confirmation, output redaction, metadata path containment, and webview sanitization and content security policy.
+- Preserve Workspace Trust checks, command confirmation, output redaction, metadata path containment, and webview sanitization and content security policy. In untrusted workspaces, offer Workspace Trust guidance instead of recovery actions that require trust.
 - Keep new compile, audit, doctor, target, preview, and script execution explicit. Completion and task discovery must not run APM or make network requests. Preserve existing refresh/settings synchronization.
 - Expose focused VS Code actions, not a generic CLI browser. Collect parameters with native pickers/inputs; route findings to Problems, previews to read-only editors, and scripts/watch to tasks. Do not restore APM Tools or install target overrides.
 - Use non-modal VS Code notifications for confirmations, warnings, errors, and privacy guidance. Preserve explicit mutation approval; do not use modal dialogs or webview notification banners. Keep operation results and audit findings in context.

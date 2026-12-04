@@ -1485,6 +1485,23 @@ test('native validation, previews and doctor execute without command forms or un
   assert.equal(untrusted.argv.length, 0);
 });
 
+test('untrusted error recovery opens workspace trust instead of offering unusable commands', async () => {
+  const untrusted = harness({ trusted: false, errorChoice: 'Manage Workspace Trust' });
+  untrusted.extension.report(new Error('Trust this workspace before running APM.'), {
+    mode: 'native', extra: {}, retry: async () => assert.fail('Retry must not run while untrusted')
+  });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(untrusted.errorActions[0], ['Show APM Output', 'Manage Workspace Trust']);
+  assert.ok(untrusted.commands.includes('workbench.trust.manage'));
+  assert.equal(untrusted.argv.length, 0);
+
+  const trusted = harness();
+  trusted.extension.report(new Error('APM operation failed.'));
+  await new Promise(resolve => setImmediate(resolve));
+  assert.ok(trusted.errorActions[0].includes('Run Doctor'));
+  assert.ok(!trusted.errorActions[0].includes('Manage Workspace Trust'));
+});
+
 test('policy explanations and read-only trust reports bypass the contract mutation annotation', async () => {
   const packageItem: PackageItem = {
     id: 'owner/repo', name: 'repo', marketplace: '', version: 'v1', source: 'owner/repo', installed: true,

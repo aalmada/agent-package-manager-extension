@@ -633,6 +633,10 @@
           "when": "isWorkspaceTrusted && workspaceFolderCount != 0"
         },
         {
+          "command": "apm.doctor",
+          "when": "isWorkspaceTrusted"
+        },
+        {
           "command": "apm.targets",
           "when": "false"
         },
