@@ -107,6 +107,7 @@ function harness(options: { failStart?: boolean; finishDuringStart?: boolean; fi
   const root = options.root ?? '/project';
   const executionInputs: (readonly string[] | undefined)[] = [];
   const capabilityChecks: { command: string[]; flags: string[] }[] = [];
+  const registryCommands: string[][] = [];
   let serializations = 0, refreshes = 0, terminations = 0;
   const finish = (execution: Execution, exitCode?: number) => {
     for (const listener of [...processListeners]) listener({ execution, exitCode });
@@ -232,6 +233,10 @@ function harness(options: { failStart?: boolean; finishDuringStart?: boolean; fi
       home: '/home/test',
       supports: async (command: string[], flags: string[]) => { capabilityChecks.push({ command, flags }); return options.supported !== false; },
       getMarketplaces: async () => options.registryReads?.[registryRead++] ?? options.registeredMarketplaces ?? options.marketplaces ?? [],
+      getCommandMarketplaces: async (args: string[]) => {
+        registryCommands.push(Array.from(args));
+        return options.registryReads?.[registryRead++] ?? options.registeredMarketplaces ?? options.marketplaces ?? [];
+      },
       getCatalog: async () => ({ items: options.catalog ?? [], errors: [] }),
       getInstalled: async () => options.installed ?? [],
       execute: async (args: string[], execution?: { inputLines?: readonly string[] }) => {
@@ -254,7 +259,7 @@ function harness(options: { failStart?: boolean; finishDuringStart?: boolean; fi
   const run = (id: string, commandOptions: Record<string, unknown> = {}) =>
     extension.runCommand({ type: 'command', id, args: {}, options: commandOptions }, panel);
   return {
-    extension, panel, run, finish, executions, argv, executionInputs, executionScopes, capabilityChecks, choices, messages, confirmations, confirmationDetails, progressLocations, pickers, prompts, notices, errors, errorActions, previews, opened, commands, contexts, saved, vscode,
+    extension, panel, run, finish, executions, argv, executionInputs, executionScopes, capabilityChecks, registryCommands, choices, messages, confirmations, confirmationDetails, progressLocations, pickers, prompts, notices, errors, errorActions, previews, opened, commands, contexts, saved, vscode,
     counts: () => ({ serializations, refreshes, terminations, processListeners: processListeners.size, endListeners: endListeners.size })
   };
 }
@@ -1680,7 +1685,7 @@ test('marketplace validation and audit select the user registration, not a proje
     { name: 'central', source: 'https://project.example.test/catalog', projectDeclared: true },
     { name: 'project-only', source: 'https://project.example.test/only', projectDeclared: true }
   ];
-  const registered = [{ name: 'central', source: 'https://user.example.test/catalog?token=synthetic-secret', ref: 'main' }];
+  const registered = [{ name: 'central', source: 'https://user.example.test/catalog?token=synthetic-secret', ref: 'main', path: 'nested/marketplace.json' }];
   for (const [index, command] of [[4, 'validate'], [5, 'audit']] as const) {
     const host = harness({
       picks: [index, 0], marketplaces: project, registeredMarketplaces: registered,
@@ -1689,8 +1694,10 @@ test('marketplace validation and audit select the user registration, not a proje
     await host.extension.marketplaceHealth();
     assert.deepEqual(host.choices[1].labels, ['central']);
     assert.match(host.choices[1].details[0]!, /User registry: https:\/\/user\.example\.test\/catalog\?token=\[redacted\]/);
+    assert.match(host.choices[1].details[0]!, /nested\/marketplace\.json/);
     assert.doesNotMatch(host.choices[1].details[0]!, /synthetic-secret|project\.example/);
     assert.deepEqual(Array.from(host.argv[0]), ['marketplace', command, 'central']);
+    assert.deepEqual(host.registryCommands, [['marketplace', command], ['marketplace', command, 'central']]);
     assert.equal(host.executionScopes[0]?.kind, 'global');
     assert.match(host.previews[0].title, /User registry/);
     assert.equal(host.confirmations.length, 0);
@@ -1707,6 +1714,10 @@ test('marketplace validation and audit select the user registration, not a proje
   const duplicate = harness({ picks: [4, 0], registeredMarketplaces: [registered[0], { ...registered[0], name: 'CENTRAL' }] });
   await assert.rejects(duplicate.extension.marketplaceHealth(), /duplicate marketplace names/i);
   assert.equal(duplicate.argv.length, 0);
+
+  const invalid = harness({ picks: [4, 0], registeredMarketplaces: [{ name: '--help', source: '/catalog' }] });
+  await assert.rejects(invalid.extension.marketplaceHealth(), /invalid name/i);
+  assert.equal(invalid.argv.length, 0);
 });
 
 test('MCP registry discovery runs only the selected explicit query and preserves nonzero output', async () => {

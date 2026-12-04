@@ -1006,22 +1006,26 @@ class ApmExtension implements vscode.Disposable {
     const args = [...picked.args];
     let title = `${picked.title} — ${scope.label}`;
     if ('marketplaceCommand' in picked) {
-      const registered = await this.client(scope).getMarketplaces();
+      const client = this.client(scope);
+      const registered = await client.getCommandMarketplaces(args);
       if (!registered.length) throw new Error('No user-registered marketplaces are available to validate or audit.');
       const selected = await vscode.window.showQuickPick(registered.map(marketplace => ({
         label: redact(marketplace.name),
-        detail: `User registry: ${redact(marketplace.source)}${marketplace.ref ? ` (${redact(marketplace.ref)})` : ''}`,
+        detail: `User registry: ${redact(marketplace.source)}${marketplace.ref ? ` (${redact(marketplace.ref)})` : ''}${typeof marketplace.path === 'string' && marketplace.path ? ` — ${redact(marketplace.path)}` : ''}`,
         marketplace
       })), { title: picked.title, placeHolder: 'Choose a marketplace from the user registry' });
       if (!selected) return;
+      if (!selected.marketplace.name || selected.marketplace.name.startsWith('-') || /[\r\n\0]/.test(selected.marketplace.name)) {
+        throw new Error('The selected user marketplace has an invalid name. Correct the registration and retry.');
+      }
       const matches = registered.filter(marketplace => marketplace.name.toLowerCase() === selected.marketplace.name.toLowerCase());
       if (matches.length !== 1) throw new Error(`The user registry contains duplicate marketplace names for "${redact(selected.marketplace.name)}". Resolve the duplicates first.`);
-      const current = (await this.client(scope).getMarketplaces())
+      args.push(selected.marketplace.name);
+      const current = (await client.getCommandMarketplaces(args))
         .filter(marketplace => marketplace.name.toLowerCase() === selected.marketplace.name.toLowerCase());
       if (current.length !== 1 || marketplaceCatalogKey(current[0]) !== marketplaceCatalogKey(selected.marketplace)) {
         throw new Error('The selected user marketplace changed. Run marketplace health again.');
       }
-      args.push(selected.marketplace.name);
       title = `${picked.title}: ${redact(selected.marketplace.name)} — ${selected.detail}`;
     }
     await this.showInspectionReport(scope, title, args, {

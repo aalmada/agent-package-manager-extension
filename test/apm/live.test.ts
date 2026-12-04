@@ -5,7 +5,7 @@ import { mkdtemp, mkdir, readFile, writeFile, rm, readdir } from 'node:fs/promis
 import { isSeq, parseDocument } from 'yaml';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { pathToFileURL } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
 import { record } from '../../src/apm/adapters';
 import { ApmClient } from '../../src/apm/client';
@@ -337,9 +337,17 @@ test('real marketplace health reports target the user registration outside a pro
       ]
     }));
     await writeFile(join(project, 'apm.yml'), `name: project\nversion: 1.0.0\nmarketplaces:\n  - name: shared\n    source: ${JSON.stringify(declared)}\n  - name: project-only\n    source: ${JSON.stringify(declared)}\n`);
-    const client = new ApmClient({ executable: executable!, cwd: home, home });
+    await mkdir(join(home, '.apm'));
+    await writeFile(join(home, '.apm', 'marketplaces.json'), JSON.stringify({ marketplaces: [{ name: 'shared', url: declared }] }));
+    const apmHome = join(home, 'custom-apm-home');
+    const client = new ApmClient({
+      executable: executable!, cwd: home, home, environment: async () => ({ APM_HOME: apmHome })
+    });
     const added = await client.execute(['marketplace', 'add', registered, '--name', 'shared']);
     assert.equal(added.exitCode, 0, added.stdout + added.stderr);
+    assert.equal((await client.getMarketplaces())[0].source, declared);
+    const source = (await client.getCommandMarketplaces(['marketplace', 'validate']))[0].source;
+    assert.equal(source.startsWith('file:') ? fileURLToPath(source) : source, registered);
     const validation = await client.execute(['marketplace', 'validate', 'shared']);
     assert.equal(validation.exitCode, 0, validation.stdout + validation.stderr);
     assert.match(validation.stdout, /Found 1 plugins/);
