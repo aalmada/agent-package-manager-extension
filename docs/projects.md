@@ -116,16 +116,16 @@ Stop any task with **Tasks: Terminate Task**. Task output stays in its terminal;
 
 ## Lifecycle workflows
 
-APM lifecycle scripts run around package installs, updates, and uninstalls. Run **APM: Manage Lifecycle Workflows** from the Command Palette or **More APM Actions**, choose a project, then choose an action:
+APM lifecycle scripts run around package installs, updates, uninstalls, and compilation. Run **APM: Manage Lifecycle Workflows** from the Command Palette or **More APM Actions**, choose a project, then choose an action:
 
 | Action | Effect | Confirmation |
 | --- | --- | --- |
 | **Inspect discovered lifecycle scripts** | Lists scripts APM discovers from project, user, and policy sources. | No |
 | **Validate lifecycle scripts** | Checks discovered script files without running them. | No |
-| **Test lifecycle event (dry run)** | Previews the scripts matching one of the six events: `pre-install`, `post-install`, `pre-update`, `post-update`, `pre-uninstall`, or `post-uninstall`. | No |
+| **Test lifecycle event (dry run)** | Previews the scripts matching `pre-install`, `post-install`, `pre-update`, `post-update`, `pre-uninstall`, `post-uninstall`, or `pre-compile`. | No |
 | **Execute lifecycle event scripts** | Runs the scripts for the chosen event. | Yes |
-| **Trust project lifecycle scripts** | Allows the project's lifecycle block to run during installs. | Yes |
-| **Revoke lifecycle trust** | Prevents the project's lifecycle block from running during installs. | Yes |
+| **Trust project lifecycle scripts** | Allows the project's lifecycle block to run during supported APM operations. | Yes |
+| **Revoke lifecycle trust** | Prevents the project's lifecycle block from running during supported APM operations. | Yes |
 | **Add starter lifecycle block** | Adds an example block to `apm.yml`. Edit and validate it before trusting it. | Yes |
 | **Replace lifecycle block (overwrite)** | Overwrites the existing lifecycle definition. | Yes |
 

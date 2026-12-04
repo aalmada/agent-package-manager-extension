@@ -30,6 +30,17 @@ test('settings target choices stay aligned with the APM CLI', { skip: !executabl
   } finally { await rm(home, { recursive: true }); }
 });
 
+test('real lifecycle tests support the pre-compile event without execution', { skip: !executable, timeout: 30_000 }, async () => {
+  const home = await mkdtemp(join(tmpdir(), 'apm-lifecycle-test-'));
+  try {
+    await writeFile(join(home, 'apm.yml'), 'name: lifecycle-test\nversion: 1.0.0\n');
+    const client = new ApmClient({ executable: executable!, cwd: home, home });
+    const result = await client.execute(['lifecycle', 'test', 'pre-compile']);
+    assert.equal(result.exitCode, 0, result.stdout + result.stderr);
+    assert.match(result.stdout, /pre-compile/i);
+  } finally { await rm(home, { recursive: true, force: true }); }
+});
+
 test('real workspace audit renders its JSON as a readable report', { skip: !executable, timeout: 30_000 }, async () => {
   const home = await mkdtemp(join(tmpdir(), 'apm-audit-report-'));
   try {

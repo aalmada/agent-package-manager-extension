@@ -1838,15 +1838,25 @@ test('lifecycle discovery and dry runs stay read-only while execution requires e
     assert.equal(dryRun.confirmations.length, 0);
     assert.match(dryRun.previews[0].content, /would fire 1 script/);
 
+    const compileDryRun = harness({
+      root, picks: [2, 6], output: () => ({ stdout: 'Dry-run: pre-compile.', stderr: '', exitCode: 0 })
+    });
+    await compileDryRun.extension.lifecycleWorkflows();
+    assert.deepEqual(Array.from(compileDryRun.argv[0]), ['lifecycle', 'test', 'pre-compile']);
+    assert.equal(compileDryRun.confirmations.length, 0);
+
     const executed = harness({
-      root,
-      picks: [3, 0],
+      root, picks: [3, 6],
       output: () => ({ stdout: 'Lifecycle event fired.', stderr: '', exitCode: 0 })
     });
     await executed.extension.lifecycleWorkflows();
-    assert.deepEqual(Array.from(executed.argv[0]), ['lifecycle', 'test', '--execute', 'pre-install']);
+    assert.deepEqual(Array.from(executed.argv[0]), ['lifecycle', 'test', '--execute', 'pre-compile']);
     assert.match(executed.confirmations[0], /runs project-defined commands/);
     assert.match(executed.previews[0].content, /Lifecycle event fired/);
+
+    const cancelled = harness({ root, picks: [3, 6], cancelConfirmation: true });
+    await cancelled.extension.lifecycleWorkflows();
+    assert.equal(cancelled.argv.length, 0);
   } finally { await rm(root, { recursive: true, force: true }); }
 });
 
@@ -1865,7 +1875,7 @@ test('lifecycle trust changes and forced initialization use confirmed APM mutati
     });
     await trusted.extension.lifecycleWorkflows();
     assert.deepEqual(Array.from(trusted.argv[0]), ['lifecycle', 'trust']);
-    assert.match(trusted.confirmations[0], /during future installs/);
+    assert.match(trusted.confirmations[0], /during future installs, updates, uninstalls, and compilation/);
 
     const replaced = harness({
       root,
