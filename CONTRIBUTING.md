@@ -57,7 +57,7 @@ Commit `apm.yml`, `apm.lock.yaml`, and APM-deployed agent files, including `.age
 
 ## Publishing
 
-The manually triggered [publishing workflow](.github/workflows/publish.yml) reruns the cross-platform CI checks and publishes the validated Linux VSIX. It uses [Marketplace Trusted Publishing](https://code.visualstudio.com/api/working-with-extensions/publishing-extension#publish-with-github-actions-and-trusted-publishing), not a stored personal access token.
+The manually triggered [publishing workflow](.github/workflows/publish.yml) reruns the cross-platform CI checks and publishes the same validated Linux VSIX to GitHub Releases, the VS Code Marketplace, and Open VSX. Both marketplaces use trusted publishing, not stored personal access tokens.
 
 Before the first release, create a Trusted Publishing policy for the `antao-almada` Marketplace publisher with these values:
 
@@ -66,7 +66,11 @@ Before the first release, create a Trusted Publishing policy for the `antao-alma
 - Workflow: `publish.yml`
 - Environment: leave empty
 
-To release, update the version in `package.json` and `package-lock.json` with `npm version <version> --no-git-tag-version`, update [CHANGELOG.md](CHANGELOG.md), and merge the changes into the default branch. Then run **Publish to VS Code Marketplace** from the repository's Actions tab. The workflow accepts only the default branch and reports a failure if validation or publishing fails.
+For Open VSX, sign the publisher agreement and configure a [trusted publisher](https://github.com/eclipse-openvsx/openvsx/blob/master/cli/README.md#trusted-publishing) for the `antao-almada` namespace that matches this repository and `publish.yml`. The workflow does not use a GitHub Actions environment.
+
+To release, update the version in `package.json` and `package-lock.json` with `npm version <version> --no-git-tag-version`, update [CHANGELOG.md](CHANGELOG.md), and merge the changes into the default branch. Then run **Publish extension** from the repository's Actions tab. The workflow accepts only the default branch, creates a GitHub release and `v<version>` tag at the validated commit, and fails if that tag already exists.
+
+The three publishing jobs run independently. If one fails, inspect each destination and rerun only failed jobs after correcting the cause; do not republish a version that already succeeded. If GitHub release creation partially succeeded and left its tag behind, inspect the tag and release, then complete the release manually with the validated workflow artifact rather than overwriting the tag.
 
 ## Documentation
 

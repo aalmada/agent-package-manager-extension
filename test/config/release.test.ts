@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
@@ -18,7 +18,7 @@ test('Marketplace metadata identifies the public repository and uses a PNG icon'
   assert.equal(icon.readUInt32BE(20), 256);
 });
 
-test('manual Marketplace publishing validates CI and publishes its VSIX with OIDC', () => {
+test('manual publishing validates CI and distributes its VSIX with scoped permissions', () => {
   const ci = parse(readFileSync('.github/workflows/ci.yml', 'utf8')) as {
     on: Record<string, unknown>; jobs: { test: { env: { APM_CI_VERSION: string }; steps: { uses?: string }[] } };
   };
@@ -29,7 +29,9 @@ test('manual Marketplace publishing validates CI and publishes its VSIX with OID
     on: Record<string, unknown>;
     jobs: {
       validate: { needs: string; uses: string };
-      publish: { needs: string; permissions: Record<string, string>; steps: { uses?: string; run?: string }[] };
+      publish: { needs: string; permissions: Record<string, string>; steps: { uses?: string; run?: string; with?: Record<string, string> }[] };
+      'open-vsx': { needs: string; permissions: Record<string, string>; steps: { uses?: string; run?: string; with?: Record<string, string>; env?: Record<string, string> }[] };
+      'github-release': { needs: string; permissions: Record<string, string>; steps: { uses?: string; run?: string; with?: Record<string, string> }[] };
     };
   };
   assert.deepEqual(Object.keys(workflow.on), ['workflow_dispatch']);
@@ -37,12 +39,70 @@ test('manual Marketplace publishing validates CI and publishes its VSIX with OID
   assert.equal(workflow.jobs.validate.uses, './.github/workflows/ci.yml');
   assert.equal(workflow.jobs.publish.needs, 'validate');
   assert.equal(workflow.jobs.publish.permissions['id-token'], 'write');
-  assert.ok(workflow.jobs.publish.steps.some(step => step.uses?.startsWith('actions/download-artifact@')));
   const publish = workflow.jobs.publish.steps.find(step => step.run?.includes('vsce publish'));
   assert.match(publish?.run ?? '', /vsce publish --oidc --packagePath/);
-  for (const step of [...ci.jobs.test.steps, ...workflow.jobs.publish.steps]) {
+  assert.deepEqual(workflow.jobs['open-vsx'].permissions, { contents: 'read', 'id-token': 'write' });
+  assert.deepEqual(workflow.jobs['github-release'].permissions, { contents: 'write' });
+  const openVsx = workflow.jobs['open-vsx'].steps.find(step => step.run?.includes('ovsx publish'));
+  assert.equal(openVsx?.env?.OVSX_PAT, undefined);
+  assert.match(openVsx?.run ?? '', /ovsx publish "\$\{packages\[0\]\}" --trusted-publishing/);
+  for (const job of [workflow.jobs.publish, workflow.jobs['open-vsx'], workflow.jobs['github-release']]) {
+    assert.equal(job.needs, 'validate');
+    const artifact = job.steps.find(step => step.uses?.startsWith('actions/download-artifact@'));
+    assert.equal(artifact?.with?.name, 'apm-ubuntu-latest');
+    assert.equal(artifact?.with?.path, 'release');
+    for (const step of job.steps) {
+      if (step.uses?.startsWith('actions/')) assert.match(step.uses, /^actions\/[\w-]+@[0-9a-f]{40}$/);
+    }
+  }
+  for (const step of ci.jobs.test.steps) {
     if (step.uses?.startsWith('actions/')) assert.match(step.uses, /^actions\/[\w-]+@[0-9a-f]{40}$/);
   }
+});
+
+test('release jobs require one validated package and reject an existing tag', { skip: process.platform === 'win32' }, () => {
+  const workflow = parse(readFileSync('.github/workflows/publish.yml', 'utf8')) as {
+    jobs: Record<string, { steps: { run?: string }[] }>;
+  };
+  const openVsx = workflow.jobs['open-vsx'].steps.find(step => step.run?.includes('ovsx publish'))!.run!;
+  const release = workflow.jobs['github-release'].steps.find(step => step.run?.includes('gh release create'))!.run!;
+  const dir = mkdtempSync(join(tmpdir(), 'apm-release-test-'));
+  try {
+    mkdirSync(join(dir, 'release'));
+    writeFileSync(join(dir, 'package.json'), '{"version":"1.2.3"}');
+    const log = join(dir, 'calls');
+    writeFileSync(join(dir, 'git'), '#!/bin/bash\nif [ "${EXISTING_TAG:-}" = yes ]; then echo "abc refs/tags/v1.2.3"; fi\nif [ "${FAIL_GIT:-}" = yes ]; then exit 1; fi\n', { mode: 0o755 });
+    for (const command of ['gh', 'npx']) {
+      writeFileSync(join(dir, command), '#!/bin/bash\nprintf "%s\\n" "$*" >> "$CALLS"\n', { mode: 0o755 });
+    }
+    const run = (script: string, extra: Record<string, string> = {}) => {
+      writeFileSync(log, '');
+      const result = spawnSync('bash', ['-e', '-c', script], {
+        cwd: dir, encoding: 'utf8',
+        env: { ...process.env, PATH: `${dir}${delimiter}${process.env.PATH}`, CALLS: log, OVSX_PAT: '',
+          GITHUB_REPOSITORY: 'owner/repo', GITHUB_SHA: 'abc123', ...extra }
+      });
+      return { result, calls: readFileSync(log, 'utf8') };
+    };
+    assert.notEqual(run(openVsx).result.status, 0);
+    assert.notEqual(run(release).result.status, 0);
+    writeFileSync(join(dir, 'release', 'package.vsix'), '');
+    const published = run(openVsx);
+    assert.equal(published.result.status, 0, published.result.stderr);
+    assert.match(published.calls, /^ovsx publish release\/package\.vsix --trusted-publishing\n$/);
+    const created = run(release);
+    assert.equal(created.result.status, 0, created.result.stderr);
+    assert.match(created.calls, /release create v1\.2\.3 release\/package\.vsix --repo owner\/repo --target abc123/);
+    const tagFailures: Record<string, string>[] = [{ EXISTING_TAG: 'yes' }, { FAIL_GIT: 'yes' }];
+    for (const extra of tagFailures) {
+      const rejected = run(release, extra);
+      assert.notEqual(rejected.result.status, 0);
+      assert.equal(rejected.calls, '');
+    }
+    writeFileSync(join(dir, 'release', 'second.vsix'), '');
+    assert.notEqual(run(openVsx).result.status, 0);
+    assert.notEqual(run(release).result.status, 0);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
 test('canary failure creates at most one open issue without granting the test job write access', { skip: process.platform === 'win32' }, () => {

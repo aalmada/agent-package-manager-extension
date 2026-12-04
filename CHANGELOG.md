@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.11.1
+
+- Publish the validated extension package to GitHub Releases and Open VSX as well as the VS Code Marketplace.
+
 ## 0.11.0
 
 - Add confirmed normal and frozen dependency restore workflows, and support development-dependency installation and previews.
