@@ -1,6 +1,6 @@
 # Settings
 
-The extension's settings control how it finds the APM CLI and the supported subset of APM's own configuration. Marketplaces are managed in the package browser; see [Marketplaces](marketplaces.md#manage-marketplaces). Many operations described in this guide can be configured here instead of through commands.
+The extension's settings select the APM CLI, control a few extension behaviors, and mirror selected APM CLI configuration. Other command options and project-specific behavior remain controlled by APM commands and project files. Marketplaces are managed in the package browser; see [Marketplaces](marketplaces.md#manage-marketplaces).
 
 ## Open the settings
 

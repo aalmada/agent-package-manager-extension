@@ -9,13 +9,27 @@ import { pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
 import { record } from '../../src/apm/adapters';
 import { ApmClient } from '../../src/apm/client';
-import { formatWorkspaceAudit, parseAudit } from '../../src/apm/actions';
+import { formatWorkspaceAudit, parseAudit, parseTargets } from '../../src/apm/actions';
 import { descriptors } from '../../src/apm/commands';
 import { addArguments, matches, parseEntry } from '../../src/config/marketplaces';
 import { readProjectMarketplaces } from '../../src/apm/manifest';
 
 const executable = process.env.APM_TEST_EXECUTABLE;
 const git = promisify(execFile);
+test('settings target choices stay aligned with the APM CLI', { skip: !executable, timeout: 30_000 }, async () => {
+  const home = await mkdtemp(join(tmpdir(), 'apm-target-settings-'));
+  try {
+    const client = new ApmClient({ executable: executable!, cwd: home, home });
+    const result = await client.execute(['install', '--help']);
+    assert.equal(result.exitCode, 0, result.stdout + result.stderr);
+    const manifest = JSON.parse(await readFile('package.json', 'utf8')) as {
+      contributes: { configuration: { properties: Record<string, { items?: { enum?: string[] } }> }[] }
+    };
+    const choices = manifest.contributes.configuration.flatMap(group => group.properties['apm.config.target']?.items?.enum ?? []);
+    assert.deepEqual(choices, parseTargets(result.stdout));
+  } finally { await rm(home, { recursive: true }); }
+});
+
 test('real workspace audit renders its JSON as a readable report', { skip: !executable, timeout: 30_000 }, async () => {
   const home = await mkdtemp(join(tmpdir(), 'apm-audit-report-'));
   try {
