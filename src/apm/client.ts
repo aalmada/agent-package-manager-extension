@@ -17,6 +17,10 @@ export class ApmError extends Error {
   constructor(message: string, public readonly result?: ExecutionResult) { super(message); this.name = 'ApmError'; }
 }
 
+function appendPathComponent(path: string, component: string): string {
+  return component ? `${path}${path.endsWith(sep) ? '' : sep}${component}` : path;
+}
+
 export class ApmClient {
   readonly home: string;
   constructor(private readonly config: { executable: string; cwd: string; home?: string; signal?: AbortSignal; onOutput?: (text: string) => void;
@@ -185,10 +189,10 @@ export class ApmClient {
     let apmHome = join(this.home, '.apm');
     if (configured === '~') apmHome = this.home;
     else if (configured?.startsWith('~/') || (process.platform === 'win32' && configured?.startsWith('~\\'))) {
-      apmHome = join(this.home, configured.slice(2));
+      apmHome = appendPathComponent(this.home, configured.slice(2));
     } else if (configured?.startsWith('~')) {
       throw new ApmError('Cannot resolve ~user in APM_HOME for marketplace reports. Use an absolute path.');
-    } else if (configured) apmHome = resolve(this.config.cwd, configured);
+    } else if (configured) apmHome = isAbsolute(configured) ? configured : appendPathComponent(this.config.cwd, configured);
     return readMarketplaces(this.home, apmHome);
   }
   async getCatalog(marketplaces: Marketplace[], options: { cachedOnly?: boolean } = {}): Promise<{ items: PackageItem[]; errors: string[] }> {

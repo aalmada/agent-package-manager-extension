@@ -33,7 +33,8 @@ function marketplaceData(text: string, arrayKey: string, error: string): { data:
 
 /** Reads APM's marketplace registry (current url and legacy owner/repo shapes) without writing it. */
 export async function readMarketplaces(home: string, apmHome = join(home, '.apm')): Promise<Marketplace[]> {
-  const text = await readOptional(join(apmHome, 'marketplaces.json'));
+  const registryPath = `${apmHome}${apmHome.endsWith(sep) ? '' : sep}marketplaces.json`;
+  const text = await readOptional(registryPath);
   if (text === undefined) return [];
   const { entries } = marketplaceData(text, 'marketplaces', 'Invalid APM marketplace registry.');
   return entries.map((entry: unknown) => {
