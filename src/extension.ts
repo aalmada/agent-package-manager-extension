@@ -6,8 +6,8 @@ import { ApmClient, ApmError, resolveApmHome } from './apm/client';
 import { record, type VariablePrompt } from './apm/adapters';
 import { descriptors, buildCommandArguments, requiresTerminal } from './apm/commands';
 import type { ExecutionResult, Marketplace, PackageItem, Probe, Scope } from './apm/types';
-import type { DependencyTreeView, McpConfig, McpDetailView, McpScope, McpServerGroup, Message, Mode, PackageSection, State } from './protocol';
-import { inScope, isSameScope, parseMessage, scopeKey, scopeLabel } from './protocol';
+import type { DependencyTreeView, McpConfig, McpDetailView, McpScope, McpSearchAction, McpSearchView, McpServerGroup, Message, Mode, PackageSection, State } from './protocol';
+import { inScope, isSameScope, parseMessage, scopeKey, scopeLabel, validMcpSearchQuery } from './protocol';
 import { SettingsSync } from './config/sync';
 import { describeMarketplaces } from './config/marketplaceRows';
 import { catalogDiagnosis, catalogReport } from './apm/catalogDiagnostics';
@@ -15,7 +15,7 @@ import { MarketplaceManager } from './marketplaceManager';
 import { McpManager } from './mcpManager';
 import { assertWorkspaceOpen } from './workspaceScope';
 import { declaredMcpRegistryReference, describeMcpServers } from './config/mcpServers';
-import { fetchMcpServer, mcpRegistryCommandEnvironment, needsMcpRegistryConfig, readConfiguredMcpRegistry, resolveMcpRegistry, type McpRegistry, type McpServerDetail } from './apm/mcpRegistry';
+import { fetchMcpServer, searchMcpServers, type McpSearchPage, mcpRegistryCommandEnvironment, needsMcpRegistryConfig, readConfiguredMcpRegistry, resolveMcpRegistry, type McpRegistry, type McpServerDetail } from './apm/mcpRegistry';
 import { webviewHtml } from './views/html';
 import { filterTokens, withStatus, withToken, type Ordering } from './webview/filter';
 import { renderMarkdown } from './views/markdown';
@@ -65,6 +65,8 @@ interface MarketplaceRecovery {
   scope: 'user' | 'project';
   projectPath?: string;
 }
+/** An MCP page the discovery command opens once the package browser is ready: details by `name`, or search results by `query`. */
+type PendingMcpPage = { scope: McpScope; projectKey?: string } & ({ name: string } | { query: string });
 interface PanelContext {
   webview?: vscode.Webview;
   mode: Mode | 'native';
@@ -85,12 +87,17 @@ interface PanelContext {
   forceUpdate?: () => Promise<void>;
   authenticationRepository?: Repository;
   preview?: { id: string; args: Record<string, string>; options: Record<string, unknown>; title: string; action: PackageAction };
-  pendingMcpDetails?: { scope: McpScope; projectKey?: string; name: string };
+  pendingMcp?: PendingMcpPage;
+  /** Registry search continuation; kept host-side so the webview cannot choose cursors. */
+  mcpSearchCursor?: string;
+  mcpSearchController?: AbortController;
+  mcpSearchRequest?: number;
   /** Package browser window only; survives moving between its list and details pages. */
   dependencyTrees?: Map<string, StoredDependencyTree>;
 }
 
 const remoteRefreshInterval = 5 * 60_000;
+const maxMcpSearchResults = 500;
 const packageBrowserViewType = 'apm.packageBrowser';
 const packageBrowserUri = () => vscode.Uri.from({ scheme: 'apm-browser', path: '/Agent Package Manager' });
 function inspectionOutput(result: ExecutionResult): string {
@@ -142,7 +149,9 @@ class ApmExtension implements vscode.Disposable {
   private pendingGallerySection?: GallerySection;
   private readonly diagnostics = new AuditDiagnostics();
   private readonly authentication: RepositoryAuthentication;
-  private pendingMcpDetails?: { scope: McpScope; projectKey?: string; name: string };
+  private pendingMcp?: PendingMcpPage;
+  /** Anonymous registry search pages keyed by registry, query, and cursor; explicit refresh bypasses them. */
+  private readonly mcpSearchCache = new Map<string, { at: number; page: McpSearchPage }>();
   private state: State = {
     mode: 'browser', trusted: vscode.workspace.isTrusted, scopes: [], scopeKey: '', busy: false,
     catalog: [], installed: [], marketplaces: [], commands: descriptors, availableCommands: [], errors: []
@@ -359,15 +368,16 @@ class ApmExtension implements vscode.Disposable {
     const key = `gallery:${++this.galleryId}`;
     const context = this.attach(panel.webview, 'gallery', panel);
     context.gallery = true;
-    if (this.pendingMcpDetails) {
-      context.pendingMcpDetails = this.pendingMcpDetails;
-      this.pendingMcpDetails = undefined;
+    if (this.pendingMcp) {
+      context.pendingMcp = this.pendingMcp;
+      this.pendingMcp = undefined;
     }
     this.panels.set(key, context);
     panel.onDidDispose(() => this.forgetPanel(key, context));
   }
   private forgetPanel(key: string, context: PanelContext) {
     this.invalidateDetails(context);
+    this.invalidateMcpSearch(context);
     this.panels.delete(key);
   }
   private invalidateDetails(context: PanelContext) {
@@ -1057,37 +1067,34 @@ class ApmExtension implements vscode.Disposable {
     const scope = await this.workflowScope();
     if (!scope) return;
     const actions = [
-      { label: 'List MCP servers (registry/network)', description: 'Browse the configured registry', command: 'list', title: 'MCP registry servers' },
-      { label: 'Search MCP servers (registry/network)', description: 'Search by keyword or phrase', command: 'search', title: 'MCP registry search' },
-      { label: 'Show MCP server details (registry/network)', description: 'Look up an exact registry name', command: 'show', title: 'MCP server details' }
+      { label: 'List MCP servers (registry/network)', description: 'Browse the configured registry in the package browser', command: 'list' },
+      { label: 'Search MCP servers (registry/network)', description: 'Search by keyword or phrase in the package browser', command: 'search' },
+      { label: 'Show MCP server details (registry/network)', description: 'Look up an exact registry name', command: 'show' }
     ];
     const action = await this.chooseScopedAction(actions, scope, 'Discover MCP servers', 'Choose an explicit registry query');
     if (!action) return;
-    const args = ['mcp', action.command];
-    const title = `${action.title} — ${scope.label}`;
-    if (action.command !== 'list') {
-      const search = action.command === 'search';
-      const value = await vscode.window.showInputBox({
-        title: search ? 'Search MCP registry' : 'Show MCP server details',
-        prompt: search ? 'Enter a keyword or phrase' : 'Enter the exact MCP registry name',
-        validateInput: input => {
-          const trimmed = input.trim();
-          if (!trimmed || trimmed.startsWith('-') || /[\r\n\0]/.test(input) || containsUrlCredentials(trimmed)) {
-            return 'Enter a non-empty value without leading flags, line breaks, NUL, or URL credentials.';
-          }
-          if (!search && /\s/.test(trimmed)) return 'Enter the exact registry name without whitespace.';
-          return undefined;
+    if (action.command === 'list') { await this.openMcpPage(scope, { query: '' }); return; }
+    const search = action.command === 'search';
+    const value = await vscode.window.showInputBox({
+      title: search ? 'Search MCP registry' : 'Show MCP server details',
+      prompt: search ? 'Enter a keyword or phrase' : 'Enter the exact MCP registry name',
+      validateInput: input => {
+        const trimmed = input.trim();
+        if (!trimmed || !validMcpSearchQuery(input)) {
+          return 'Enter a non-empty value up to 200 characters without leading flags, control characters, or URL credentials.';
         }
-      });
-      if (value === undefined) return;
-      if (!search) {
-        await this.openDiscoveredMcpDetails(scope, value.trim());
-        return;
+        if (!search && /\s/.test(trimmed)) return 'Enter the exact registry name without whitespace.';
+        return undefined;
       }
-      args.push(value.trim());
-    }
+    });
+    if (value === undefined) return;
+    await this.openMcpPage(scope, search ? { query: value.trim() } : { name: value.trim() });
+  }
+  /** Runs `apm mcp search` (or `apm mcp list` for an empty query) against the registry APM resolves for `scope`, as a read-only report. */
+  private async mcpSearchReport(scope: Scope, query: string) {
     const registry = await this.resolveMcpRegistryAt(scope.kind === 'global' ? homedir() : scope.path, undefined).catch(() => undefined);
-    await this.showInspectionReport(scope, registry ? `${action.title} (${registry.url}) — ${scope.label}` : title, args, {
+    const title = query ? `MCP registry search: "${query}"` : 'MCP registry servers';
+    await this.showInspectionReport(scope, `${title}${registry ? ` (${registry.url})` : ''} — ${scope.label}`, ['mcp', ...(query ? ['search', query] : ['list'])], {
       ...(registry ? { environment: mcpRegistryCommandEnvironment(registry.url) } : {}),
       emptyMessage: 'APM returned an empty MCP registry report. Review APM Output.'
     });
@@ -1832,26 +1839,111 @@ class ApmExtension implements vscode.Disposable {
     }
     return rendered.html;
   }
-  /** Shows anonymous MCP registry details for a declared server in the package browser, as APM would resolve it. */
-  private async openDiscoveredMcpDetails(scope: Scope, name: string) {
+  /** Opens anonymous registry details or search results in the package browser, as APM would resolve the registry for `scope`. */
+  private async openMcpPage(scope: Scope, page: { name: string } | { query: string }) {
     const mcpScope: McpScope = scope.kind === 'global' ? 'global' : 'project';
     const projectKey = scope.kind === 'workspace' ? scopeKey(scope) : undefined;
     this.assertManagementProject(projectKey);
     const context = this.packageBrowserContext();
     if (context?.panel) {
-      context.pendingMcpDetails = undefined;
+      context.pendingMcp = undefined;
       if (context.mode === 'details') this.showPackageList(context);
       context.panel.reveal();
       await context.webview?.postMessage({ type: 'showSection', section: 'mcp' });
       this.assertManagementProject(projectKey);
-      await this.showMcpDetails(context, mcpScope, name, projectKey, false, true);
+      await this.showMcpPage(context, { scope: mcpScope, ...(projectKey ? { projectKey } : {}), ...page });
       return;
     }
-    this.pendingMcpDetails = { scope: mcpScope, ...(projectKey ? { projectKey } : {}), name };
+    this.pendingMcp = { scope: mcpScope, ...(projectKey ? { projectKey } : {}), ...page };
     try { await this.openPackageBrowser('mcp'); }
     catch (error) {
-      this.pendingMcpDetails = undefined;
+      this.pendingMcp = undefined;
       throw error;
+    }
+  }
+  private async showMcpPage(context: PanelContext, page: PendingMcpPage) {
+    if ('name' in page) await this.showMcpDetails(context, page.scope, page.name, page.projectKey, false, true);
+    else await this.searchMcpRegistry(context, 'search', page.query, page.projectKey);
+  }
+  private invalidateMcpSearch(context: PanelContext) {
+    context.mcpSearchRequest = (context.mcpSearchRequest ?? 0) + 1;
+    context.mcpSearchController?.abort();
+    context.mcpSearchController = undefined;
+  }
+  /** Leaves MCP details and search results, returning to the MCP servers list. */
+  private closeMcpPages(context: PanelContext) {
+    if (context.extra.mcpDetail) this.closeMcpDetails(context);
+    this.invalidateMcpSearch(context);
+    context.mcpSearchCursor = undefined;
+    context.extra = { ...context.extra, mcpSearch: undefined };
+    if (context.mode === 'details') this.showPackageList(context);
+    else this.send(context);
+  }
+  /** Searches the registry APM resolves for the selected project, or for the global scope without `projectKey`. */
+  private async searchMcpRegistry(context: PanelContext, action: McpSearchAction, query: string | undefined, projectKey: string | undefined) {
+    if (action === 'close') { this.closeMcpPages(context); return; }
+    this.requireTrust();
+    this.assertManagementProject(projectKey);
+    const scope: McpScope = projectKey ? 'project' : 'global';
+    const target = scope === 'global' ? this.globalScope() : this.marketplaceProject();
+    if (!target) throw new Error('Open a local workspace folder to search the MCP registry for a project.');
+    const previous = context.extra.mcpSearch;
+    const sameScope = previous?.scope === scope && previous.projectKey === projectKey;
+    if (action === 'report') { await this.mcpSearchReport(target, query ?? (sameScope ? previous?.query : undefined) ?? ''); return; }
+    if (context.extra.mcpDetail) this.closeMcpDetails(context);
+    if (action === 'open') {
+      if (!sameScope) {
+        this.invalidateMcpSearch(context);
+        context.mcpSearchCursor = undefined;
+        context.extra.mcpSearch = { scope, ...(projectKey ? { projectKey } : {}), results: [], more: false, loading: false };
+      }
+      this.send(context);
+      return;
+    }
+    const append = action === 'more';
+    const cursor = append ? context.mcpSearchCursor : undefined;
+    if (append && (!sameScope || !previous?.registry || previous.query === undefined || !cursor || previous.loading)) {
+      throw new Error('These search results are no longer current. Search again.');
+    }
+    if (append && previous?.registryChanged) throw new Error('The MCP registry changed after these results loaded. Search again.');
+    const text = append ? previous!.query! : action === 'refresh' ? (sameScope ? previous?.query : undefined) ?? '' : query ?? '';
+    this.invalidateMcpSearch(context);
+    const request = context.mcpSearchRequest!, controller = context.mcpSearchController = new AbortController();
+    if (!append) context.mcpSearchCursor = undefined;
+    const base: McpSearchView = append ? { ...previous!, error: undefined }
+      : { scope, ...(projectKey ? { projectKey } : {}), query: text, results: [], more: false, loading: false };
+    context.extra.mcpSearch = { ...base, loading: true };
+    this.send(context);
+    let result: McpSearchView = base;
+    try {
+      const registry = append ? previous!.registry! : await this.resolveMcpRegistryAt(scope === 'global' ? homedir() : target.path, undefined);
+      if (request !== context.mcpSearchRequest) return;
+      result = { ...result, registry };
+      const key = JSON.stringify([registry.url, text, cursor ?? '']);
+      let cached = action === 'refresh' ? undefined : this.mcpSearchCache.get(key);
+      if (cached && Date.now() - cached.at > remoteRefreshInterval) cached = undefined;
+      if (!cached) {
+        cached = { at: Date.now(), page: await searchMcpServers(text, cursor, registry, this.mcpRegistryFetch, controller.signal) };
+        for (const [stored, entry] of this.mcpSearchCache) if (Date.now() - entry.at > remoteRefreshInterval) this.mcpSearchCache.delete(stored);
+        this.mcpSearchCache.set(key, cached);
+      }
+      if (request !== context.mcpSearchRequest) return;
+      const seen = new Set(base.results.map(server => server.name));
+      const results = [...base.results, ...cached.page.servers.filter(server => !seen.has(server.name))].slice(0, maxMcpSearchResults);
+      context.mcpSearchCursor = cached.page.nextCursor;
+      result = { ...result, results, more: !!cached.page.nextCursor && results.length < maxMcpSearchResults,
+        fetchedAt: append && base.fetchedAt ? base.fetchedAt : new Date(cached.at).toISOString() };
+    } catch (error) {
+      if (request !== context.mcpSearchRequest) return;
+      const message = redact(error instanceof Error ? error.name === 'TimeoutError' ? 'The MCP registry did not respond in time.' : error.message : String(error));
+      this.output.appendLine(`\nMCP registry search${text ? ` for "${text}"` : ''}: ${message}`);
+      result = { ...result, error: message };
+    } finally {
+      if (request === context.mcpSearchRequest) {
+        context.mcpSearchController = undefined;
+        context.extra.mcpSearch = { ...result, loading: false };
+        this.send(context);
+      }
     }
   }
   private async showMcpDetails(context: PanelContext, scope: McpScope, name: string, projectKey: string | undefined, refresh: boolean, lookup = false) {
@@ -1929,6 +2021,12 @@ class ApmExtension implements vscode.Disposable {
   /** Marks loaded registry results stale when the registry APM would query has changed since they loaded. */
   private async checkMcpRegistries() {
     for (const context of this.panels.values()) {
+      const search = context.extra.mcpSearch;
+      if (context.gallery && search?.registry && !search.loading && !search.registryChanged
+        && !await this.mcpRegistryCurrent(search.scope, search.registry) && context.extra.mcpSearch === search) {
+        context.extra.mcpSearch = { ...search, registryChanged: true };
+        this.send(context);
+      }
       const detail = context.extra.mcpDetail;
       if (!context.gallery || !detail?.registry || detail.loading || detail.registryChanged) continue;
       if (await this.mcpRegistryCurrent(detail.scope, detail.registry) || context.extra.mcpDetail !== detail) continue;
@@ -1947,9 +2045,9 @@ class ApmExtension implements vscode.Disposable {
     if (message.type !== 'ready' && message.type !== 'filters') context.extra.error = undefined;
     switch (message.type) {
       case 'ready': {
-        const pending = context.gallery ? context.pendingMcpDetails : undefined;
+        const pending = context.gallery ? context.pendingMcp : undefined;
         const pendingGeneration = context.pageGeneration ?? 0;
-        if (pending) context.pendingMcpDetails = undefined;
+        if (pending) context.pendingMcp = undefined;
         this.send(context);
         if (context.gallery && this.pendingGallerySection) {
           await context.webview?.postMessage({ type: 'showSection', section: this.pendingGallerySection });
@@ -1958,7 +2056,7 @@ class ApmExtension implements vscode.Disposable {
         if (context.mode === 'browser' || context.mode === 'gallery' || !this.state.version) await this.refresh();
         if (pending && pendingGeneration === (context.pageGeneration ?? 0) && [...this.panels.values()].includes(context)) {
           this.assertManagementProject(pending.projectKey);
-          await this.showMcpDetails(context, pending.scope, pending.name, pending.projectKey, false, true);
+          await this.showMcpPage(context, pending);
         }
         break;
       }
@@ -2025,17 +2123,21 @@ class ApmExtension implements vscode.Disposable {
         break;
       }
       case 'details': await this.openDetails(message.id, message.scopeKey, context.gallery ? context : undefined); break;
-      case 'back': if (context.extra.mcpDetail) this.closeMcpDetails(context); else this.showPackageList(context); break;
+      case 'back':
+        if (context.extra.mcpDetail) this.closeMcpDetails(context);
+        else if (context.extra.mcpSearch) this.closeMcpPages(context);
+        else this.showPackageList(context);
+        break;
       case 'install': await this.installPackage(message.scopeKey ? await this.installDestination(message.scopeKey) : { ...this.scope(context) }, false, !!message.scopeKey); break;
       case 'updateAll': await this.updateAll(context, message.scopeKey); break;
       case 'marketplaces': await this.openPackageBrowser('marketplaces'); break;
       case 'mcpServers': await this.openPackageBrowser('mcp'); break;
       case 'mcp': {
         this.assertManagementProject(message.projectKey);
-        if (context.gallery && message.scope && message.name && (message.action === 'details' || message.action === 'refreshDetails')) {
+        if (context.gallery && message.scope && message.name && (message.action === 'details' || message.action === 'lookup' || message.action === 'refreshDetails')) {
           const detail = context.extra.mcpDetail;
-          const lookup = message.action === 'refreshDetails' && detail?.lookup === true && detail.name === message.name
-            && detail.scope === message.scope && (message.scope !== 'project' || detail.projectKey === message.projectKey);
+          const lookup = message.action === 'lookup' || (message.action === 'refreshDetails' && detail?.lookup === true && detail.name === message.name
+            && detail.scope === message.scope && (message.scope !== 'project' || detail.projectKey === message.projectKey));
           await this.showMcpDetails(context, message.scope, message.name, message.projectKey, message.action === 'refreshDetails', lookup);
           break;
         }
@@ -2046,6 +2148,10 @@ class ApmExtension implements vscode.Disposable {
         await this.mcpManager.run(message.action, message.scope, message.name, registry);
         break;
       }
+      case 'mcpSearch':
+        if (!context.gallery) throw new Error('Search the MCP registry from the package browser.');
+        await this.searchMcpRegistry(context, message.action, message.query, message.projectKey);
+        break;
       case 'marketplace': this.assertManagementProject(message.projectKey); await this.marketplaceManager.run(message.action, message.scope, message.name); break;
       case 'setup': await this.setup(); break;
       case 'output': this.output.show(); break;

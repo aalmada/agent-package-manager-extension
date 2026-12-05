@@ -1,9 +1,10 @@
 import type { CommandDescriptor, Marketplace, PackageItem, Scope } from './apm/types';
 import { hasControlCharacters, record } from './apm/adapters';
+import { containsUrlCredentials } from './apm/redact';
 import { packageActions, type ActionResult, type PackageAction } from './apm/actions';
 import { isWorkflow, type Workflow, type ResolvedTarget } from './apm/workflows';
 import type { DependencyTreeNode } from './apm/dependencyTree';
-import type { McpRegistry, McpServerDetail } from './apm/mcpRegistry';
+import type { McpRegistry, McpServerDetail, McpServerSummary } from './apm/mcpRegistry';
 
 /** `gallery` is the large package browser list; its details pages use `details` with `gallery` set. */
 export type Mode = 'browser' | 'details' | 'gallery';
@@ -54,8 +55,8 @@ export interface MarketplaceConfig {
   /** Absent without a local workspace folder. */
   project?: { label: string; manifest: boolean; entries: MarketplaceRow[]; error?: string };
 }
-/** `details` opens the in-page registry details; `report` opens the `apm mcp show` text report. */
-export const mcpActions = ['add', 'install', 'remove', 'reveal', 'details', 'refreshDetails', 'report', 'browse', 'registry'] as const;
+/** `details` opens the in-page registry details; `lookup` opens them for a server that may be undeclared; `report` opens the `apm mcp show` text report. */
+export const mcpActions = ['add', 'install', 'remove', 'reveal', 'details', 'lookup', 'refreshDetails', 'report', 'browse', 'registry'] as const;
 export type McpAction = typeof mcpActions[number];
 /** `project` is the selected workspace folder's root `apm.yml`; `global` is the user manifest (`~/.apm/apm.yml`). */
 export type McpScope = 'project' | 'global';
@@ -101,6 +102,24 @@ export interface McpDetailView {
   error?: string;
   fetchedAt?: string;
 }
+/** `open` shows the search page without a request; `more` continues the current query; `report` runs `apm mcp search` or `apm mcp list`; `close` leaves search and details. */
+export const mcpSearchActions = ['open', 'search', 'more', 'refresh', 'report', 'close'] as const;
+export type McpSearchAction = typeof mcpSearchActions[number];
+/** In-page MCP registry search on the package browser's MCP servers page. */
+export interface McpSearchView {
+  scope: McpScope;
+  projectKey?: string;
+  /** The submitted query; empty lists servers. Absent until the first explicit search. */
+  query?: string;
+  registry?: McpRegistry;
+  registryChanged?: boolean;
+  results: McpServerSummary[];
+  /** The registry has another page for the current query. */
+  more: boolean;
+  loading: boolean;
+  error?: string;
+  fetchedAt?: string;
+}
 export interface State {
   mode: Mode;
   gallery?: boolean;
@@ -126,6 +145,7 @@ export interface State {
   marketplaceConfig?: MarketplaceConfig;
   mcpConfig?: McpConfig;
   mcpDetail?: McpDetailView;
+  mcpSearch?: McpSearchView;
   commands: CommandDescriptor[];
   availableCommands: string[];
   result?: string;
@@ -152,6 +172,8 @@ export type Message =
   | { type: 'packageAction'; action: PackageAction }
   | { type: 'marketplace'; action: MarketplaceAction; scope?: MarketplaceScope; name?: string; projectKey?: string }
   | { type: 'mcp'; action: McpAction; scope?: McpScope; name?: string; projectKey?: string }
+  /** Without `projectKey`, the search resolves the registry for the global scope. */
+  | { type: 'mcpSearch'; action: McpSearchAction; query?: string; projectKey?: string }
   | { type: 'external'; url: string }
   | { type: 'workflow'; workflow: Workflow; scopeKey?: string }
   | { type: 'navigate'; id: string }
@@ -199,15 +221,27 @@ export function parseMessage(value: unknown): Message {
     (value.scope === undefined || value.scope === 'project' || value.scope === 'global') &&
     (value.projectKey === undefined || typeof value.projectKey === 'string') &&
     (value.name === undefined || (typeof value.name === 'string' && value.name.length <= 256 && !value.name.startsWith('-') && /^\S+$/.test(value.name) && !hasControlCharacters(value.name)))) {
-    const targeted = ['remove', 'reveal', 'details', 'refreshDetails', 'report'].includes(value.action as string);
+    const targeted = ['remove', 'reveal', 'details', 'lookup', 'refreshDetails', 'report'].includes(value.action as string);
     if (targeted && (value.scope === undefined || value.name === undefined)) throw new Error('Invalid MCP server request.');
     if (value.scope === 'project' && !value.projectKey) throw new Error('Invalid MCP server project.');
     return { type: 'mcp', action: value.action as McpAction,
       ...(value.scope ? { scope: value.scope as McpScope } : {}), ...(typeof value.name === 'string' ? { name: value.name } : {}),
       ...(typeof value.projectKey === 'string' ? { projectKey: value.projectKey } : {}) };
   }
+  if (value.type === 'mcpSearch' && mcpSearchActions.includes(value.action as McpSearchAction) &&
+    (value.projectKey === undefined || typeof value.projectKey === 'string') &&
+    (value.query === undefined || (typeof value.query === 'string' && validMcpSearchQuery(value.query)))) {
+    if (value.action === 'search' && value.query === undefined) throw new Error('Invalid MCP registry search.');
+    return { type: 'mcpSearch', action: value.action as McpSearchAction,
+      ...(typeof value.query === 'string' ? { query: value.query.trim() } : {}), ...(typeof value.projectKey === 'string' ? { projectKey: value.projectKey } : {}) };
+  }
   if (value.type === 'packageAction' && packageActions.includes(value.action as PackageAction)) return { type: 'packageAction', action: value.action as PackageAction };
   throw new Error('Unknown or malformed webview request.');
+}
+
+/** A registry search query that is safe to pass to `apm mcp search` as one argument and carries no URL credentials. */
+export function validMcpSearchQuery(query: string): boolean {
+  return query.length <= 200 && !hasControlCharacters(query) && !query.trim().startsWith('-') && !containsUrlCredentials(query);
 }
 
 export function scopeKey(scope: Scope): string { return `${scope.kind}:${scope.path}`; }

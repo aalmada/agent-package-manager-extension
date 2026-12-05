@@ -147,20 +147,18 @@ export function normalizeMcpServer(data: unknown): McpServerDetail {
 
 export type Fetcher = (url: string, init: RequestInit) => Promise<Response>;
 
-/** Fetches one server anonymously from an MCP Registry v0.1 API, as APM does (no credentials). */
-export async function fetchMcpServer(name: string, version: string | undefined, registry: McpRegistry, fetcher: Fetcher, signal?: AbortSignal): Promise<McpServerDetail> {
-  if (!validMcpServerName(name)) throw new Error(`"${name}" is not a valid MCP registry server name.`);
-  if (version !== undefined && !serverVersion.test(version)) throw new Error(`"${version}" is not a valid MCP registry version.`);
-  const url = `${registry.url}/v0.1/servers/${encodeURIComponent(name)}/versions/${encodeURIComponent(version ?? 'latest')}`;
+const pageSize = 20;
+const maxSearchResponseBytes = 16 * 1024 * 1024;
+
+/** Requests JSON anonymously from an MCP Registry v0.1 API, as APM does (no credentials, no redirects, bounded size). */
+async function registryJson(url: string, registry: McpRegistry, fetcher: Fetcher, limit: number, signal: AbortSignal | undefined, notFound: string): Promise<unknown> {
   const timeout = AbortSignal.timeout(15_000);
   const response = await fetcher(url, { headers: { Accept: 'application/json' }, credentials: 'omit', redirect: 'error',
     signal: signal ? AbortSignal.any([signal, timeout]) : timeout });
-  if (response.status === 404) {
-    throw new Error(`${registry.url} has no MCP server "${name}"${version ? ` at version ${version}` : ''}. Self-hosted registries must implement the MCP Registry v0.1 API.`);
-  }
+  if (response.status === 404) throw new Error(`${notFound} Self-hosted registries must implement the MCP Registry v0.1 API.`);
   if (!response.ok) throw new Error(`The MCP registry at ${registry.url} returned HTTP ${response.status}.`);
   const length = Number(response.headers.get('content-length'));
-  if (length > maxResponseBytes) {
+  if (length > limit) {
     void response.body?.cancel().catch(() => undefined);
     throw new Error('The MCP registry response is too large.');
   }
@@ -173,7 +171,7 @@ export async function fetchMcpServer(name: string, version: string | undefined, 
         const { done, value } = await reader.read();
         if (done) break;
         total += value.byteLength;
-        if (total > maxResponseBytes) {
+        if (total > limit) {
           await reader.cancel().catch(() => undefined);
           throw new Error('The MCP registry response is too large.');
         }
@@ -184,8 +182,50 @@ export async function fetchMcpServer(name: string, version: string | undefined, 
   const bytes = new Uint8Array(total);
   let offset = 0;
   for (const chunk of chunks) { bytes.set(chunk, offset); offset += chunk.byteLength; }
-  const body = new TextDecoder().decode(bytes);
-  let data: unknown;
-  try { data = JSON.parse(body); } catch { throw new Error(`The MCP registry at ${registry.url} returned invalid JSON.`); }
-  return normalizeMcpServer(data);
+  try { return JSON.parse(new TextDecoder().decode(bytes)); } catch { throw new Error(`The MCP registry at ${registry.url} returned invalid JSON.`); }
+}
+
+/** Fetches one server anonymously from an MCP Registry v0.1 API, as APM does (no credentials). */
+export async function fetchMcpServer(name: string, version: string | undefined, registry: McpRegistry, fetcher: Fetcher, signal?: AbortSignal): Promise<McpServerDetail> {
+  if (!validMcpServerName(name)) throw new Error(`"${name}" is not a valid MCP registry server name.`);
+  if (version !== undefined && !serverVersion.test(version)) throw new Error(`"${version}" is not a valid MCP registry version.`);
+  const url = `${registry.url}/v0.1/servers/${encodeURIComponent(name)}/versions/${encodeURIComponent(version ?? 'latest')}`;
+  return normalizeMcpServer(await registryJson(url, registry, fetcher, maxResponseBytes, signal,
+    `${registry.url} has no MCP server "${name}"${version ? ` at version ${version}` : ''}.`));
+}
+
+/** A search result; READMEs and inputs are left to the details page. */
+export interface McpServerSummary {
+  name: string; title?: string; description?: string; version?: string; status?: string;
+  /** Remote transport types, such as `streamable-http`. */
+  remotes: string[];
+  /** Package registry types, such as `npm` or `oci`. */
+  packages: string[];
+}
+export interface McpSearchPage { servers: McpServerSummary[]; nextCursor?: string }
+
+/** Lists the latest version of registry servers, optionally filtered by `query`, one page at a time. */
+export async function searchMcpServers(query: string, cursor: string | undefined, registry: McpRegistry, fetcher: Fetcher, signal?: AbortSignal): Promise<McpSearchPage> {
+  const params = new URLSearchParams({ limit: String(pageSize), version: 'latest' });
+  if (query.trim()) params.set('search', query.trim());
+  if (cursor) params.set('cursor', cursor);
+  const data = await registryJson(`${registry.url}/v0.1/servers?${params}`, registry, fetcher, maxSearchResponseBytes, signal,
+    `${registry.url} does not support listing MCP servers.`);
+  if (!record(data) || !Array.isArray(data.servers)) throw new Error('The MCP registry returned an unexpected response.');
+  const seen = new Set<string>();
+  const servers = data.servers.slice(0, 100).flatMap((entry): McpServerSummary[] => {
+    let server: McpServerDetail;
+    try { server = normalizeMcpServer(entry); } catch { return []; }
+    if (!validMcpServerName(server.name) || seen.has(server.name)) return [];
+    seen.add(server.name);
+    const unique = (values: (string | undefined)[]) => [...new Set(values.filter((value): value is string => !!value))];
+    return [{
+      name: server.name, ...(server.title ? { title: server.title } : {}), ...(server.description ? { description: server.description } : {}),
+      ...(server.version ? { version: server.version } : {}), ...(server.status ? { status: server.status } : {}),
+      remotes: unique(server.remotes.map(remote => remote.type)), packages: unique(server.packages.map(entry => entry.registryType))
+    }];
+  });
+  const metadata = record(data.metadata) ? data.metadata : {};
+  const nextCursor = text(metadata.nextCursor, 2000);
+  return { servers, ...(nextCursor && servers.length ? { nextCursor } : {}) };
 }

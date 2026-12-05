@@ -52,7 +52,7 @@ Below the name, a row can show the command or URL, the agents it is configured f
 
    | Kind | Details | APM command |
    | --- | --- | --- |
-   | **From the MCP registry** | The exact registry name and an optional version. Use **Browse MCP registry** to find the name. | `apm install --mcp <name> [--mcp-version <version>]` |
+   | **From the MCP registry** | The exact registry name and an optional version. Use **Search MCP registry** to find the name. | `apm install --mcp <name> [--mcp-version <version>]` |
    | **Local command (stdio)** | A server name and the command that starts it | `apm install --mcp <name> --transport stdio -- <command>` |
    | **Remote server (HTTP)** | A server name, the URL, and the transport | `apm install --mcp <name> --url <url> [--transport <transport>]` |
 
@@ -93,21 +93,31 @@ Servers from a dependency are managed by that package; remove or update the pack
 
 The page reads the registry the same way APM does: a `registry:` URL on the server in `apm.yml` comes first, then `MCP_REGISTRY_URL`, then [`apm.config.mcpRegistryUrl`](#use-a-private-registry), then the public registry. It respects `PROXY_REGISTRY_ONLY`, sends no credentials, and requires a registry that implements the `/v0.1` API. Results are reused for five minutes; choose **Refresh details** to fetch them again. Errors appear on the page and in the APM output.
 
-From the page you can choose **Add to…** to add the same server to another destination, **Show in apm.yml**, **Remove**, or **Open APM report** to run `apm mcp show` and open its report. Choose **Back to MCP servers** (the arrow button) or another section to return to the list. Self-defined servers (`registry: false`) have no registry details.
+From the page you can choose **Add to…** to add the same server to another destination, **Show in apm.yml**, **Remove**, or **Open APM report** to run `apm mcp show` and open its report. Choose **Back to MCP servers** (the arrow button) or another section to return to the list; details opened from search results go **Back to search results** instead. Self-defined servers (`registry: false`) have no registry details.
 
-You can also open this page from **APM: Discover MCP Servers** by choosing **Show MCP server details** and entering the exact registry name. This works even when the server is not declared in the selected manifest; in that case, **Add to…** remains available while local manifest actions are disabled.
+You can also open this page from [registry search](#discover-mcp-servers) results, or from **APM: Discover MCP Servers** by choosing **Show MCP server details** and entering the exact registry name. This works even when the server is not declared in the selected manifest; in that case, **Add to…** remains available while local manifest actions are disabled.
 
 ## Discover MCP servers
 
-Choose **Browse MCP registry** in the **MCP servers** section, or run **APM: Discover MCP Servers** from the Command Palette or **More APM Actions**, then choose a query:
+Choose **Search MCP registry** (the magnifier) in the **MCP servers** section to open the search page. Opening it does not contact the registry. Enter a server name or keyword and choose **Search** or press Enter; leave the field empty to list servers. Each result shows the server name, latest version, status when it is not active, remote transports, package types, title, and description. Choose **Details** on a result to open its [registry details](#registry-details), review what it needs, and choose **Add to…** from there.
+
+| Control | Result |
+| --- | --- |
+| **Search** | Queries the registry for the latest version of each matching server, 20 at a time. |
+| **Load more** | Fetches the next page of the same search, up to 500 results. |
+| **Refresh** | Runs the current search again without reusing cached results. |
+| **Open APM report** | Runs `apm mcp search`, or `apm mcp list` for an empty query, and opens its report in a read-only document whose title names the query and registry. Nonzero output is preserved with a warning notification. |
+| **Registry settings** | Opens [`apm.config.mcpRegistryUrl`](#use-a-private-registry). |
+
+Search uses the registry APM resolves for the selected workspace folder, or for the global scope when no folder is open: `MCP_REGISTRY_URL`, then `apm.config.mcpRegistryUrl`, then the public registry. It respects `PROXY_REGISTRY_ONLY`, sends anonymous `/v0.1/servers` requests without credentials, and reuses identical pages for five minutes. The page names the registry and when results were retrieved. Choose **Back to MCP servers** or another section to leave it.
+
+**APM: Discover MCP Servers**, from the Command Palette or **More APM Actions**, opens the same pages after you choose a scope and a query:
 
 | Query | Input | Result |
 | --- | --- | --- |
-| **List MCP servers (registry/network)** | None | Runs `apm mcp list` and opens its report. |
-| **Search MCP servers (registry/network)** | A keyword or phrase | Runs `apm mcp search` and opens its report. |
+| **List MCP servers (registry/network)** | None | Opens the search page and lists servers. |
+| **Search MCP servers (registry/network)** | A keyword or phrase | Opens the search page with its results. |
 | **Show MCP server details (registry/network)** | The exact registry name | Opens the in-page registry details. Choose **Open APM report** there to run `apm mcp show`. |
-
-Each query contacts the registry only when you ask. List and search results open in read-only documents whose titles name the registry queried; nonzero output is preserved with a warning notification. The details page uses an anonymous direct `/v0.1` request and follows the selected server's registry reference when it is declared, or APM's configured registry precedence otherwise.
 
 ## Use a private registry
 
@@ -115,4 +125,4 @@ By default, APM uses the public MCP registry. To use another registry, choose **
 
 Do not put credentials in the registry URL. The extension rejects URLs that contain them; use APM authentication instead.
 
-When you change the setting, the extension waits for it to reach APM's configuration before the next registry lookup. Registry details that are already open and came from a different registry show a warning, and **Add to…** stays disabled until you choose **Refresh details**, so you never add a server from a registry other than the one you reviewed.
+When you change the setting, the extension waits for it to reach APM's configuration before the next registry lookup. Search results and registry details that are already open and came from a different registry show a warning. **Load more** stays disabled until you search again, and **Add to…** stays disabled until you choose **Refresh details**, so you never add a server from a registry other than the one you reviewed.
