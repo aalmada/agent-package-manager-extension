@@ -40,6 +40,7 @@ Most operations have more than one entry point. Use whichever fits your workflow
 
 | I want to... | In the APM view | Command Palette or menu | Setting |
 | --- | --- | --- | --- |
+| [Follow the guided walkthrough](getting-started.md#walkthrough) | | **APM: Get Started**; **Help** > **Welcome** | |
 | [Install the APM CLI](getting-started.md#set-up-the-apm-cli) | **Install APM CLI** | **APM: Install or Upgrade CLI** | `apm.executablePath` |
 | [Add a marketplace](marketplaces.md#manage-marketplaces) | **Add marketplace**; **Marketplaces** in the package browser | **APM: Manage Marketplaces** | |
 | [Find a package](package-browser.md#search-and-filters) | Search box and filter (funnel) menu; **Open Package Browser** for a larger window | **APM: Open Package Browser** | |

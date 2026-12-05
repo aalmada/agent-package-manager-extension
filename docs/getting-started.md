@@ -13,6 +13,23 @@ This page takes you from installing the extension to installing your first APM p
 1. Install [APM - Agent Package Manager](https://marketplace.visualstudio.com/items?itemName=antao-almada.apm-package-manager) from the Visual Studio Marketplace, or run **Extensions: Install from VSIX...** with a packaged build.
 2. If you previously installed a development VSIX with the identifier `apm-local.apm-package-manager`, uninstall it first. Otherwise you get duplicate views and commands.
 
+## Walkthrough
+
+The **Get Started with APM** walkthrough covers the steps on this page with action buttons and screenshots. Open it from **Help** > **Welcome** > **Walkthroughs**, by running **APM: Get Started**, or from **More APM Actions**.
+
+| Step | Completes when |
+| --- | --- |
+| Set up the APM CLI | The extension finds a working APM CLI. Choose **Check existing APM setup** first to detect an already-installed CLI before using the install or upgrade action. |
+| Open a project folder | You choose **Open Folder**. Shown only without a workspace folder. |
+| Initialize a project | The selected workspace folder has an `apm.yml`. Shown only with a workspace folder. |
+| Add marketplaces | You open **Manage Marketplaces**. |
+| Install a package | At least one package is installed in the workspace or global scope. |
+| Add MCP servers | You open **Manage MCP Servers**, discover servers, or add one. |
+| Connect private repositories | You sign in or manage repository accounts. Skip it for public sources. |
+| Compile agent instructions | You preview or run compilation. Shown only with a workspace folder. |
+
+Walkthrough buttons run the same commands as the rest of the extension, so they keep Workspace Trust checks and confirmations.
+
 ## Open the APM view
 
 Select the **APM** icon in the Activity Bar to open the **Agent Package Manager** view. In an untrusted workspace, the view shows **Manage Workspace Trust** instead of package lists.

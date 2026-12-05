@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { JSDOM } from 'jsdom';
 import { buildSync } from 'esbuild';
 import { descriptors } from '../../src/apm/commands';
@@ -231,8 +231,8 @@ test('one browser view keeps search and filter controls above all sections', () 
   assert.equal(contributions.views.apm[0].name, contributions.viewsContainers.activitybar[0].title);
   assert.ok(contributions.commands.some((command: { command: string }) => command.command === 'apm.actions'));
   assert.ok(!contributions.views.apm.some((view: { id: string }) => view.id === 'apm.dependencyTree'));
-  assert.ok(!contributions.commands.some((command: { command: string }) => command.command === 'apm.getStarted'));
-  assert.equal(contributions.walkthroughs, undefined);
+  assert.ok(contributions.commands.some((command: { command: string }) => command.command === 'apm.getStarted'));
+  assert.deepEqual(contributions.walkthroughs.map((walkthrough: { id: string }) => walkthrough.id), ['apm.getStarted']);
   assert.ok(!contributions.views.apm.some((view: { id: string }) => view.id === 'apm.dependencies'));
   assert.ok(contributions.menus['webview/context'].some((entry: { command: string }) => entry.command === 'apm.filter.dependencies'));
   assert.equal(contributions.menus.commandPalette.find((entry: { command: string }) => entry.command === 'apm.filter.dependencies').when, 'false');
@@ -242,6 +242,27 @@ test('one browser view keeps search and filter controls above all sections', () 
   assert.equal(allScopes.when, "(apm.filter.scopeKind == '')");
   for (const id of ['apm.tools', 'apm.previewInstall', 'apm.chooseScope', 'apm.policy']) assert.ok(!contributions.commands.some((command: { command: string }) => command.command === id));
   assert.equal(contributions.menus.commandPalette.find((entry: { command: string }) => entry.command === 'apm.runScript').when, 'isWorkspaceTrusted && workspaceFolderCount != 0');
+});
+test('walkthrough steps use contributed commands and packaged media', () => {
+  const contributions = JSON.parse(readFileSync('package.json', 'utf8')).contributes;
+  const commands = new Set(contributions.commands.map((command: { command: string }) => command.command));
+  const ignoreFile = readFileSync('.vscodeignore', 'utf8');
+  const ignored = ['\n', '\r\n'].map(ending => ignoreFile.replace(/\r?\n/g, ending).split(/\r?\n/));
+  const cliStep = contributions.walkthroughs[0].steps.find((step: { id: string }) => step.id === 'cli');
+  assert.match(cliStep.description, /\[Check existing APM setup\]\(command:apm\.refresh\)/);
+  assert.deepEqual(cliStep.completionEvents, ['onContext:apm.cliReady']);
+  for (const step of contributions.walkthroughs[0].steps as { id: string; description: string; media: Record<string, string>; completionEvents?: string[] }[]) {
+    for (const [, command] of step.description.matchAll(/\(command:(apm\.[\w.]+)/g)) assert.ok(commands.has(command), `${step.id}: ${command}`);
+    for (const event of step.completionEvents ?? []) {
+      if (event.startsWith('onCommand:')) assert.ok(commands.has(event.slice('onCommand:'.length)), `${step.id}: ${event}`);
+    }
+    const media = step.media.image ?? step.media.markdown;
+    assert.ok(existsSync(media), `${step.id}: ${media}`);
+    if (media.startsWith('docs/')) {
+      for (const lines of ignored) assert.ok(lines.includes(`!${media}`), `${step.id}: ${media} must ship in the VSIX`);
+    }
+    assert.ok(step.media.markdown || step.media.altText, `${step.id} needs alt text`);
+  }
 });
 test('title actions use native overflow with Views before Settings', () => {
   const contributions = JSON.parse(readFileSync('package.json', 'utf8')).contributes;

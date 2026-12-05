@@ -244,6 +244,10 @@
         "title": "APM: Show Output"
       },
       {
+        "command": "apm.getStarted",
+        "title": "APM: Get Started"
+      },
+      {
         "command": "apm.filter.installed",
         "title": "Installed",
         "category": "APM Filter"
@@ -935,6 +939,113 @@
           }
         },
         "when": "customExecutionSupported && isWorkspaceTrusted"
+      }
+    ],
+    "walkthroughs": [
+      {
+        "id": "apm.getStarted",
+        "title": "Get Started with APM",
+        "description": "Install agent packages and MCP servers for your coding agents with the Agent Package Manager.",
+        "steps": [
+          {
+            "id": "cli",
+            "title": "Set up the APM CLI",
+            "description": "The extension runs the APM CLI on the workspace host, including SSH, WSL, and dev containers. This step completes when the extension finds a working CLI.\n[Check existing APM setup](command:apm.refresh) to detect an installed CLI before choosing an action.\n[Install or Upgrade CLI](command:apm.setup)\nAlready installed elsewhere? [Set the executable path](command:workbench.action.openSettings?%5B%22apm.executablePath%22%5D).",
+            "media": {
+              "image": "docs/images/missing-cli.png",
+              "altText": "The APM view showing that the APM CLI is not available, with Install APM CLI and Show Output buttons."
+            },
+            "completionEvents": [
+              "onContext:apm.cliReady"
+            ]
+          },
+          {
+            "id": "openFolder",
+            "title": "Open a project folder",
+            "description": "Open a folder to install packages into a project. Without a folder, you can still install packages globally for your user.\n[Open Folder](command:vscode.openFolder)",
+            "media": {
+              "image": "docs/images/initialize-project.png",
+              "altText": "The APM view with the Initialize APM project button above the package lists."
+            },
+            "when": "workspaceFolderCount == 0"
+          },
+          {
+            "id": "project",
+            "title": "Initialize a project",
+            "description": "Create an apm.yml manifest to declare the packages and MCP servers this project uses. Commit it with apm.lock.yaml so teammates get the same setup.\n[Initialize Project](command:apm.initialize)",
+            "media": {
+              "image": "docs/images/initialize-project.png",
+              "altText": "The APM view with the Initialize APM project button above the package lists."
+            },
+            "completionEvents": [
+              "onContext:apm.projectReady"
+            ],
+            "when": "workspaceFolderCount != 0"
+          },
+          {
+            "id": "marketplaces",
+            "title": "Add marketplaces",
+            "description": "Marketplaces are catalogs of agent packages. Register them for your user, or declare them in apm.yml to share them with the project.\n[Manage Marketplaces](command:apm.marketplaces)",
+            "media": {
+              "image": "docs/images/marketplaces.png",
+              "altText": "The Marketplaces page of the package browser listing user and project marketplaces."
+            },
+            "completionEvents": [
+              "onCommand:apm.marketplaces"
+            ]
+          },
+          {
+            "id": "install",
+            "title": "Install a package",
+            "description": "Browse the catalog, review a package's details, and install it into the project or globally. This step completes once a package is installed.\n[Open Package Browser](command:apm.openPackageBrowser)",
+            "media": {
+              "image": "docs/images/package-browser.png",
+              "altText": "The package browser showing catalog packages in a two-column gallery."
+            },
+            "completionEvents": [
+              "onContext:apm.packagesInstalled"
+            ]
+          },
+          {
+            "id": "mcp",
+            "title": "Add MCP servers",
+            "description": "Search the MCP registry, or add a local command or remote server, so your agents can use its tools.\n[Manage MCP Servers](command:apm.mcpServers)",
+            "media": {
+              "image": "docs/images/mcp-servers.png",
+              "altText": "The MCP servers page of the package browser listing project and global servers."
+            },
+            "completionEvents": [
+              "onCommand:apm.mcpServers",
+              "onCommand:apm.mcp.discover",
+              "onCommand:apm.mcp.install"
+            ]
+          },
+          {
+            "id": "accounts",
+            "title": "Connect private repositories",
+            "description": "Sign in with a GitHub account from VS Code Accounts to use private marketplaces and packages. Skip this step if you only use public sources.\n[Sign in to GitHub](command:apm.signIn)\nUse several accounts or hosts? [Manage repository accounts](command:apm.manageAccounts).",
+            "media": {
+              "markdown": "media/walkthrough/accounts.md"
+            },
+            "completionEvents": [
+              "onCommand:apm.signIn",
+              "onCommand:apm.manageAccounts"
+            ]
+          },
+          {
+            "id": "compile",
+            "title": "Compile agent instructions",
+            "description": "APM can compile package instructions into AGENTS.md and other harness files. Preview the result first so hand-authored guidance is not changed unexpectedly.\n[Preview Compilation](command:apm.previewCompile)",
+            "media": {
+              "markdown": "media/walkthrough/compile.md"
+            },
+            "completionEvents": [
+              "onCommand:apm.previewCompile",
+              "onCommand:apm.compile"
+            ],
+            "when": "workspaceFolderCount != 0"
+          }
+        ]
       }
     ],
     "submenus": [
