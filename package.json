@@ -12,7 +12,7 @@
   "bugs": {
     "url": "https://github.com/aalmada/agent-package-manager-extension/issues"
   },
-  "homepage": "https://github.com/aalmada/agent-package-manager-extension#readme",
+  "homepage": "https://antaoalmada.dev/agent-package-manager-extension/",
   "icon": "media/icon.png",
   "engines": {
     "vscode": "^1.96.0"
