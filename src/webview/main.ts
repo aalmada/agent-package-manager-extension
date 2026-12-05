@@ -18,7 +18,10 @@ const tooltipNode = el('div', 'webview-tooltip');
 tooltipNode.id = 'apm-webview-tooltip';
 tooltipNode.setAttribute('role', 'tooltip');
 tooltipNode.hidden = true;
-document.body.append(tooltipNode);
+const mcpSearchStatus = el('div', 'visually-hidden');
+mcpSearchStatus.id = 'mcp-search-status';
+mcpSearchStatus.setAttribute('role', 'status');
+document.body.append(tooltipNode, mcpSearchStatus);
 let tooltipTarget: HTMLElement | undefined;
 type PackageSection = 'catalog' | 'installed' | 'updates' | 'dependencies';
 type GallerySection = PackageSection | 'marketplaces' | 'mcp';
@@ -46,6 +49,7 @@ let mcpQueryDraft = '';
 let mcpQuerySeen: string | undefined;
 /** Search page element to focus when returning from details. */
 let mcpSearchFocus = '';
+let pendingMcpMore: { key: string; count: number; loading: boolean } | undefined;
 let stopResize: (() => void) | undefined;
 const send = (message: Message) => api.postMessage(message);
 function save() { api.setState({ search, limit: limits, collapsed, sizes, gallerySection, dependencyView, dependencyScope }); }
@@ -187,6 +191,22 @@ function render() {
   const mcpDetail = mcpDetailShown(), mcpSearch = mcpDetail ? undefined : mcpSearchShown();
   const itemKey = mcpDetail ? `mcp|${mcpDetail.scope}|${mcpDetail.name}` : mcpSearch ? `mcp-search|${mcpSearch.scope}|${mcpSearch.projectKey ?? ''}|${mcpSearch.query ?? ''}`
     : state.item ? `${state.scopeKey}|${state.item.id}` : '';
+  const status = !mcpSearch || mcpSearch.query === undefined ? '' : mcpSearch.loading
+    ? mcpSearch.results.length ? `Loading more MCP servers. ${mcpSearch.results.length} loaded.` : 'Searching the MCP registry.'
+    : mcpSearch.error ? `MCP registry search failed. ${mcpSearch.results.length} loaded.`
+      : `${mcpSearch.results.length} MCP servers loaded.${mcpSearch.limited ? ' Result limit reached.' : ''}`;
+  if (mcpSearchStatus.textContent !== status) mcpSearchStatus.textContent = status;
+  let moreFocus: string | undefined;
+  if (pendingMcpMore) {
+    if (!mcpSearch || pendingMcpMore.key !== itemKey || (pendingMcpMore.loading && focused !== 'mcp-search-more')) pendingMcpMore = undefined;
+    else if (mcpSearch.loading) pendingMcpMore.loading = true;
+    else if (pendingMcpMore.loading) {
+      const next = mcpSearch.results[pendingMcpMore.count];
+      moreFocus = next ? `mcp-result-${next.name}` : mcpSearch.more ? 'mcp-search-more'
+        : mcpSearch.results.length ? `mcp-result-${mcpSearch.results.at(-1)!.name}` : 'mcp-search-input';
+      pendingMcpMore = undefined;
+    }
+  }
   if (gallery) Object.assign(root.dataset, { page: state.mode === 'details' || mcpDetail ? 'details' : mcpSearch ? 'search' : 'list', item: itemKey });
   else { delete root.dataset.page; delete root.dataset.item; }
   const returningFromMcpDetails = page === 'details' && root.dataset.page === 'search' && pageItem?.startsWith('mcp|');
@@ -202,6 +222,10 @@ function render() {
       : root.dataset.page === 'search' ? (mcpSearchFocus && document.getElementById(mcpSearchFocus)) || document.getElementById('mcp-search-input')
       : document.getElementById(galleryFocus) ?? document.getElementById('search');
     target?.focus({ preventScroll: true });
+  } else if (moreFocus) {
+    const target = document.getElementById(moreFocus);
+    if (target instanceof HTMLButtonElement && target.disabled) document.getElementById('mcp-search-input')?.focus();
+    else target?.focus();
   } else if (focused) {
     const input = document.getElementById(focused);
     input?.focus({ preventScroll: true });
@@ -946,9 +970,16 @@ function renderMcpSearch(content: HTMLElement, view: McpSearchView) {
   content.append(section);
   if (view.more || (view.loading && view.results.length)) {
     const more = button(view.loading ? 'Loading more…' : view.error ? 'Retry loading more' : 'Load more',
-      () => mcpSearchSend('more', undefined, capturedProjectKey, false), 'secondary');
+      () => {
+        if (view.loading) return;
+        if (document.activeElement === more) pendingMcpMore = {
+          key: `mcp-search|${view.scope}|${view.projectKey ?? ''}|${view.query ?? ''}`, count: view.results.length, loading: false
+        };
+        mcpSearchSend('more', undefined, capturedProjectKey, false);
+      }, 'secondary');
     more.id = 'mcp-search-more';
-    more.disabled = view.loading || !!view.registryChanged || stale || !state.trusted;
+    more.disabled = !!view.registryChanged || stale || !state.trusted;
+    more.setAttribute('aria-disabled', String(view.loading || more.disabled));
     if (view.registryChanged) attachTooltip(more, 'The MCP registry changed. Search again.');
     content.append(more);
   }

@@ -849,5 +849,34 @@ for (const theme of ['dark', 'light', 'high-contrast']) {
     await expect(restoredResult).toBeFocused();
     await expect(restoredResult).toBeInViewport();
     expect(await page.locator('#gallery-main').evaluate(element => element.scrollTop)).toBe(searchScroll);
+
+    const more = page.getByRole('button', { name: 'Load more' });
+    await more.focus();
+    await page.keyboard.press('Enter');
+    await expect(page.locator('html')).toHaveAttribute('data-last-message', '{"type":"mcpSearch","action":"more","projectKey":"workspace:/project"}');
+    await postMessage(page, { type: 'state', state: { ...scrollSearch, mcpSearch: { ...scrollSearch.mcpSearch!, loading: true } } });
+    await expect(page.getByRole('button', { name: 'Loading more…' })).toBeFocused();
+    await expect(page.getByRole('status')).toHaveText('Loading more MCP servers. 20 loaded.');
+    await page.evaluate(() => { document.documentElement.dataset.lastMessage = 'unchanged'; });
+    await page.keyboard.press('Enter');
+    await expect(page.locator('html')).toHaveAttribute('data-last-message', 'unchanged');
+    await postMessage(page, { type: 'state', state: { ...scrollSearch, mcpSearch: {
+      ...scrollSearch.mcpSearch!,
+      results: [...scrollSearch.mcpSearch!.results, { name: 'io.example/next', remotes: [], packages: [] }],
+      more: false
+    } } });
+    await expect(page.getByRole('status')).toHaveText('21 MCP servers loaded.');
+    const nextResult = page.getByRole('button', { name: 'Show registry details for io.example/next' });
+    await expect(nextResult).toBeFocused();
+    await expect(nextResult).toBeInViewport();
+
+    await postMessage(page, { type: 'state', state: scrollSearch });
+    await page.getByRole('button', { name: 'Load more' }).focus();
+    await page.keyboard.press('Enter');
+    await postMessage(page, { type: 'state', state: { ...scrollSearch, mcpSearch: { ...scrollSearch.mcpSearch!, loading: true } } });
+    await page.getByRole('textbox', { name: 'Search the MCP registry by server name' }).focus();
+    await postMessage(page, { type: 'state', state: { ...scrollSearch, mcpSearch: { ...scrollSearch.mcpSearch!, error: 'HTTP 503' } } });
+    await expect(page.getByRole('textbox', { name: 'Search the MCP registry by server name' })).toBeFocused();
+    await expect(page.getByRole('status')).toHaveText('MCP registry search failed. 20 loaded.');
   });
 }
