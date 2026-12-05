@@ -1449,6 +1449,41 @@ test('MCP search preserves its scope across global and stale project actions', (
   } finally { page.dom.window.close(); }
 });
 
+test('MCP registry results mark only known declarations in the matching project and global manifests', () => {
+  const page = browser();
+  try {
+    const row = (name: string, origin: 'registry' | 'customRegistry' | 'selfDefined' | 'dependency' | 'stale') =>
+      ({ name, origin, configured: false, targets: [] });
+    Object.assign(page.state, {
+      mode: 'gallery', gallery: true, browserSearch: '',
+      scopes: [{ kind: 'workspace', label: 'project', path: '/project' }, { kind: 'workspace', label: 'other', path: '/other' }],
+      scopeKey: 'workspace:/project',
+      mcpConfig: {
+        project: { label: 'project', manifest: true, servers: [row('server', 'selfDefined'), row('dependency', 'dependency'), row('stale', 'stale')] },
+        global: { label: 'Global (user)', manifest: true, servers: [row('server', 'customRegistry'), row('global', 'registry')] }
+      },
+      mcpSearch: {
+        scope: 'project', projectKey: 'workspace:/project', query: '',
+        results: ['server', 'dependency', 'stale', 'global'].map(name => ({ name, remotes: [], packages: [] })),
+        more: false, loading: false
+      }
+    });
+    page.update();
+    page.dom.window.dispatchEvent(new page.dom.window.MessageEvent('message', { data: { type: 'showSection', section: 'mcp' } }));
+    const tags = (name: string) => [...page.document.getElementById(`mcp-result-${name}`)!.closest('li')!.querySelectorAll('.badge')].map(tag => tag.textContent);
+    assert.deepEqual(tags('server'), ['Declared: Project', 'Declared: Global']);
+    assert.deepEqual(tags('global'), ['Declared: Global']);
+    assert.deepEqual(tags('dependency'), []);
+    assert.deepEqual(tags('stale'), []);
+    page.state.scopeKey = 'workspace:/other';
+    page.update();
+    assert.deepEqual(tags('server'), ['Declared: Global'], 'A changed project must not be attributed to the old search');
+    page.state.mcpConfig!.global.error = 'Could not read manifest';
+    page.update();
+    assert.deepEqual(tags('global'), [], 'Do not claim declarations from an unreadable manifest');
+  } finally { page.dom.window.close(); }
+});
+
 test('management pages expose workspace selection without changing header add destinations', () => {
   const page = browser();
   try {

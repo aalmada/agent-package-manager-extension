@@ -848,6 +848,14 @@ function mcpSearchRow(view: McpSearchView, server: McpServerSummary, blocked: st
   if (server.status && server.status !== 'active') title.append(badge(server.status));
   for (const type of server.remotes) { const tag = badge(type); attachTooltip(tag, 'Remote transport'); title.append(tag); }
   for (const type of server.packages) { const tag = badge(type); attachTooltip(tag, 'Package registry'); title.append(tag); }
+  const project = view.scope !== 'project' || view.projectKey === managementProjectKey() ? state.mcpConfig?.project : undefined;
+  for (const [label, group] of [['Project', project], ['Global', state.mcpConfig?.global]] as const) {
+    if (group && !group.error && group.servers.some(row => row.name === server.name && row.origin !== 'dependency' && row.origin !== 'stale')) {
+      const tag = badge(`Declared: ${label}`);
+      attachTooltip(tag, `A server with this name is declared in the ${label.toLowerCase()} manifest. Its source may differ; this does not indicate installation.`);
+      title.append(tag);
+    }
+  }
   if (server.version) title.append(el('span', 'version', server.version));
   info.append(title);
   if (server.title && server.title !== server.name) info.append(el('span', 'marketplace-source', server.title));
