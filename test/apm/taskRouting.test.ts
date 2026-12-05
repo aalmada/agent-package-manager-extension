@@ -1748,16 +1748,48 @@ test('MCP registry discovery runs only the selected explicit query and preserves
 
   const shown = harness({
     picks: [2],
-    inputs: ['io.github.example/issues'],
-    output: () => ({ stdout: 'Description: Issue tracking server', stderr: '', exitCode: 0 })
+    inputs: ['io.github.example/issues']
   });
+  const opened: unknown[][] = [];
+  Reflect.set(shown.extension, 'openDiscoveredMcpDetails', async (...args: unknown[]) => { opened.push(args); });
   await shown.extension.discoverMcpServers();
-  assert.deepEqual(Array.from(shown.argv[0]), ['mcp', 'show', 'io.github.example/issues']);
-  assert.match(shown.previews[0].content, /Description: Issue tracking server/);
+  assert.equal(shown.argv.length, 0, 'Showing details no longer runs a text report');
+  assert.equal((opened[0][0] as Scope).kind, 'workspace');
+  assert.equal(opened[0][1], 'io.github.example/issues');
 
   const cancelled = harness({ picks: [2], inputs: [undefined] });
   await cancelled.extension.discoverMcpServers();
   assert.equal(cancelled.argv.length, 0);
+});
+
+test('MCP discovery opens the existing package browser and handles pending detail lookups', async () => {
+  const host = harness();
+  const scope = host.extension.state.scopes[0]!;
+  const messages: unknown[] = [], shown: unknown[][] = [];
+  const context = {
+    mode: 'gallery', gallery: true, extra: {},
+    panel: { reveal() {} }, webview: { postMessage: async (message: unknown) => { messages.push(message); return true; } }
+  };
+  host.extension.panels.set('gallery', context as never);
+  Reflect.set(host.extension, 'showMcpDetails', async (...args: unknown[]) => { shown.push(args); });
+  await Reflect.get(host.extension, 'openDiscoveredMcpDetails').call(host.extension, scope, 'remote');
+  assert.equal(JSON.stringify(messages), JSON.stringify([{ type: 'showSection', section: 'mcp' }]));
+  assert.deepEqual(shown[0].slice(1), ['project', 'remote', 'workspace:/project', false, true]);
+
+  const pendingMessages: unknown[] = [], pendingShown: unknown[][] = [];
+  const pendingContext = {
+    mode: 'gallery', gallery: true, extra: {},
+    pendingMcpDetails: { scope: 'project', projectKey: 'workspace:/project', name: 'unlisted' },
+    webview: { postMessage: async (message: unknown) => { pendingMessages.push(message); return true; } }
+  };
+  Reflect.set(host.extension, 'panels', new Map());
+  Reflect.set(host.extension, 'pendingGallerySection', 'mcp');
+  Reflect.set(host.extension, 'send', () => {});
+  Reflect.set(host.extension, 'refresh', async () => {});
+  Reflect.set(host.extension, 'showMcpDetails', async (...args: unknown[]) => { pendingShown.push(args); });
+  await host.extension.handle({ type: 'ready' }, pendingContext as never);
+  assert.equal(JSON.stringify(pendingMessages), JSON.stringify([{ type: 'showSection', section: 'mcp' }]));
+  assert.deepEqual(pendingShown[0].slice(1), ['project', 'unlisted', 'workspace:/project', false, true]);
 });
 
 test('MCP commands delegate to the manager and run mutations serialized with progress and refresh', async () => {
@@ -1821,6 +1853,10 @@ test('MCP registry details load in place anonymously, reuse a cache, and ignore 
     await host.extension.handle({ type: 'mcp', action: 'details', scope: 'project', name: 'local' }, context);
     assert.match((sent.at(-1) as { error: string }).error, /self-defined/);
     assert.equal(requests.length, 2);
+
+    await Reflect.get(host.extension, 'showMcpDetails').call(host.extension, context, 'project', 'unlisted', 'workspace:/project', false, true);
+    assert.equal((sent.at(-1) as { lookup?: boolean }).lookup, true);
+    assert.equal(requests.length, 3, 'Discovery can load a registry server that is not declared locally');
   } finally {
     for (const [key, value] of Object.entries(env)) if (value === undefined) delete process.env[key]; else process.env[key] = value;
     await rm(root, { recursive: true, force: true });

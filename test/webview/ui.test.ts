@@ -1276,6 +1276,32 @@ test('package browser shows MCP registry details in place without setting values
   } finally { page.dom.window.close(); }
 });
 
+test('registry discovery details work for undeclared servers without local-manifest actions', () => {
+  const page = browser();
+  try {
+    Object.assign(page.state, {
+      mode: 'gallery', gallery: true, browserSearch: '',
+      scopes: [{ kind: 'workspace', label: 'project', path: '/project' }],
+      scopeKey: 'workspace:/project',
+      mcpConfig: { project: { label: 'project', manifest: true, servers: [] }, global: { label: 'Global (user)', manifest: false, servers: [] } },
+      mcpDetail: {
+        scope: 'project', projectKey: 'workspace:/project', name: 'io.github.example/unlisted', lookup: true, loading: false,
+        registry: { url: 'https://registry.example', source: 'default' },
+        server: { name: 'io.github.example/unlisted', remotes: [], packages: [] }
+      }
+    });
+    page.update();
+    page.dom.window.dispatchEvent(new page.dom.window.MessageEvent('message', { data: { type: 'showSection', section: 'mcp' } }));
+    const document = page.document;
+    const main = document.querySelector('#gallery-main')!;
+    const button = (text: string) => [...main.querySelectorAll<HTMLButtonElement>('.toolbar button')].find(node => node.textContent === text)!;
+    assert.match(main.textContent!, /no matching registry declaration/);
+    assert.equal(button('Add to…').disabled, false);
+    assert.equal(button('Show in apm.yml').disabled, true);
+    assert.equal(button('Remove').disabled, true);
+  } finally { page.dom.window.close(); }
+});
+
 test('management pages expose workspace selection without changing header add destinations', () => {
   const page = browser();
   try {
