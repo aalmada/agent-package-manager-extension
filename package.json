@@ -1,7 +1,7 @@
 {
   "name": "apm-package-manager",
   "displayName": "APM - Agent Package Manager",
-  "description": "Visual package, marketplace, and workflow management for Microsoft's Agent Package Manager.",
+  "description": "APM for your editor: an independent visual interface for Agent Package Manager. Browse and manage agent packages, marketplaces, and MCP servers.",
   "version": "0.12.0",
   "publisher": "antao-almada",
   "license": "MIT",

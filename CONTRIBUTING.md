@@ -10,7 +10,7 @@ Thanks for helping improve APM for VS Code. Keep changes focused, include tests 
 - For a substantial feature or design change, open an issue to agree on scope before implementing it. Small fixes and documentation improvements can go straight to a pull request.
 - Look for [`good first issue`](https://github.com/aalmada/agent-package-manager-extension/labels/good%20first%20issue) or [`help wanted`](https://github.com/aalmada/agent-package-manager-extension/labels/help%20wanted) labels. Comment before starting an existing issue to avoid duplicating work.
 
-APM owns package resolution and mutations; this repository supplies the VS Code interface and adapters. If a problem reproduces directly in the CLI, check [Microsoft APM's issues](https://github.com/microsoft/apm/issues).
+APM owns package resolution and mutations; this repository supplies the VS Code interface and adapters. If a problem reproduces directly in the CLI, check [APM's issues](https://github.com/microsoft/apm/issues).
 
 ## Development setup
 

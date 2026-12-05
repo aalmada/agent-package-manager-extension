@@ -1,6 +1,6 @@
 # APM user guide
 
-The APM extension is a visual interface for [Microsoft Agent Package Manager](https://microsoft.github.io/apm/) (APM). Use it in VS Code and compatible VS Code-based desktop editors to browse, install, and update AI agent packages, such as skills, agents, instructions, prompts, and plugins, and to manage APM projects without leaving your editor.
+The APM extension is a visual interface for [Agent Package Manager](https://microsoft.github.io/apm/) (APM). Use it in VS Code and compatible VS Code-based desktop editors to browse, install, and update AI agent packages, such as skills, agents, instructions, prompts, and plugins, and to manage APM projects without leaving your editor.
 
 APM resolves and changes packages; the extension collects your choices, asks for confirmation, and shows the results. It covers common package and project operations, not the entire CLI: advanced registry publishing and other CLI-only operations remain in the terminal. This extension is independent and is not affiliated with or published by Microsoft.
 

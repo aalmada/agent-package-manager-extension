@@ -1,5 +1,7 @@
 # APM - Agent Package Manager
 
+**APM for your editor**
+
 Share a code-review skill across your team's AI coding agents without copying files or asking anyone to switch editors.
 
 Browse agent packages, preview what an install will change, and update your tools without leaving your editor. The extension runs in VS Code and compatible AI-focused forks.

@@ -4,7 +4,7 @@
 
 Security fixes target the latest released version of this extension. Update to the latest release before checking whether a problem still occurs. Older releases do not receive separate security backports.
 
-This is an independent VS Code extension. For vulnerabilities in the APM CLI itself, follow [Microsoft APM's security policy](https://github.com/microsoft/apm/security/policy).
+This is an independent VS Code extension. For vulnerabilities in the APM CLI itself, follow [APM's security policy](https://github.com/microsoft/apm/security/policy).
 
 ## Report a vulnerability
 

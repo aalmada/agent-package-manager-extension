@@ -2,7 +2,7 @@
 
 ## Project
 
-This repository is a TypeScript VS Code extension for Microsoft's Agent Package Manager (APM). APM owns package resolution and mutations; the extension supplies the interface and adapters.
+This repository is a TypeScript VS Code extension for Agent Package Manager (APM). APM owns package resolution and mutations; the extension supplies the interface and adapters.
 
 - [`src/extension.ts`](src/extension.ts) hosts VS Code integration; [`src/protocol.ts`](src/protocol.ts) defines webview messages and state.
 - [`src/apm/`](src/apm/) wraps the CLI and reads package metadata; [`src/config/`](src/config/) synchronizes settings with APM.
