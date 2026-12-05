@@ -1294,7 +1294,7 @@ test('registry discovery details work for undeclared servers without local-manif
     page.dom.window.dispatchEvent(new page.dom.window.MessageEvent('message', { data: { type: 'showSection', section: 'mcp' } }));
     const document = page.document;
     const main = document.querySelector('#gallery-main')!;
-    const button = (text: string) => [...main.querySelectorAll<HTMLButtonElement>('.toolbar button')].find(node => node.textContent === text)!;
+    const button = (text: string) => [...document.querySelectorAll<HTMLButtonElement>('#gallery-main .toolbar button')].find(node => node.textContent === text)!;
     assert.match(main.textContent!, /no matching registry declaration/);
     assert.equal(button('Add to…').disabled, false);
     assert.equal(button('Show in apm.yml').disabled, true);
@@ -1305,6 +1305,12 @@ test('registry discovery details work for undeclared servers without local-manif
     assert.equal(JSON.stringify(page.messages.at(-1)), JSON.stringify({ type: 'mcp', action: 'report', scope: 'project', name: 'io.github.example/unlisted', projectKey: 'workspace:/project' }));
     button('Refresh details').click();
     assert.equal(JSON.stringify(page.messages.at(-1)), JSON.stringify({ type: 'mcp', action: 'refreshDetails', scope: 'project', name: 'io.github.example/unlisted', projectKey: 'workspace:/project' }));
+
+    page.state.mcpDetail = { ...page.state.mcpDetail!, registryChanged: true };
+    page.update();
+    assert.match(document.querySelector('#gallery-main')!.textContent!, /registry setting changed/);
+    assert.equal(button('Add to…').disabled, true, 'Do not add from details loaded from a different registry');
+    assert.equal(button('Refresh details').disabled, false);
   } finally { page.dom.window.close(); }
 });
 

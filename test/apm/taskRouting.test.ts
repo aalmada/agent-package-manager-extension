@@ -220,7 +220,7 @@ function harness(options: { failStart?: boolean; finishDuringStart?: boolean; fi
     nativeOperations: new Set(), results: new Map(), search: '', refreshNotices: new Set(), readmeNotices: new Set(),
     catalogSnapshots: new Map(), marketplaceRecovery: new Map(), updateSnapshots: new Map(), probeSnapshots: new Map(),
     authentication: { invalidate() {}, hosts: () => [], accessPass: () => ({ generation: 0, selections: new Map() }) },
-    settingsSync: { retry() {} },
+    settingsSync: { retry() {}, settled: async () => {} },
     commandEnvironment: async () => options.token ? { GITHUB_APM_PAT: options.token } : {},
     allowRemoteImages: () => false,
     showTextResult: async (title: string, content: string) => { previews.push({ title, content }); },
@@ -1725,9 +1725,13 @@ test('MCP registry discovery runs only the selected explicit query and preserves
     picks: [0],
     output: () => ({ stdout: 'io.github.example/issues  Issue tracking server', stderr: '', exitCode: 0 })
   });
-  await listed.extension.discoverMcpServers();
+  const registryUrl = process.env.MCP_REGISTRY_URL;
+  process.env.MCP_REGISTRY_URL = 'https://registry.example.test/';
+  try { await listed.extension.discoverMcpServers(); }
+  finally { if (registryUrl === undefined) delete process.env.MCP_REGISTRY_URL; else process.env.MCP_REGISTRY_URL = registryUrl; }
   assert.deepEqual(Array.from(listed.argv[0]), ['mcp', 'list']);
   assert.match(listed.previews[0].content, /Issue tracking server/);
+  assert.match(listed.previews[0].title, /\(https:\/\/registry\.example\.test\)/, 'Reports name the registry they queried');
 
   const host = harness({
     picks: [1],
@@ -2013,6 +2017,56 @@ test('MCP APM reports retain the registry selected by the details page', async (
     emptyMessage: 'empty', environment: { MCP_REGISTRY_URL: 'https://custom.example' }
   });
   assert.deepEqual(environments, [{ MCP_REGISTRY_URL: 'https://custom.example' }]);
+});
+
+test('MCP registry changes wait for settings sync, mark loaded details stale, and block adding from them', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'apm-mcp-registry-change-'));
+  const env = { MCP_REGISTRY_URL: process.env.MCP_REGISTRY_URL, PROXY_REGISTRY_ONLY: process.env.PROXY_REGISTRY_ONLY, APM_HOME: process.env.APM_HOME };
+  try {
+    delete process.env.MCP_REGISTRY_URL; delete process.env.PROXY_REGISTRY_ONLY; process.env.APM_HOME = join(root, '.apm');
+    await mkdir(join(root, '.apm'));
+    const config = (url: string) => writeFile(join(root, '.apm', 'config.json'), JSON.stringify({ mcp_registry_url: url }));
+    await config('https://old.example');
+    const host = harness({ root, scope: { kind: 'workspace', label: 'project', path: root } });
+    let release!: () => void;
+    const sync = new Promise<void>(resolve => { release = resolve; });
+    Reflect.set(host.extension, 'settingsSync', { settled: () => sync });
+    const requests: string[] = [];
+    Reflect.set(host.extension, 'mcpDetailCache', new Map());
+    Reflect.set(host.extension, 'readMcpManifest', async () => undefined);
+    Reflect.set(host.extension, 'mcpRegistryFetch', async (url: string) => {
+      requests.push(url);
+      return new Response(JSON.stringify({ server: { name: 'server' } }));
+    });
+    const runs: unknown[][] = [];
+    Reflect.set(host.extension, 'mcpManager', { run: async (...args: unknown[]) => { runs.push(args); } });
+    const context = { mode: 'gallery', gallery: true, extra: {} } as Panel;
+    host.extension.panels.set('gallery', context as never);
+    const loading = Reflect.get(host.extension, 'showMcpDetails').call(host.extension, context, 'project', 'server', 'workspace:' + root, false, true);
+    await config('https://new.example');
+    release();
+    await loading;
+    assert.match(requests[0], /^https:\/\/new\.example\//, 'Resolve the registry only after settings synchronization settles');
+
+    await Reflect.get(host.extension, 'checkMcpRegistries').call(host.extension);
+    assert.equal((context.extra.mcpDetail as { registryChanged?: boolean }).registryChanged, undefined, 'An unchanged registry stays current');
+    await config('https://other.example');
+    await host.extension.handle({ type: 'mcp', action: 'add', name: 'server' }, context as never).then(
+      () => assert.fail('Adding must fail after a registry change'), error => assert.match(String(error), /Refresh details/));
+    assert.equal((context.extra.mcpDetail as { registryChanged?: boolean }).registryChanged, true);
+    assert.deepEqual(runs, []);
+
+    await Reflect.get(host.extension, 'showMcpDetails').call(host.extension, context, 'project', 'server', 'workspace:' + root, true, true);
+    assert.equal((context.extra.mcpDetail as { registryChanged?: boolean }).registryChanged, undefined, 'Refresh clears the stale registry');
+    await host.extension.handle({ type: 'mcp', action: 'add', name: 'server' }, context as never);
+    assert.deepEqual(runs, [['add', undefined, 'server', undefined]]);
+    await config('https://changed-again.example');
+    await Reflect.get(host.extension, 'checkMcpRegistries').call(host.extension);
+    assert.equal((context.extra.mcpDetail as { registryChanged?: boolean }).registryChanged, true);
+  } finally {
+    for (const [key, value] of Object.entries(env)) if (value === undefined) delete process.env[key]; else process.env[key] = value;
+    await rm(root, { recursive: true, force: true });
+  }
 });
 
 test('management page actions reject stale projects and scoped initialization keeps its destination', async () => {

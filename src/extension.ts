@@ -15,7 +15,7 @@ import { MarketplaceManager } from './marketplaceManager';
 import { McpManager } from './mcpManager';
 import { assertWorkspaceOpen } from './workspaceScope';
 import { declaredMcpRegistryReference, describeMcpServers } from './config/mcpServers';
-import { fetchMcpServer, mcpRegistryCommandEnvironment, needsMcpRegistryConfig, readConfiguredMcpRegistry, resolveMcpRegistry, type McpServerDetail } from './apm/mcpRegistry';
+import { fetchMcpServer, mcpRegistryCommandEnvironment, needsMcpRegistryConfig, readConfiguredMcpRegistry, resolveMcpRegistry, type McpRegistry, type McpServerDetail } from './apm/mcpRegistry';
 import { webviewHtml } from './views/html';
 import { filterTokens, withStatus, withToken, type Ordering } from './webview/filter';
 import { renderMarkdown } from './views/markdown';
@@ -177,7 +177,7 @@ class ApmExtension implements vscode.Disposable {
       execute: (scope, title, args) => this.executeMutation(scope, title, args),
       restore: scope => this.restoreDependencies(false, scope),
       showResult: (title, content) => this.showTextResult(title, content),
-      report: (scope, name, registry) => this.showInspectionReport(scope, `MCP server details: ${name} — ${scope.label}`, ['mcp', 'show', name], {
+      report: (scope, name, registry) => this.showInspectionReport(scope, `MCP server details: ${name}${registry ? ` (${registry})` : ''} — ${scope.label}`, ['mcp', 'show', name], {
         ...(registry ? { environment: mcpRegistryCommandEnvironment(registry) } : {}),
         emptyMessage: 'APM returned an empty MCP registry report. Review APM Output.'
       }),
@@ -214,6 +214,7 @@ class ApmExtension implements vscode.Disposable {
         }
       }
       if (event.affectsConfiguration('apm.config')) void this.settingsSync.sync();
+      if (event.affectsConfiguration('apm.config.mcpRegistryUrl')) void this.checkMcpRegistries();
     }));
     for (const pattern of ['**/apm.yml', '**/apm.lock.yaml', '**/apm.lock']) {
       this.watchFiles(pattern, () => this.scheduleRefresh());
@@ -221,7 +222,7 @@ class ApmExtension implements vscode.Disposable {
     const apmHome = vscode.Uri.file(join(homedir(), '.apm'));
     this.watchFiles(new vscode.RelativePattern(apmHome, '{apm.yml,apm.lock.yaml,apm.lock}'), () => this.scheduleRefresh());
     this.watchFiles(new vscode.RelativePattern(apmHome, 'marketplaces.json'), () => this.scheduleRefresh());
-    const syncConfig = () => void this.settingsSync.sync();
+    const syncConfig = () => { void this.settingsSync.sync(); void this.checkMcpRegistries(); };
     this.watchFiles(new vscode.RelativePattern(apmHome, 'config.json'), syncConfig);
     void this.settingsSync.sync();
     this.updateFilterContext();
@@ -1085,7 +1086,9 @@ class ApmExtension implements vscode.Disposable {
       }
       args.push(value.trim());
     }
-    await this.showInspectionReport(scope, title, args, {
+    const registry = await this.resolveMcpRegistryAt(scope.kind === 'global' ? homedir() : scope.path, undefined).catch(() => undefined);
+    await this.showInspectionReport(scope, registry ? `${action.title} (${registry.url}) — ${scope.label}` : title, args, {
+      ...(registry ? { environment: mcpRegistryCommandEnvironment(registry.url) } : {}),
       emptyMessage: 'APM returned an empty MCP registry report. Review APM Output.'
     });
   }
@@ -1873,11 +1876,8 @@ class ApmExtension implements vscode.Disposable {
       result = { ...view, loading: false };
       context.extra.mcpDetail = { ...view, loading: true };
       this.send(context);
-      const configValue = needsMcpRegistryConfig(registryReference, env)
-        ? await readConfiguredMcpRegistry(resolveApmHome(homedir(), scope === 'global' ? homedir() : target.path, env.APM_HOME, 'MCP registry details'))
-        : undefined;
+      const registry = await this.resolveMcpRegistryAt(scope === 'global' ? homedir() : target.path, registryReference, env);
       if (request !== context.detailsRequest) return;
-      const registry = resolveMcpRegistry({ explicit: registryReference, env, configValue });
       result = { ...result, registry };
       const key = JSON.stringify([registry.url, name, reference?.registry !== false ? reference?.version ?? '' : '']);
       let cached = refresh ? undefined : this.mcpDetailCache.get(key);
@@ -1907,6 +1907,41 @@ class ApmExtension implements vscode.Disposable {
     context.detailsController = undefined;
     context.extra = { ...context.extra, mcpDetail: undefined, readmeImagesBlocked: undefined };
     this.send(context);
+  }
+  /** Resolves the registry APM would query from `cwd`, after any pending `apm.config.*` synchronization. */
+  private async resolveMcpRegistryAt(cwd: string, explicit: string | undefined, env: NodeJS.ProcessEnv = process.env): Promise<McpRegistry> {
+    await this.settingsSync.settled();
+    const configValue = needsMcpRegistryConfig(explicit, env)
+      ? await readConfiguredMcpRegistry(resolveApmHome(homedir(), cwd, env.APM_HOME, 'MCP registry details'))
+      : undefined;
+    return resolveMcpRegistry({ explicit, env, configValue });
+  }
+  private mcpRegistryCwd(scope: McpScope): string | undefined {
+    return scope === 'global' ? homedir() : this.marketplaceProject()?.path;
+  }
+  /** Whether APM would still query `registry` for a non-explicit lookup; unresolvable configuration counts as changed. */
+  private async mcpRegistryCurrent(scope: McpScope, registry: McpRegistry): Promise<boolean> {
+    if (registry.source === 'explicit') return true;
+    const cwd = this.mcpRegistryCwd(scope);
+    if (!cwd) return false;
+    try { return (await this.resolveMcpRegistryAt(cwd, undefined)).url === registry.url; } catch { return false; }
+  }
+  /** Marks loaded registry results stale when the registry APM would query has changed since they loaded. */
+  private async checkMcpRegistries() {
+    for (const context of this.panels.values()) {
+      const detail = context.extra.mcpDetail;
+      if (!context.gallery || !detail?.registry || detail.loading || detail.registryChanged) continue;
+      if (await this.mcpRegistryCurrent(detail.scope, detail.registry) || context.extra.mcpDetail !== detail) continue;
+      context.extra.mcpDetail = { ...detail, registryChanged: true };
+      this.send(context);
+    }
+  }
+  /** Rejects adding from details whose registry is no longer the one APM would install from. */
+  private async assertMcpDetailRegistry(context: PanelContext, detail: McpDetailView) {
+    if (detail.registry && !detail.registryChanged && await this.mcpRegistryCurrent(detail.scope, detail.registry)) return;
+    if (!detail.registry) throw new Error('Load the registry details before adding this MCP server.');
+    if (context.extra.mcpDetail === detail) { context.extra.mcpDetail = { ...detail, registryChanged: true }; this.send(context); }
+    throw new Error('The MCP registry changed after these details loaded. Refresh details before adding this server.');
   }
   private async handle(message: Message, context: PanelContext) {
     if (message.type !== 'ready' && message.type !== 'filters') context.extra.error = undefined;
@@ -2005,6 +2040,7 @@ class ApmExtension implements vscode.Disposable {
           break;
         }
         const detail = context.extra.mcpDetail;
+        if (message.action === 'add' && detail && detail.name === message.name) await this.assertMcpDetailRegistry(context, detail);
         const registry = message.action === 'add' && detail && detail.name === message.name && detail.registry?.source === 'explicit' ? detail.registry.url
           : message.action === 'report' && detail?.name === message.name ? detail?.registry?.url : undefined;
         await this.mcpManager.run(message.action, message.scope, message.name, registry);

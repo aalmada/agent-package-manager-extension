@@ -93,6 +93,8 @@ export interface McpDetailView {
   /** The pinned version requested, or absent for the latest. */
   version?: string;
   registry?: McpRegistry;
+  /** The registry APM would now query differs from `registry`; refresh before adding. */
+  registryChanged?: boolean;
   server?: McpServerDetail;
   readmeHtml?: string;
   loading: boolean;

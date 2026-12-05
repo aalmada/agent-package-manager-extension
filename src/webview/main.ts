@@ -880,7 +880,8 @@ function renderMcpDetail(content: HTMLElement, detail: McpDetailView) {
     if (tip) attachTooltip(node, tip);
     toolbar.append(node);
   };
-  control('Add to…', () => mcpSend('add', undefined, detail.name), '', 'Declare this registry server in another project or the global manifest.', !server);
+  control('Add to…', () => mcpSend('add', undefined, detail.name), '', detail.registryChanged
+    ? 'The MCP registry changed after these details loaded. Refresh details first.' : 'Declare this registry server in another project or the global manifest.', !server || !!detail.registryChanged);
   control('Show in apm.yml', () => mcpSend('reveal', detail.scope, detail.name));
   control('Remove', () => mcpSend('remove', detail.scope, detail.name));
   control('Open APM report', () => mcpSend('report', detail.scope, detail.name), 'secondary', 'Run apm mcp show and open its report in a read-only editor. Uses the network.', !row && !registryActions);
@@ -889,6 +890,9 @@ function renderMcpDetail(content: HTMLElement, detail: McpDetailView) {
   if (server?.websiteUrl) toolbar.append(mcpLink('Website', server.websiteUrl));
   content.append(toolbar);
   if (detail.loading) { content.append(el('p', 'muted', 'Loading registry details…')); return; }
+  if (detail.registryChanged) {
+    content.append(el('p', 'notice warning', 'The MCP registry setting changed after these details loaded. Refresh details to query the registry APM now uses.'));
+  }
   if (detail.error) content.append(el('p', 'notice error', `Could not load registry details: ${detail.error}`));
   if (!server) return;
   if (server.status && server.status !== 'active') {

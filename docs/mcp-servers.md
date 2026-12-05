@@ -107,10 +107,12 @@ Choose **Browse MCP registry** in the **MCP servers** section, or run **APM: Dis
 | **Search MCP servers (registry/network)** | A keyword or phrase | Runs `apm mcp search` and opens its report. |
 | **Show MCP server details (registry/network)** | The exact registry name | Opens the in-page registry details. Choose **Open APM report** there to run `apm mcp show`. |
 
-Each query contacts the registry only when you ask. List and search results open in read-only documents; nonzero output is preserved with a warning notification. The details page uses an anonymous direct `/v0.1` request and follows the selected server's registry reference when it is declared, or APM's configured registry precedence otherwise.
+Each query contacts the registry only when you ask. List and search results open in read-only documents whose titles name the registry queried; nonzero output is preserved with a warning notification. The details page uses an anonymous direct `/v0.1` request and follows the selected server's registry reference when it is declared, or APM's configured registry precedence otherwise.
 
 ## Use a private registry
 
 By default, APM uses the public MCP registry. To use another registry, choose **MCP registry settings** in the **MCP servers** section or set `apm.config.mcpRegistryUrl` in Settings; leave it empty for the public registry. The setting mirrors APM's `mcp-registry-url` configuration key, and the `MCP_REGISTRY_URL` environment variable overrides it.
 
 Do not put credentials in the registry URL. The extension rejects URLs that contain them; use APM authentication instead.
+
+When you change the setting, the extension waits for it to reach APM's configuration before the next registry lookup. Registry details that are already open and came from a different registry show a warning, and **Add to…** stays disabled until you choose **Refresh details**, so you never add a server from a registry other than the one you reviewed.
