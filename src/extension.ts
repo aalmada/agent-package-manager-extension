@@ -1561,6 +1561,7 @@ class ApmExtension implements vscode.Disposable {
     const operation: PanelContext = { mode: 'native', scope, extra: {}, controller };
     this.nativeOperations.add(operation);
     try {
+      if (beforeExecute) await this.settingsSync.settled();
       return await this.serialize('apm-mutations', async () => {
         this.requireTrust();
         this.assertMutationScope(scope);
@@ -2022,6 +2023,10 @@ class ApmExtension implements vscode.Disposable {
   /** Resolves the registry APM would query from `cwd`, after any pending `apm.config.*` synchronization. */
   private async resolveMcpRegistryAt(cwd: string, explicit: string | undefined, env: NodeJS.ProcessEnv = process.env): Promise<McpRegistry> {
     await this.settingsSync.settled();
+    return this.readMcpRegistryAt(cwd, explicit, env);
+  }
+  /** Reads the persisted registry without waiting for settings synchronization. */
+  private async readMcpRegistryAt(cwd: string, explicit: string | undefined, env: NodeJS.ProcessEnv = process.env): Promise<McpRegistry> {
     const configValue = needsMcpRegistryConfig(explicit, env)
       ? await readConfiguredMcpRegistry(resolveApmHome(homedir(), cwd, env.APM_HOME, 'MCP registry details'))
       : undefined;
@@ -2168,7 +2173,7 @@ class ApmExtension implements vscode.Disposable {
         const reviewedRegistryUrl = reviewedDetail?.registry && reviewedDetail.registry.source !== 'explicit' ? reviewedDetail.registry.url : undefined;
         const validateRegistry = reviewedRegistryUrl
           ? async (destination: Scope) => {
-            const current = await this.resolveMcpRegistryAt(destination.kind === 'global' ? homedir() : destination.path, undefined);
+            const current = await this.readMcpRegistryAt(destination.kind === 'global' ? homedir() : destination.path, undefined);
             if (current.url === reviewedRegistryUrl) return;
             if (reviewedDetail && context.extra.mcpDetail === reviewedDetail) {
               context.extra.mcpDetail = { ...reviewedDetail, registryChanged: true };

@@ -1882,6 +1882,43 @@ test('MCP commands delegate to the manager and run mutations serialized with pro
   assert.equal(untrusted.argv.length, 0);
 });
 
+test('MCP mutations drain settings sync before registry revalidation in the mutation queue', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'apm-mcp-mutation-sync-'));
+  try {
+    const apmHome = join(root, '.apm');
+    await mkdir(apmHome);
+    await writeFile(join(apmHome, 'config.json'), JSON.stringify({ mcp_registry_url: 'https://registry.example' }));
+    const scope: Scope = { kind: 'workspace', label: 'project', path: root };
+    const host = harness({ root, scope });
+    const serialize = Object.getPrototypeOf(host.extension).serialize.bind(host.extension) as <T>(key: string, operation: () => Promise<T>) => Promise<T>;
+    Reflect.set(host.extension, 'serialize', serialize);
+    let syncFinished = false, syncCalls = 0, registryUrl: string | undefined;
+    Reflect.set(host.extension, 'settingsSync', {
+      settled: async () => {
+        syncCalls++;
+        await serialize('apm-mutations', async () => { syncFinished = true; });
+      }
+    });
+    const readRegistryAt = Reflect.get(host.extension, 'readMcpRegistryAt') as (...args: unknown[]) => Promise<{ url: string }>;
+    const execute: (scope: Scope, title: string, args: string[], requireManifest: boolean, beforeExecute: () => Promise<void>) => Promise<{ exitCode: number }> =
+      Reflect.get(host.extension, 'executeMutation').bind(host.extension);
+    const mutation = execute(scope, 'Adding MCP server server', ['install', '--mcp', 'server'], false, async () => {
+      assert.equal(syncFinished, true, 'Settings sync must finish before the mutation acquires the queue');
+      registryUrl = (await readRegistryAt.call(host.extension, root, undefined, { ...process.env, APM_HOME: apmHome })).url;
+    });
+    let timeout: ReturnType<typeof setTimeout> | undefined;
+    try {
+      await Promise.race([
+        mutation,
+        new Promise<never>((_, reject) => { timeout = setTimeout(() => reject(new Error('MCP mutation deadlocked with settings sync')), 1000); })
+      ]);
+    } finally { if (timeout) clearTimeout(timeout); }
+    assert.equal(syncCalls, 1, 'The in-queue registry check must not wait on settings sync again');
+    assert.equal(registryUrl, 'https://registry.example');
+    assert.deepEqual(Array.from(host.argv[0]), ['install', '--mcp', 'server']);
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
 test('MCP registry details load in place anonymously, reuse a cache, and ignore self-defined servers', async () => {
   const root = await mkdtemp(join(tmpdir(), 'apm-mcp-details-'));
   const env = { MCP_REGISTRY_URL: process.env.MCP_REGISTRY_URL, PROXY_REGISTRY_ONLY: process.env.PROXY_REGISTRY_ONLY, APM_HOME: process.env.APM_HOME };
@@ -2069,10 +2106,10 @@ test('MCP registry changes wait for settings sync, mark loaded details stale, an
 
     await Reflect.get(host.extension, 'showMcpDetails').call(host.extension, context, 'project', 'server', 'workspace:' + root, true, true);
     assert.equal((context.extra.mcpDetail as { registryChanged?: boolean }).registryChanged, undefined, 'Refresh clears the stale registry');
-    const resolveRegistryAt = Reflect.get(host.extension, 'resolveMcpRegistryAt') as (...args: unknown[]) => Promise<{ url: string; source: string }>;
-    Reflect.set(host.extension, 'resolveMcpRegistryAt', (cwd: string, ...args: unknown[]) => cwd === homedir()
+    const readRegistryAt = Reflect.get(host.extension, 'readMcpRegistryAt') as (...args: unknown[]) => Promise<{ url: string; source: string }>;
+    Reflect.set(host.extension, 'readMcpRegistryAt', (cwd: string, ...args: unknown[]) => cwd === homedir()
       ? Promise.resolve({ url: 'https://different-global.example', source: 'config' })
-      : resolveRegistryAt.call(host.extension, cwd, ...args));
+      : readRegistryAt.call(host.extension, cwd, ...args));
     await assert.rejects(host.extension.handle({ type: 'mcp', action: 'add', name: 'server' }, context as never), /registry changed/);
     assert.deepEqual(runs[0].slice(0, 4), ['add', undefined, 'server', undefined]);
     assert.equal(typeof runs[0][4], 'function', 'Revalidate the registry after destination selection and confirmation');
