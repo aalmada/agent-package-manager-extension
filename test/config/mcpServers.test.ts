@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { declaredMcpServerOffset, describeMcpServers, parseCommandLine, removeDeclaredMcpServer, validateCommandLine, validateServerName, validateServerUrl } from '../../src/config/mcpServers';
+import { declaredMcpRegistryReference, declaredMcpServerOffset, describeMcpServers, parseCommandLine, removeDeclaredMcpServer, validateCommandLine, validateServerName, validateServerUrl } from '../../src/config/mcpServers';
 import { parseMessage } from '../../src/protocol';
 import { redactArgs } from '../../src/apm/redact';
 
@@ -150,6 +150,8 @@ test('MCP webview messages require a valid action, scope, and server name', () =
   assert.deepEqual(parseMessage({ type: 'mcp', action: 'remove', scope: 'project', name: 'io.github.example/server', projectKey: 'workspace:/project' }),
     { type: 'mcp', action: 'remove', scope: 'project', name: 'io.github.example/server', projectKey: 'workspace:/project' });
   assert.deepEqual(parseMessage({ type: 'mcp', action: 'add' }), { type: 'mcp', action: 'add' });
+  assert.deepEqual(parseMessage({ type: 'mcp', action: 'add', name: 'io.github.example/server' }), { type: 'mcp', action: 'add', name: 'io.github.example/server' });
+  assert.deepEqual(parseMessage({ type: 'mcp', action: 'refreshDetails', scope: 'global', name: 'server' }), { type: 'mcp', action: 'refreshDetails', scope: 'global', name: 'server' });
   assert.deepEqual(parseMessage({ type: 'mcpServers' }), { type: 'mcpServers' });
   for (const message of [
     { type: 'mcp', action: 'run' },
@@ -158,6 +160,31 @@ test('MCP webview messages require a valid action, scope, and server name', () =
     { type: 'mcp', action: 'remove', scope: 'project' },
     { type: 'mcp', action: 'reveal', scope: 'other', name: 'a' },
     { type: 'mcp', action: 'details', scope: 'global', name: '-rf' },
-    { type: 'mcp', action: 'details', scope: 'global', name: 'a b' }
+    { type: 'mcp', action: 'details', scope: 'global', name: 'a b' },
+    { type: 'mcp', action: 'report', scope: 'global' },
+    { type: 'mcp', action: 'refreshDetails', name: 'server' }
   ]) assert.throws(() => parseMessage(message), JSON.stringify(message));
+});
+
+test('registry references expose the raw registry and pin only to the host', () => {
+  const source = `${manifest}  # pinned\n`.replace('    - io.github.example/server\n', '    - name: io.github.example/server\n      version: 1.2.0\n');
+  assert.deepEqual(declaredMcpRegistryReference(source, 'io.github.example/server'), { version: '1.2.0' });
+  assert.deepEqual(declaredMcpRegistryReference(source, 'api'), { registry: 'https://registry.example.com' });
+  assert.deepEqual(declaredMcpRegistryReference(source, 'fetch'), { registry: false });
+  assert.deepEqual(declaredMcpRegistryReference(source, 'debug-server'), {});
+  assert.equal(declaredMcpRegistryReference(source, 'missing'), undefined);
+});
+
+test('registry references resolve YAML aliases using the document context', () => {
+  const source = `sharedRegistry: &sharedRegistry https://registry.example
+sharedVersion: &sharedVersion 1.2.3
+dependencies:
+  mcp:
+    - name: aliased
+      registry: *sharedRegistry
+      version: *sharedVersion
+`;
+  assert.deepEqual(declaredMcpRegistryReference(source, 'aliased'), {
+    registry: 'https://registry.example', version: '1.2.3'
+  });
 });

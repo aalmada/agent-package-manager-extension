@@ -3,6 +3,7 @@ import { hasControlCharacters, record } from './apm/adapters';
 import { packageActions, type ActionResult, type PackageAction } from './apm/actions';
 import { isWorkflow, type Workflow, type ResolvedTarget } from './apm/workflows';
 import type { DependencyTreeNode } from './apm/dependencyTree';
+import type { McpRegistry, McpServerDetail } from './apm/mcpRegistry';
 
 /** `gallery` is the large package browser list; its details pages use `details` with `gallery` set. */
 export type Mode = 'browser' | 'details' | 'gallery';
@@ -53,7 +54,8 @@ export interface MarketplaceConfig {
   /** Absent without a local workspace folder. */
   project?: { label: string; manifest: boolean; entries: MarketplaceRow[]; error?: string };
 }
-export const mcpActions = ['add', 'install', 'remove', 'reveal', 'details', 'browse', 'registry'] as const;
+/** `details` opens the in-page registry details; `report` opens the `apm mcp show` text report. */
+export const mcpActions = ['add', 'install', 'remove', 'reveal', 'details', 'refreshDetails', 'report', 'browse', 'registry'] as const;
 export type McpAction = typeof mcpActions[number];
 /** `project` is the selected workspace folder's root `apm.yml`; `global` is the user manifest (`~/.apm/apm.yml`). */
 export type McpScope = 'project' | 'global';
@@ -81,6 +83,20 @@ export interface McpConfig {
   /** Absent without a local workspace folder. */
   project?: McpServerGroup;
 }
+/** Registry details for one declared server, shown in the package browser's MCP servers page. */
+export interface McpDetailView {
+  scope: McpScope;
+  projectKey?: string;
+  name: string;
+  /** The pinned version requested, or absent for the latest. */
+  version?: string;
+  registry?: McpRegistry;
+  server?: McpServerDetail;
+  readmeHtml?: string;
+  loading: boolean;
+  error?: string;
+  fetchedAt?: string;
+}
 export interface State {
   mode: Mode;
   gallery?: boolean;
@@ -105,6 +121,7 @@ export interface State {
   marketplaces: Marketplace[];
   marketplaceConfig?: MarketplaceConfig;
   mcpConfig?: McpConfig;
+  mcpDetail?: McpDetailView;
   commands: CommandDescriptor[];
   availableCommands: string[];
   result?: string;
@@ -178,7 +195,7 @@ export function parseMessage(value: unknown): Message {
     (value.scope === undefined || value.scope === 'project' || value.scope === 'global') &&
     (value.projectKey === undefined || typeof value.projectKey === 'string') &&
     (value.name === undefined || (typeof value.name === 'string' && value.name.length <= 256 && !value.name.startsWith('-') && /^\S+$/.test(value.name) && !hasControlCharacters(value.name)))) {
-    const targeted = value.action === 'remove' || value.action === 'reveal' || value.action === 'details';
+    const targeted = ['remove', 'reveal', 'details', 'refreshDetails', 'report'].includes(value.action as string);
     if (targeted && (value.scope === undefined || value.name === undefined)) throw new Error('Invalid MCP server request.');
     if (value.scope === 'project' && !value.projectKey) throw new Error('Invalid MCP server project.');
     return { type: 'mcp', action: value.action as McpAction,

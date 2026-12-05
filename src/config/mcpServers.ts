@@ -75,6 +75,20 @@ export function declaredMcpServers(source: string): McpServerRow[] {
   return rows;
 }
 
+/** The unredacted `registry` and pinned `version` of a declared server; for host-side registry lookups only. */
+export function declaredMcpRegistryReference(source: string, name: string): { registry?: string | false; version?: string } | undefined {
+  const document = load(source);
+  const location = find(document, name);
+  if (!location) return undefined;
+  const manifest: unknown = document.toJS();
+  const section = record(manifest) ? manifest[location.section] : undefined;
+  const entries = record(section) && Array.isArray(section.mcp) ? section.mcp : [];
+  const entry: unknown = entries[location.index];
+  if (!record(entry)) return {};
+  const registry = entry.registry === false ? false : text(entry.registry), version = text(entry.version);
+  return { ...(registry !== undefined ? { registry } : {}), ...(version ? { version } : {}) };
+}
+
 interface Locked {
   servers: string[];
   targets: Map<string, string[]>;

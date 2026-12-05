@@ -2,18 +2,19 @@ import * as vscode from 'vscode';
 import { homedir, platform } from 'node:os';
 import { dirname, isAbsolute, join, relative, sep } from 'node:path';
 import { parseDocument } from 'yaml';
-import { ApmClient, ApmError } from './apm/client';
+import { ApmClient, ApmError, resolveApmHome } from './apm/client';
 import { record, type VariablePrompt } from './apm/adapters';
 import { descriptors, buildCommandArguments, requiresTerminal } from './apm/commands';
 import type { ExecutionResult, Marketplace, PackageItem, Probe, Scope } from './apm/types';
-import type { DependencyTreeView, McpConfig, McpServerGroup, Message, Mode, PackageSection, State } from './protocol';
+import type { DependencyTreeView, McpConfig, McpDetailView, McpScope, McpServerGroup, Message, Mode, PackageSection, State } from './protocol';
 import { inScope, isSameScope, parseMessage, scopeKey, scopeLabel } from './protocol';
 import { SettingsSync } from './config/sync';
 import { describeMarketplaces } from './config/marketplaceRows';
 import { catalogDiagnosis, catalogReport } from './apm/catalogDiagnostics';
 import { MarketplaceManager } from './marketplaceManager';
 import { McpManager } from './mcpManager';
-import { describeMcpServers } from './config/mcpServers';
+import { declaredMcpRegistryReference, describeMcpServers } from './config/mcpServers';
+import { fetchMcpServer, mcpRegistryCommandEnvironment, needsMcpRegistryConfig, readConfiguredMcpRegistry, resolveMcpRegistry, type McpServerDetail } from './apm/mcpRegistry';
 import { webviewHtml } from './views/html';
 import { filterTokens, withStatus, withToken, type Ordering } from './webview/filter';
 import { renderMarkdown } from './views/markdown';
@@ -124,6 +125,10 @@ class ApmExtension implements vscode.Disposable {
   private readonly commandTasks = new Map<PanelContext, { execution?: vscode.TaskExecution; cancelled: boolean }>();
   private readonly nativeOperations = new Set<PanelContext>();
   private readonly results = new Map<string, string>();
+  /** Anonymous registry responses keyed by registry, name, and version; explicit refresh bypasses them. */
+  private readonly mcpDetailCache = new Map<string, { at: number; server: McpServerDetail }>();
+  private readonly mcpRegistryFetch: typeof fetch = (input, init) => fetch(input, init);
+  private readonly readMcpManifest = (path: string) => readProjectManifest(path);
   private resultId = 0;
   private refreshNotices = new Set<string>();
   private readonly readmeNotices = new Set<string>();
@@ -169,7 +174,8 @@ class ApmExtension implements vscode.Disposable {
       execute: (scope, title, args) => this.executeMutation(scope, title, args),
       restore: scope => this.restoreDependencies(false, scope),
       showResult: (title, content) => this.showTextResult(title, content),
-      details: (scope, name) => this.showInspectionReport(scope, `MCP server details: ${name} — ${scope.label}`, ['mcp', 'show', name], {
+      report: (scope, name, registry) => this.showInspectionReport(scope, `MCP server details: ${name} — ${scope.label}`, ['mcp', 'show', name], {
+        ...(registry ? { environment: mcpRegistryCommandEnvironment(registry) } : {}),
         emptyMessage: 'APM returned an empty MCP registry report. Review APM Output.'
       }),
       browse: () => this.discoverMcpServers(),
@@ -199,6 +205,8 @@ class ApmExtension implements vscode.Disposable {
         for (const entry of this.panels.values()) {
           if (entry.mode !== 'details' && !entry.gallery) continue;
           if (typeof entry.extra.details?.readme === 'string') this.setReadme(entry, entry.extra.details.readme);
+          const mcpDetail = entry.extra.mcpDetail;
+          if (mcpDetail?.server?.readme) entry.extra.mcpDetail = { ...mcpDetail, readmeHtml: this.renderReadme(entry, mcpDetail.server.readme) };
           if (entry.webview) entry.webview.html = webviewHtml(entry.webview, this.context.extensionUri, this.allowRemoteImages());
         }
       }
@@ -266,13 +274,15 @@ class ApmExtension implements vscode.Disposable {
     return context?.scope ?? this.state.scopes.find(s => scopeKey(s) === this.state.scopeKey)!;
   }
   /** `pass` must be supplied only for read-only refresh commands. */
-  private client(scope = this.scope(), signal?: AbortSignal, pass?: AccessPass): ApmClient {
+  private client(scope = this.scope(), signal?: AbortSignal, pass?: AccessPass, environmentOverride?: Record<string, string>): ApmClient {
     const resource = scope.kind === 'workspace' ? vscode.Uri.file(scope.path) : undefined;
     return new ApmClient({
       executable: vscode.workspace.getConfiguration('apm', resource).get<string>('executablePath', 'apm'),
       cwd: scope.kind === 'global' ? homedir() : scope.path,
       signal,
-      environment: (args, cwd, cancellation) => this.commandEnvironment(args, cwd, cancellation, pass, scope),
+      environment: async (args, cwd, cancellation) => ({
+        ...await this.commandEnvironment(args, cwd, cancellation, pass, scope), ...environmentOverride
+      }),
       fetcher: (input, init) => this.authentication.fetch(input, { ...init,
         signal: signal && init?.signal ? AbortSignal.any([signal, init.signal]) : signal ?? init?.signal }),
       repositoryHosts: () => this.authentication.hosts(),
@@ -1195,8 +1205,9 @@ class ApmExtension implements vscode.Disposable {
   private async showInspectionReport(scope: Scope, title: string, args: string[], options: {
     emptyMessage: string;
     validate?: (output: string) => void;
+    environment?: Record<string, string>;
   }) {
-    const result = await this.executeInspection(scope, title, args);
+    const result = await this.executeInspection(scope, title, args, options.environment);
     if (!result) return;
     const output = inspectionOutput(result);
     if (result.exitCode === 0 && !output) throw new Error(options.emptyMessage);
@@ -1280,7 +1291,7 @@ class ApmExtension implements vscode.Disposable {
     if (!output) throw new Error('APM returned an empty policy report. Review APM Output.');
     await this.showTextResult(title, output);
   }
-  private async executeInspection(scope: Scope, title: string, args: string[]) {
+  private async executeInspection(scope: Scope, title: string, args: string[], environment?: Record<string, string>) {
     this.requireTrust();
     const capturedScope = { ...scope };
     const controller = new AbortController();
@@ -1293,7 +1304,7 @@ class ApmExtension implements vscode.Disposable {
       }, async (_progress, cancellation) => {
         const subscription = cancellation.onCancellationRequested(() => controller.abort());
         try {
-          return await this.client(capturedScope, controller.signal).execute(args, {
+          return await this.client(capturedScope, controller.signal, undefined, environment).execute(args, {
             signal: controller.signal, timeoutMs: 5 * 60_000
           });
         } finally { subscription.dispose(); }
@@ -1789,8 +1800,11 @@ class ApmExtension implements vscode.Disposable {
     }
   }
   private setReadme(entry: PanelContext, text: string) {
+    entry.extra.readmeHtml = this.renderReadme(entry, text);
+  }
+  /** Sanitizes README Markdown, records blocked images for the page, and explains blocking once per session. */
+  private renderReadme(entry: PanelContext, text: string): string {
     const rendered = renderMarkdown(text, this.allowRemoteImages());
-    entry.extra.readmeHtml = rendered.html;
     entry.extra.readmeImagesBlocked = rendered.blockedImages;
     if (rendered.blockedImages.https && !this.readmeNotices.has('https')) {
       this.readmeNotices.add('https');
@@ -1802,6 +1816,64 @@ class ApmExtension implements vscode.Disposable {
       this.readmeNotices.add('insecure');
       void vscode.window.showWarningMessage('README images with insecure HTTP or protocol-relative URLs are blocked.');
     }
+    return rendered.html;
+  }
+  /** Shows anonymous MCP registry details for a declared server in the package browser, as APM would resolve it. */
+  private async showMcpDetails(context: PanelContext, scope: McpScope, name: string, projectKey: string | undefined, refresh: boolean) {
+    this.requireTrust();
+    const target = scope === 'global' ? this.globalScope() : this.marketplaceProject();
+    if (!target) throw new Error('Open a local workspace folder to view project MCP servers.');
+    this.invalidateDetails(context);
+    const request = context.detailsRequest!, controller = context.detailsController = new AbortController();
+    let view: McpDetailView = { scope, ...(projectKey ? { projectKey } : {}), name, loading: true };
+    context.extra = { ...context.extra, mcpDetail: view, readmeImagesBlocked: undefined };
+    this.send(context);
+    let result: McpDetailView = { ...view, loading: false };
+    const env = { ...process.env };
+    try {
+      const manifest = await this.readMcpManifest(target.path);
+      if (request !== context.detailsRequest) return;
+      const reference = manifest === undefined ? undefined : declaredMcpRegistryReference(manifest, name);
+      if (!reference) throw new Error(`${scope === 'global' ? 'Your user manifest' : `${target.label}/apm.yml`} no longer declares MCP server "${name}". Refresh and retry.`);
+      if (reference.registry === false) throw new Error(`MCP server "${name}" is self-defined (registry: false), so the registry has no details for it.`);
+      view = { ...view, ...(reference.version ? { version: reference.version } : {}) };
+      result = { ...view, loading: false };
+      context.extra.mcpDetail = { ...view, loading: true };
+      this.send(context);
+      const configValue = needsMcpRegistryConfig(reference.registry, env)
+        ? await readConfiguredMcpRegistry(resolveApmHome(homedir(), scope === 'global' ? homedir() : target.path, env.APM_HOME, 'MCP registry details'))
+        : undefined;
+      if (request !== context.detailsRequest) return;
+      const registry = resolveMcpRegistry({ explicit: reference.registry, env, configValue });
+      result = { ...result, registry };
+      const key = JSON.stringify([registry.url, name, reference.version ?? '']);
+      let cached = refresh ? undefined : this.mcpDetailCache.get(key);
+      if (cached && Date.now() - cached.at > 5 * 60_000) cached = undefined;
+      if (!cached) {
+        cached = { at: Date.now(), server: await fetchMcpServer(name, reference.version, registry, this.mcpRegistryFetch, controller.signal) };
+        this.mcpDetailCache.set(key, cached);
+      }
+      if (request !== context.detailsRequest) return;
+      result = { ...result, server: cached.server, fetchedAt: new Date(cached.at).toISOString(),
+        ...(cached.server.readme ? { readmeHtml: this.renderReadme(context, cached.server.readme) } : {}) };
+    } catch (error) {
+      if (request !== context.detailsRequest) return;
+      const message = redact(error instanceof Error ? error.name === 'TimeoutError' ? 'The MCP registry did not respond in time.' : error.message : String(error));
+      this.output.appendLine(`\nMCP registry details for ${name}: ${message}`);
+      result = { ...result, error: message };
+    } finally {
+      if (request === context.detailsRequest) {
+        context.detailsController = undefined;
+        context.extra.mcpDetail = result;
+        this.send(context);
+      }
+    }
+  }
+  private closeMcpDetails(context: PanelContext) {
+    this.invalidateDetails(context);
+    context.detailsController = undefined;
+    context.extra = { ...context.extra, mcpDetail: undefined, readmeImagesBlocked: undefined };
+    this.send(context);
   }
   private async handle(message: Message, context: PanelContext) {
     if (message.type !== 'ready' && message.type !== 'filters') context.extra.error = undefined;
@@ -1874,12 +1946,23 @@ class ApmExtension implements vscode.Disposable {
         break;
       }
       case 'details': await this.openDetails(message.id, message.scopeKey, context.gallery ? context : undefined); break;
-      case 'back': this.showPackageList(context); break;
+      case 'back': if (context.extra.mcpDetail) this.closeMcpDetails(context); else this.showPackageList(context); break;
       case 'install': await this.installPackage(message.scopeKey ? await this.installDestination(message.scopeKey) : { ...this.scope(context) }, false, !!message.scopeKey); break;
       case 'updateAll': await this.updateAll(context, message.scopeKey); break;
       case 'marketplaces': await this.openPackageBrowser('marketplaces'); break;
       case 'mcpServers': await this.openPackageBrowser('mcp'); break;
-      case 'mcp': this.assertManagementProject(message.projectKey); await this.mcpManager.run(message.action, message.scope, message.name); break;
+      case 'mcp': {
+        this.assertManagementProject(message.projectKey);
+        if (context.gallery && message.scope && message.name && (message.action === 'details' || message.action === 'refreshDetails')) {
+          await this.showMcpDetails(context, message.scope, message.name, message.projectKey, message.action === 'refreshDetails');
+          break;
+        }
+        const detail = context.extra.mcpDetail;
+        const registry = message.action === 'add' && detail && detail.name === message.name && detail.registry?.source === 'explicit' ? detail.registry.url
+          : message.action === 'report' && detail?.name === message.name ? detail?.registry?.url : undefined;
+        await this.mcpManager.run(message.action, message.scope, message.name, registry);
+        break;
+      }
       case 'marketplace': this.assertManagementProject(message.projectKey); await this.marketplaceManager.run(message.action, message.scope, message.name); break;
       case 'setup': await this.setup(); break;
       case 'output': this.output.show(); break;

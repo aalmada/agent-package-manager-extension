@@ -21,7 +21,7 @@ export interface McpHost {
   restore(scope: Scope): Promise<void>;
   showResult(title: string, text: string): Promise<void>;
   /** Explicit registry lookup (`apm mcp show`) opened as a read-only report. */
-  details(scope: Scope, name: string): Promise<void>;
+  report(scope: Scope, name: string, registry?: string): Promise<void>;
   /** Explicit registry list/search queries. */
   browse(): Promise<void>;
   serialize(operation: () => Promise<void>): Promise<void>;
@@ -50,14 +50,15 @@ function capturedResult(error: unknown): ExecutionResult | undefined {
 export class McpManager {
   constructor(private readonly host: McpHost) {}
 
-  async run(action: McpAction, scope?: McpScope, name?: string) {
+  /** `registry` applies to `add` with a preset `name`: the custom registry that resolves it. */
+  async run(action: McpAction, scope?: McpScope, name?: string, registry?: string) {
     if (!vscode.workspace.isTrusted) throw new Error('Trust this workspace before managing MCP servers.');
     switch (action) {
-      case 'add': await this.add(scope); break;
+      case 'add': await this.add(scope, name === undefined ? undefined : { name, ...(registry ? { registry } : {}) }); break;
       case 'install': await this.host.restore({ ...this.scope(scope) }); break;
       case 'remove': await this.remove(this.scope(scope), this.required(name)); break;
       case 'reveal': await this.reveal(this.scope(scope), this.required(name)); break;
-      case 'details': await this.host.details(this.scope(scope), this.required(name)); break;
+      case 'details': case 'refreshDetails': case 'report': await this.host.report(this.scope(scope), this.required(name), registry); break;
       case 'browse': await this.host.browse(); break;
       case 'registry': await vscode.commands.executeCommand('workbench.action.openSettings', 'apm.config.mcpRegistryUrl'); break;
     }
@@ -89,7 +90,7 @@ export class McpManager {
     return text;
   }
 
-  private async destination(requested?: McpScope): Promise<Scope | undefined> {
+  private async destination(requested?: McpScope, server?: string): Promise<Scope | undefined> {
     if (requested) return this.scope(requested);
     const selected = this.host.project();
     const ordered = [...(selected ? [selected] : []), ...this.host.workspaces().filter(scope => scope.path !== selected?.path)];
@@ -98,22 +99,24 @@ export class McpManager {
     const choice = await vscode.window.showQuickPick([
       ...initialized.map(scope => ({ label: `Project: ${scope.label}`, description: `${scope.label}/apm.yml`, detail: 'Shared with everyone who uses this project.', scope })),
       { label: 'Global (user)', description: '~/.apm/apm.yml', detail: 'Configured for your agents in every project on this computer.', scope: this.host.global() }
-    ], { title: 'Add MCP server', placeHolder: 'Where should this MCP server be declared?' });
+    ], { title: server ? `Add MCP server ${server}` : 'Add MCP server', placeHolder: 'Where should this MCP server be declared?' });
     return choice ? { ...choice.scope } : undefined;
   }
 
-  private async add(requested?: McpScope) {
-    const scope = await this.destination(requested);
+  private async add(requested?: McpScope, preset?: { name: string; registry?: string }) {
+    const invalid = preset && validateServerName(preset.name);
+    if (invalid) throw new Error(invalid);
+    const scope = await this.destination(requested, preset?.name);
     if (!scope) return;
     const where = this.where(scope);
-    const kind = await vscode.window.showQuickPick<vscode.QuickPickItem & { server: Kind }>([
+    const kind = preset ? { server: 'registry' as const } : await vscode.window.showQuickPick<vscode.QuickPickItem & { server: Kind }>([
       { label: 'From the MCP registry', description: 'Network', detail: 'Install a server by its exact registry name.', server: 'registry' },
       { label: 'Local command (stdio)', detail: 'Start a server process on this computer, for example with npx or uvx.', server: 'stdio' },
       { label: 'Remote server (HTTP)', detail: 'Connect to a server URL.', server: 'remote' }
     ], { title: `Add MCP server to ${where}`, placeHolder: 'Choose the kind of server' });
     if (!kind) return;
-    const step = (index: number) => `Add MCP server to ${where} (${index}/${kind.server === 'remote' ? 3 : 2})`;
-    const name = await vscode.window.showInputBox({
+    const step = (index: number) => `Add MCP server to ${where} (${preset ? 1 : index}/${preset ? 1 : kind.server === 'remote' ? 3 : 2})`;
+    const name = preset?.name ?? await vscode.window.showInputBox({
       title: step(1), ignoreFocusOut: true,
       prompt: kind.server === 'registry' ? 'Exact MCP registry name. Use Browse registry to find it.' : 'Server name used in agent configurations',
       placeHolder: kind.server === 'registry' ? 'io.github.github/github-mcp-server' : 'fetch',
@@ -130,6 +133,7 @@ export class McpManager {
       const error = registryVersionError(version);
       if (error) throw new Error(error);
       if (version.trim()) args.push('--mcp-version', version.trim());
+      if (preset?.registry) args.push('--registry', preset.registry);
       if (scope.kind === 'global') args.push('--global');
     } else if (kind.server === 'stdio') {
       const line = await serverInput('Command that starts the server. APM saves it in apm.yml; do not include secrets.',

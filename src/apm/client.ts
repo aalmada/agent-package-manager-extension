@@ -21,6 +21,15 @@ function appendPathComponent(path: string, component: string): string {
   return component ? `${path}${path.endsWith(sep) ? '' : sep}${component}` : path;
 }
 
+/** Resolves APM's home directory as the CLI does: `~`, `~/path`, absolute, or relative to `cwd`. */
+export function resolveApmHome(home: string, cwd: string, configured: string | undefined, purpose: string): string {
+  if (configured === '~') return home;
+  if (configured?.startsWith('~/') || (process.platform === 'win32' && configured?.startsWith('~\\'))) return appendPathComponent(home, configured.slice(2));
+  if (configured?.startsWith('~')) throw new ApmError(`Cannot resolve ~user in APM_HOME for ${purpose}. Use an absolute path.`);
+  if (configured) return isAbsolute(configured) ? configured : appendPathComponent(cwd, configured);
+  return join(home, '.apm');
+}
+
 export class ApmClient {
   readonly home: string;
   constructor(private readonly config: { executable: string; cwd: string; home?: string; signal?: AbortSignal; onOutput?: (text: string) => void;
@@ -185,14 +194,7 @@ export class ApmClient {
   /** Reads the registry used by an explicit CLI command, including APM_HOME overrides. */
   async getCommandMarketplaces(args: readonly string[]): Promise<Marketplace[]> {
     const environment = await this.config.environment?.(args, this.config.cwd, this.config.signal) ?? {};
-    const configured = environment.APM_HOME ?? process.env.APM_HOME;
-    let apmHome = join(this.home, '.apm');
-    if (configured === '~') apmHome = this.home;
-    else if (configured?.startsWith('~/') || (process.platform === 'win32' && configured?.startsWith('~\\'))) {
-      apmHome = appendPathComponent(this.home, configured.slice(2));
-    } else if (configured?.startsWith('~')) {
-      throw new ApmError('Cannot resolve ~user in APM_HOME for marketplace reports. Use an absolute path.');
-    } else if (configured) apmHome = isAbsolute(configured) ? configured : appendPathComponent(this.config.cwd, configured);
+    const apmHome = resolveApmHome(this.home, this.config.cwd, environment.APM_HOME ?? process.env.APM_HOME, 'marketplace reports');
     return readMarketplaces(this.home, apmHome);
   }
   async getCatalog(marketplaces: Marketplace[], options: { cachedOnly?: boolean } = {}): Promise<{ items: PackageItem[]; errors: string[] }> {

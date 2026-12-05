@@ -74,13 +74,26 @@ Each row offers icon buttons. Hover over or focus a button to see its tooltip.
 
 | Action | Available for | What it does |
 | --- | --- | --- |
-| **Registry details** | Registry servers | Runs `apm mcp show <name>` and opens the report. Uses the network. |
+| **Registry details** | Servers from the default or a custom registry | Opens the server's [registry details](#registry-details) in place. Uses the network. |
 | **Show in apm.yml** | Declared servers | Opens `apm.yml` at the server entry. |
 | **Remove** | Declared servers | After confirmation, removes the entry from `apm.yml`, keeping comments and other fields, then runs `apm install` (or `apm install --global`) so APM removes the server from your agent configurations, and opens the APM output in a read-only document. The install may also install other declared dependencies and execute trusted lifecycle scripts. |
 
 When a group has an `apm.yml`, its heading shows **Install declared servers**, even if no servers remain. Use it after adding, removing, or editing a server in `apm.yml`, including changes to its command, URL, or settings. After confirmation, it runs a [normal dependency restore](managing-packages.md#restore-declared-dependencies) so your agent configurations match `apm.yml`, then opens the APM output in a read-only document. This also installs other declared dependencies and may run trusted lifecycle scripts.
 
 Servers from a dependency are managed by that package; remove or update the package instead. If `apm.yml` has unsaved changes, save or revert it before removing a server.
+
+### Registry details
+
+**Registry details** replaces the list with a page for that server. It shows:
+
+- Where the server is declared, whether it is installed, which package requires it, the names of its settings (never their values), and which registry answered.
+- The registry's title, description, status, and version. A warning appears when the registry marks the server deprecated or deleted, or when `apm.yml` pins a version that is not the latest.
+- Remote endpoints and packages, with the names of the headers, environment variables, and arguments each needs and whether they are required or secret.
+- The README and links to the repository and website, when the registry provides them.
+
+The page reads the registry the same way APM does: a `registry:` URL on the server in `apm.yml` comes first, then `MCP_REGISTRY_URL`, then [`apm.config.mcpRegistryUrl`](#use-a-private-registry), then the public registry. It respects `PROXY_REGISTRY_ONLY`, sends no credentials, and requires a registry that implements the `/v0.1` API. Results are reused for five minutes; choose **Refresh details** to fetch them again. Errors appear on the page and in the APM output.
+
+From the page you can choose **Add to…** to add the same server to another destination, **Show in apm.yml**, **Remove**, or **Open APM report** to run `apm mcp show` and open its report. Choose **Back to MCP servers** (the arrow button) or another section to return to the list. Self-defined servers (`registry: false`) have no registry details.
 
 ## Discover MCP servers
 
