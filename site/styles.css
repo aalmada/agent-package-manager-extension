@@ -85,6 +85,7 @@ code { font-family: "SFMono-Regular", Consolas, monospace; font-size: .87em; }
 .showcase { overflow: hidden; border-radius: .8rem; border: 1px solid var(--border); background: #1e1e1e; }
 .showcase-image { width: 100%; aspect-ratio: 2; object-fit: cover; object-position: top; }
 .mcp-image { object-fit: contain; background: #181818; }
+.showcase-panel:focus-visible { outline: 3px solid var(--accent); outline-offset: -4px; }
 .showcase-caption { display: flex; align-items: center; justify-content: space-between; gap: 2rem; border-top: 1px solid var(--border); padding: 1.5rem 2rem; background: var(--surface); }
 .showcase-caption h3 { font-size: 1.1rem; letter-spacing: -.02em; }
 .showcase-caption p { margin-top: .45rem; font-size: .9rem; color: var(--muted); }

@@ -71,6 +71,7 @@ test('showcase supports click, arrow wraparound, Home, End, and focusable panels
   await expect(page.getByRole('tabpanel')).toHaveAccessibleName('Discover MCP servers');
   await page.keyboard.press('Tab');
   await expect(page.getByRole('tabpanel')).toBeFocused();
+  await expect(page.getByRole('tabpanel')).toHaveCSS('outline-offset', '-4px');
   await expect(page.getByRole('tab', { selected: true })).toHaveCount(1);
 });
 
