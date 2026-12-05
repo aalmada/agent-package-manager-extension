@@ -60,7 +60,7 @@ Below the name, a row can show the command or URL, the agents it is configured f
 
 Leave the registry version empty to use APM's latest version. Global servers add `--global`. The result opens in a read-only document. Only add servers you trust: a local command runs on your computer whenever an agent starts it. Do not put secrets in commands or URLs; APM saves them in `apm.yml`. To limit accidental exposure, the confirmation, APM Output, and server rows show local commands with option values masked (for example `--port [redacted]`), except after flags such as `-y` that take no value.
 
-If an MCP server needs a value such as an API key, VS Code asks for it in a hidden input box. Values already set as environment variables are used without asking. See [MCP server values](managing-packages.md#mcp-server-values).
+If an MCP server needs a value such as an API key, your editor asks for it in a hidden input box. Values already set as environment variables are used without asking. See [MCP server values](managing-packages.md#mcp-server-values).
 
 ### Environment references in APM 0.39.4
 

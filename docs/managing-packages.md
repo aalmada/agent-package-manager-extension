@@ -110,7 +110,7 @@ While an action runs, the package page shows progress and a **Cancel** button. W
 
 ## MCP server values
 
-If a package configures an MCP server that needs a value, such as an API key, VS Code asks for it in an input box. Answers are hidden as you type, and verbatim echoes are redacted from captured output. Values already set as environment variables are used without asking.
+If a package configures an MCP server that needs a value, such as an API key, your editor asks for it in an input box. Answers are hidden as you type, and verbatim echoes are redacted from captured output. Values already set as environment variables are used without asking.
 
 For Gemini and Codex with APM 0.39.4, make referenced variables available when starting the harness. See [Environment references](mcp-servers.md#environment-references-in-apm-0394).
 

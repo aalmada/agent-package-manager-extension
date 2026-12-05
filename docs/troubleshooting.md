@@ -30,7 +30,7 @@ The view shows **APM CLI is not available** when the configured executable canno
 
 1. Choose **Show Output** to see what the extension tried.
 2. Install the CLI with **Install APM CLI** or **APM: Install or Upgrade CLI**, or set `apm.executablePath` to the executable's full path. See [Set up the APM CLI](getting-started.md#set-up-the-apm-cli).
-3. If you installed APM outside VS Code, choose **Refresh** in the view.
+3. If you installed the APM CLI separately from the extension, choose **Refresh** in the view.
 
 For Remote Development, install APM on the remote host, not on your local machine.
 

@@ -28,7 +28,7 @@ The top-right toolbar of the view has:
 
 ## Package browser window
 
-When the side bar is too small to scan many packages, select **Open Package Browser** in the view toolbar, or run **APM: Open Package Browser** from the Command Palette. The browser opens as a large modal window over the editor, similar to VS Code's customization windows; use its title bar to maximize or close it, or press `Escape` to close it.
+When the side bar is too small to scan many packages, select **Open Package Browser** in the view toolbar, or run **APM: Open Package Browser** from the Command Palette. The browser opens as a large modal window over the editor, similar to the editor's customization windows; use its title bar to maximize or close it, or press `Escape` to close it.
 
 ![The package browser window with page navigation and Order by, Scope, and Marketplace radio groups on the left, and packages in two columns](images/package-browser-window.png)
 
@@ -43,7 +43,7 @@ When the side bar is too small to scan many packages, select **Open Package Brow
 
 The filter panel scrolls independently of the package list. At narrow widths, it moves above the list and remains scrollable.
 
-Running the command again shows the open window instead of opening another one. When `workbench.editor.useModal` is `off`, or your VS Code version does not support modal editors, the browser opens in an editor tab instead.
+Running the command again shows the open window instead of opening another one. When `workbench.editor.useModal` is `off`, or the host editor does not support modal editors, the browser opens in an editor tab instead.
 
 ## Search and filters
 
@@ -106,7 +106,7 @@ The **APM** Activity Bar icon shows a badge with the number of global and worksp
 - Both the view and package browser window show results progressively: cached catalog entries appear before network refreshes, each marketplace and installation scope appears when ready, and update results arrive independently per scope. Empty lists show a loading message until their data is ready.
 - Automatic refreshes reload installed packages locally but reuse remote marketplace and update checks for five minutes, including failed checks. This reduces API rate-limit pressure.
 - **Refresh** checks immediately. Changing accounts clears cached remote results, and installing, updating, or uninstalling forces a fresh update check for that scope.
-- Refresh progress appears as VS Code's native view progress indicator. Repeated refresh warnings are shown once until they change or clear.
+- Refresh progress appears as the editor's native view progress indicator. Repeated refresh warnings are shown once until they change or clear.
 
 Catalog installation badges appear as soon as installed packages are loaded, without waiting for other marketplaces or scopes. Comparing installed and freshly loaded catalog versions supplies the initial update status; APM's `apm outdated` check then refines it during the same refresh. Update checks wait for marketplace refreshes to finish to avoid reading APM's cache while it is being written.
 

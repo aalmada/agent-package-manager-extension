@@ -28,14 +28,14 @@ The extension's settings select the APM CLI, control a few extension behaviors, 
 
 ## Synchronization with APM
 
-The `apm.config.*` settings mirror APM's own configuration, so changes made in VS Code or with the CLI stay in step:
+The `apm.config.*` settings mirror APM's own configuration, so changes made in the editor or with the CLI stay in step:
 
 - **CLI configuration:** changing a setting runs `apm config set` (or `apm config unset` when cleared). Changes to APM's `config.json` are imported into the settings.
-- **First synchronization:** a value you set explicitly in VS Code wins; otherwise the CLI's value is imported.
+- **First synchronization:** a value you set explicitly in the editor wins; otherwise the CLI's value is imported.
 
 Synchronization runs only in a trusted workspace. If APM cannot apply a value, an error notification explains why. Imported values that equal the default are removed from `settings.json` rather than written explicitly.
 
-Other APM configuration keys have no VS Code setting; configure them with the APM CLI.
+Other APM configuration keys have no editor setting; configure them with the APM CLI.
 
 ## Preferences stored elsewhere
 
