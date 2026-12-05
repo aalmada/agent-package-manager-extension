@@ -11,6 +11,7 @@ import {
   splitDeclaredMarketplaceRef, validateDeclaredRef, validateDeclaredSource, validateMarketplaceName, type DeclaredMarketplace
 } from './config/projectMarketplaces';
 import type { MarketplaceAction, MarketplaceScope } from './protocol';
+import { assertWorkspaceOpen } from './workspaceScope';
 
 const ADD_TIMEOUT = 5 * 60_000;
 
@@ -74,9 +75,7 @@ export class MarketplaceManager {
   }
   private project(): Scope { return this.requireProject(this.host.project()); }
   private assertProjectOpen(project: Scope) {
-    if (!vscode.workspace.workspaceFolders?.some(folder => folder.uri.scheme === 'file' && folder.uri.fsPath === project.path)) {
-      throw new Error('The original marketplace project is no longer open. Reopen it and retry.');
-    }
+    assertWorkspaceOpen(project, 'The original marketplace project is no longer open. Reopen it and retry.');
   }
   private async registered() { return this.host.client().getMarketplaces(); }
   private async registration(name: string) {

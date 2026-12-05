@@ -7,6 +7,7 @@ import {
   validateCommandLine, validateServerName, validateServerUrl
 } from './config/mcpServers';
 import type { McpAction, McpScope } from './protocol';
+import { assertWorkspaceOpen } from './workspaceScope';
 
 export interface McpHost {
   /** The workspace folder whose root apm.yml holds project servers. */
@@ -77,9 +78,7 @@ export class McpManager {
   }
   private where(scope: Scope) { return scope.kind === 'global' ? 'your user manifest (~/.apm/apm.yml)' : `${scope.label}/apm.yml`; }
   private assertOpen(scope: Scope) {
-    if (scope.kind === 'workspace' && !vscode.workspace.workspaceFolders?.some(folder => folder.uri.scheme === 'file' && folder.uri.fsPath === scope.path)) {
-      throw new Error('The original project is no longer open. Reopen it and retry.');
-    }
+    assertWorkspaceOpen(scope, 'The original project is no longer open. Reopen it and retry.');
   }
   private async manifest(scope: Scope) {
     this.assertOpen(scope);

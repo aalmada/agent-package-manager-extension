@@ -95,17 +95,19 @@ The page reads the registry the same way APM does: a `registry:` URL on the serv
 
 From the page you can choose **Add to…** to add the same server to another destination, **Show in apm.yml**, **Remove**, or **Open APM report** to run `apm mcp show` and open its report. Choose **Back to MCP servers** (the arrow button) or another section to return to the list. Self-defined servers (`registry: false`) have no registry details.
 
+You can also open this page from **APM: Discover MCP Servers** by choosing **Show MCP server details** and entering the exact registry name. This works even when the server is not declared in the selected manifest; in that case, **Add to…** remains available while local manifest actions are disabled.
+
 ## Discover MCP servers
 
 Choose **Browse MCP registry** in the **MCP servers** section, or run **APM: Discover MCP Servers** from the Command Palette or **More APM Actions**, then choose a query:
 
-| Query | Input | APM command |
+| Query | Input | Result |
 | --- | --- | --- |
-| **List MCP servers (registry/network)** | None | `apm mcp list` |
-| **Search MCP servers (registry/network)** | A keyword or phrase | `apm mcp search` |
-| **Show MCP server details (registry/network)** | The exact registry name | `apm mcp show` |
+| **List MCP servers (registry/network)** | None | Runs `apm mcp list` and opens its report. |
+| **Search MCP servers (registry/network)** | A keyword or phrase | Runs `apm mcp search` and opens its report. |
+| **Show MCP server details (registry/network)** | The exact registry name | Opens the in-page registry details. Choose **Open APM report** there to run `apm mcp show`. |
 
-Every query contacts the registry and runs only when you ask. Results open in read-only documents. A query that exits with a nonzero code still opens its report, together with a warning notification.
+Each query contacts the registry only when you ask. List and search results open in read-only documents; nonzero output is preserved with a warning notification. The details page uses an anonymous direct `/v0.1` request and follows the selected server's registry reference when it is declared, or APM's configured registry precedence otherwise.
 
 ## Use a private registry
 

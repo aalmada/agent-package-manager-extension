@@ -1748,16 +1748,104 @@ test('MCP registry discovery runs only the selected explicit query and preserves
 
   const shown = harness({
     picks: [2],
-    inputs: ['io.github.example/issues'],
-    output: () => ({ stdout: 'Description: Issue tracking server', stderr: '', exitCode: 0 })
+    inputs: ['io.github.example/issues']
   });
+  const opened: unknown[][] = [];
+  Reflect.set(shown.extension, 'openDiscoveredMcpDetails', async (...args: unknown[]) => { opened.push(args); });
   await shown.extension.discoverMcpServers();
-  assert.deepEqual(Array.from(shown.argv[0]), ['mcp', 'show', 'io.github.example/issues']);
-  assert.match(shown.previews[0].content, /Description: Issue tracking server/);
+  assert.equal(shown.argv.length, 0, 'Showing details no longer runs a text report');
+  assert.equal((opened[0][0] as Scope).kind, 'workspace');
+  assert.equal(opened[0][1], 'io.github.example/issues');
 
   const cancelled = harness({ picks: [2], inputs: [undefined] });
   await cancelled.extension.discoverMcpServers();
   assert.equal(cancelled.argv.length, 0);
+});
+
+test('MCP discovery opens the existing package browser and handles pending detail lookups', async () => {
+  const host = harness();
+  const scope = host.extension.state.scopes[0]!;
+  const messages: unknown[] = [], shown: unknown[][] = [];
+  const context = {
+    mode: 'details', gallery: true, extra: {},
+    panel: { reveal() {} }, webview: { postMessage: async (message: unknown) => { messages.push(message); return true; } }
+  };
+  host.extension.panels.set('gallery', context as never);
+  Reflect.set(host.extension, 'send', (target: { mode: string }) => { assert.equal(target.mode, 'gallery'); });
+  Reflect.set(host.extension, 'showMcpDetails', async (...args: unknown[]) => {
+    assert.equal((args[0] as { mode: string }).mode, 'gallery');
+    shown.push(args);
+  });
+  await Reflect.get(host.extension, 'openDiscoveredMcpDetails').call(host.extension, scope, 'remote');
+  assert.equal(JSON.stringify(messages), JSON.stringify([{ type: 'showSection', section: 'mcp' }]));
+  assert.deepEqual(shown[0].slice(1), ['project', 'remote', 'workspace:/project', false, true]);
+
+  const pendingMessages: unknown[] = [], pendingShown: unknown[][] = [];
+  const pendingContext = {
+    mode: 'gallery', gallery: true, extra: {},
+    pendingMcpDetails: { scope: 'project', projectKey: 'workspace:/project', name: 'unlisted' },
+    panel: { reveal() {} },
+    webview: { postMessage: async (message: unknown) => { pendingMessages.push(message); return true; } }
+  };
+  const panels = new Map<string, unknown>([['gallery', pendingContext]]);
+  Reflect.set(host.extension, 'panels', panels);
+  Reflect.set(host.extension, 'pendingGallerySection', 'mcp');
+  Reflect.set(host.extension, 'send', () => {});
+  Reflect.set(host.extension, 'refresh', async () => {});
+  Reflect.set(host.extension, 'showMcpDetails', async (...args: unknown[]) => { pendingShown.push(args); });
+  await Reflect.get(host.extension, 'openDiscoveredMcpDetails').call(host.extension, scope, 'newer');
+  assert.equal((pendingContext as { pendingMcpDetails?: unknown }).pendingMcpDetails, undefined, 'A newer lookup replaces the pending lookup before ready');
+  assert.deepEqual(pendingShown.map(args => args[2]), ['newer']);
+  await host.extension.handle({ type: 'ready' }, pendingContext as never);
+  assert.equal(JSON.stringify(pendingMessages), JSON.stringify([
+    { type: 'showSection', section: 'mcp' }, { type: 'showSection', section: 'mcp' }
+  ]));
+  assert.deepEqual(pendingShown.map(args => args[2]), ['newer'], 'Ready must not replay the older lookup');
+  assert.deepEqual(pendingShown[0].slice(1), ['project', 'newer', 'workspace:/project', false, true]);
+
+  const refreshed: unknown[][] = [];
+  Reflect.set(host.extension, 'showMcpDetails', async (...args: unknown[]) => { refreshed.push(args); });
+  await host.extension.handle({ type: 'mcp', action: 'refreshDetails', scope: 'project', name: 'unlisted', projectKey: 'workspace:/project' }, {
+    mode: 'gallery', gallery: true, extra: { mcpDetail: { scope: 'project', projectKey: 'workspace:/project', name: 'unlisted', lookup: true } }
+  } as never);
+  assert.deepEqual(refreshed[0].slice(1), ['project', 'unlisted', 'workspace:/project', true, true]);
+
+  let finishRefresh!: () => void;
+  const slowRefresh = new Promise<void>(resolve => { finishRefresh = resolve; });
+  Reflect.set(host.extension, 'refresh', () => slowRefresh);
+  const raceContext = {
+    mode: 'gallery', gallery: true, extra: {},
+    pendingMcpDetails: { scope: 'project', projectKey: 'workspace:/project', name: 'old' },
+    panel: { reveal() {} }, webview: { postMessage: async () => true }
+  };
+  panels.set('race', raceContext);
+  const raceShown: unknown[][] = [];
+  Reflect.set(host.extension, 'showMcpDetails', async (...args: unknown[]) => {
+    raceShown.push(args);
+    const target = args[0] as { pageGeneration?: number };
+    target.pageGeneration = (target.pageGeneration ?? 0) + 1;
+  });
+  const ready = host.extension.handle({ type: 'ready' }, raceContext as never);
+  assert.equal(raceContext.pendingMcpDetails, undefined, 'Consume pending details before awaiting refresh');
+  await Reflect.get(host.extension, 'openDiscoveredMcpDetails').call(host.extension, scope, 'newer');
+  finishRefresh();
+  await ready;
+  assert.deepEqual(raceShown.map(args => args[2]), ['newer'], 'Do not replace a newer lookup after refresh');
+
+  let finishDisposedRefresh!: () => void;
+  const disposedRefresh = new Promise<void>(resolve => { finishDisposedRefresh = resolve; });
+  Reflect.set(host.extension, 'refresh', () => disposedRefresh);
+  const disposedContext = {
+    mode: 'gallery', gallery: true, extra: {},
+    pendingMcpDetails: { scope: 'project', projectKey: 'workspace:/project', name: 'closed' },
+    panel: { reveal() {} }, webview: { postMessage: async () => true }
+  };
+  panels.set('disposed', disposedContext);
+  const disposedReady = host.extension.handle({ type: 'ready' }, disposedContext as never);
+  Reflect.get(host.extension, 'forgetPanel').call(host.extension, 'disposed', disposedContext);
+  finishDisposedRefresh();
+  await disposedReady;
+  assert.deepEqual(raceShown.map(args => args[2]), ['newer'], 'Do not start a pending lookup for a disposed browser');
 });
 
 test('MCP commands delegate to the manager and run mutations serialized with progress and refresh', async () => {
@@ -1821,6 +1909,10 @@ test('MCP registry details load in place anonymously, reuse a cache, and ignore 
     await host.extension.handle({ type: 'mcp', action: 'details', scope: 'project', name: 'local' }, context);
     assert.match((sent.at(-1) as { error: string }).error, /self-defined/);
     assert.equal(requests.length, 2);
+
+    await Reflect.get(host.extension, 'showMcpDetails').call(host.extension, context, 'project', 'unlisted', 'workspace:/project', false, true);
+    assert.equal((sent.at(-1) as { lookup?: boolean }).lookup, true);
+    assert.equal(requests.length, 3, 'Discovery can load a registry server that is not declared locally');
   } finally {
     for (const [key, value] of Object.entries(env)) if (value === undefined) delete process.env[key]; else process.env[key] = value;
     await rm(root, { recursive: true, force: true });
@@ -1890,6 +1982,15 @@ test('MCP details ignore stale manifest reads and keep manifest failures in the 
   const detail = (context as { extra: { mcpDetail: { loading: boolean; error?: string } } }).extra.mcpDetail;
   assert.equal(detail.loading, false);
   assert.match(detail.error!, /manifest read failed/);
+
+  const views: { lookup?: boolean; loading: boolean; error?: string }[] = [];
+  Reflect.set(host.extension, 'send', (target: { extra: { mcpDetail?: { lookup?: boolean; loading: boolean; error?: string } } }) => {
+    if (target.extra.mcpDetail) views.push(structuredClone(target.extra.mcpDetail));
+  });
+  await Reflect.get(host.extension, 'showMcpDetails').call(host.extension, context, 'project', 'unlisted', 'workspace:/project', false, true);
+  assert.equal(views[0].lookup, true, 'Keep lookup actions available from the initial loading state');
+  assert.equal(views.at(-1)?.lookup, true);
+  assert.match(views.at(-1)!.error!, /manifest read failed/);
 });
 
 test('MCP APM reports retain the registry selected by the details page', async () => {

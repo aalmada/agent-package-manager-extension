@@ -83,11 +83,13 @@ export interface McpConfig {
   /** Absent without a local workspace folder. */
   project?: McpServerGroup;
 }
-/** Registry details for one declared server, shown in the package browser's MCP servers page. */
+/** Registry details shown in the package browser's MCP servers page. */
 export interface McpDetailView {
   scope: McpScope;
   projectKey?: string;
   name: string;
+  /** Set when details were opened from registry discovery rather than a declared-server row. */
+  lookup?: boolean;
   /** The pinned version requested, or absent for the latest. */
   version?: string;
   registry?: McpRegistry;
