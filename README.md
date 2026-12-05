@@ -39,7 +39,7 @@ See [Commands](docs/commands.md) and [Settings](docs/settings.md) for the full l
 
 ## Get started
 
-In your editor's **Extensions** view, search for **APM - Agent Package Manager** and choose **Install**. If you have a VSIX package, choose **Extensions: Install from VSIX...** instead. For a guided tour, run **APM: Get Started** to open the walkthrough.
+In your editor's **Extensions** view, search for **APM - Agent Package Manager** and choose **Install**. If installing manually, download a VSIX from [GitHub Releases](https://github.com/aalmada/agent-package-manager-extension/releases) and choose **Extensions: Install from VSIX...**. For a guided tour, run **APM: Get Started** to open the walkthrough.
 
 1. Open a trusted workspace and select the **APM** icon in the Activity Bar.
 2. If the APM CLI is unavailable, choose **Install APM CLI**. To upgrade it, run **APM: Install or Upgrade CLI**; to use an existing executable, set `apm.executablePath`.

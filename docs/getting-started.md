@@ -4,13 +4,17 @@ This page takes you from installing the extension to installing your first APM p
 
 ## Requirements
 
-- **VS Code 1.96 or later**, on the desktop or through Remote Development (SSH, WSL, or dev containers). Browser-only VS Code and virtual workspaces are not supported because they cannot run the APM CLI.
+- **VS Code 1.96 or later**, or a compatible VS Code-based desktop editor, on the desktop or through Remote Development (SSH, WSL, or dev containers). Browser-only VS Code and virtual workspaces are not supported because they cannot run the APM CLI.
 - **The APM CLI** on the host where the extension runs. The extension does not bundle the CLI. It targets APM 0.39.2; see [APM version compatibility](troubleshooting.md#apm-version-compatibility).
 - **A trusted workspace.** The extension does not run APM or read package sources until the workspace is trusted. See [Workspace Trust](security-and-trust.md#workspace-trust).
 
 ## Install the extension
 
-1. Install [APM - Agent Package Manager](https://marketplace.visualstudio.com/items?itemName=antao-almada.apm-package-manager) from the Visual Studio Marketplace, or run **Extensions: Install from VSIX...** with a packaged build.
+1. In your editor's **Extensions** view, search for **APM - Agent Package Manager** and choose **Install**. The extension is published in two registries:
+   - [Visual Studio Marketplace](https://marketplace.visualstudio.com/items?itemName=antao-almada.apm-package-manager), used by VS Code.
+   - [Open VSX](https://open-vsx.org/extension/antao-almada/apm-package-manager), used by VS Code-based editors such as Cursor, Windsurf, Kiro, and Antigravity. Compatibility depends on the editor and its version.
+
+   If your editor can't reach either registry, download the `.vsix` file from [GitHub Releases](https://github.com/aalmada/agent-package-manager-extension/releases) and run **Extensions: Install from VSIX...**.
 2. If you previously installed a development VSIX with the identifier `apm-local.apm-package-manager`, uninstall it first. Otherwise you get duplicate views and commands.
 
 ## Walkthrough

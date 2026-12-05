@@ -61,7 +61,7 @@ Anonymous GitHub requests are rate-limited. The extension retries with accounts 
 
 ## Duplicate APM views or commands
 
-If you see two APM views or duplicate commands, uninstall the development VSIX with the identifier `apm-local.apm-package-manager` and keep the Marketplace version.
+If you see two APM views or duplicate commands, uninstall the development VSIX with the identifier `apm-local.apm-package-manager` and keep the version installed from the Visual Studio Marketplace, Open VSX, or [GitHub Releases](https://github.com/aalmada/agent-package-manager-extension/releases).
 
 ## The view shows no packages
 
@@ -72,4 +72,4 @@ If you see two APM views or duplicate commands, uninstall the development VSIX w
 
 ## Unsupported environments
 
-Browser-only VS Code (such as vscode.dev) and virtual workspaces are not supported, because they cannot run the APM CLI.
+Browser-only VS Code (such as vscode.dev), browser-only VS Code-based editors, and virtual workspaces are not supported because they cannot run the APM CLI.
