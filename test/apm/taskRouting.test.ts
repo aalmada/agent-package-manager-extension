@@ -1793,9 +1793,15 @@ test('MCP discovery opens the existing package browser and handles pending detai
   Reflect.set(host.extension, 'send', () => {});
   Reflect.set(host.extension, 'refresh', async () => {});
   Reflect.set(host.extension, 'showMcpDetails', async (...args: unknown[]) => { pendingShown.push(args); });
+  await Reflect.get(host.extension, 'openDiscoveredMcpDetails').call(host.extension, scope, 'newer');
+  assert.equal((pendingContext as { pendingMcpDetails?: unknown }).pendingMcpDetails, undefined, 'A newer lookup replaces the pending lookup before ready');
+  assert.deepEqual(pendingShown.map(args => args[2]), ['newer']);
   await host.extension.handle({ type: 'ready' }, pendingContext as never);
-  assert.equal(JSON.stringify(pendingMessages), JSON.stringify([{ type: 'showSection', section: 'mcp' }]));
-  assert.deepEqual(pendingShown[0].slice(1), ['project', 'unlisted', 'workspace:/project', false, true]);
+  assert.equal(JSON.stringify(pendingMessages), JSON.stringify([
+    { type: 'showSection', section: 'mcp' }, { type: 'showSection', section: 'mcp' }
+  ]));
+  assert.deepEqual(pendingShown.map(args => args[2]), ['newer'], 'Ready must not replay the older lookup');
+  assert.deepEqual(pendingShown[0].slice(1), ['project', 'newer', 'workspace:/project', false, true]);
 
   const refreshed: unknown[][] = [];
   Reflect.set(host.extension, 'showMcpDetails', async (...args: unknown[]) => { refreshed.push(args); });

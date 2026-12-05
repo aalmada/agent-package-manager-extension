@@ -1836,6 +1836,7 @@ class ApmExtension implements vscode.Disposable {
     this.assertManagementProject(projectKey);
     const context = this.packageBrowserContext();
     if (context?.panel) {
+      context.pendingMcpDetails = undefined;
       if (context.mode === 'details') this.showPackageList(context);
       context.panel.reveal();
       await context.webview?.postMessage({ type: 'showSection', section: 'mcp' });
