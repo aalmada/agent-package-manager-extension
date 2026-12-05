@@ -884,10 +884,24 @@ for (const theme of ['dark', 'light', 'high-contrast']) {
     await page.getByRole('button', { name: 'Load more' }).focus();
     await page.keyboard.press('Enter');
     await postMessage(page, { type: 'state', state: { ...scrollSearch, mcpSearch: { ...scrollSearch.mcpSearch!, loading: true } } });
-    await page.getByRole('textbox', { name: 'Search the MCP registry by server name' }).focus();
-    await postMessage(page, { type: 'state', state: { ...scrollSearch, mcpSearch: { ...scrollSearch.mcpSearch!, error: 'HTTP 503' } } });
-    await expect(page.getByRole('textbox', { name: 'Search the MCP registry by server name' })).toBeFocused();
-    await expect(page.getByRole('status')).toHaveText('MCP registry search failed. 20 loaded.');
+    const failedSearch: State = {
+      ...scrollSearch, mcpSearch: { ...scrollSearch.mcpSearch!, results: [], more: false, error: 'HTTP 503' }
+    };
+    await postMessage(page, { type: 'state', state: failedSearch });
+    const retrySearch = page.getByRole('button', { name: 'Retry search' });
+    await retrySearch.focus();
+    await page.keyboard.press('Enter');
+    await expect(page.locator('html')).toHaveAttribute('data-last-message', '{"type":"mcpSearch","action":"refresh","projectKey":"workspace:/project"}');
+    const searchInput = page.getByRole('textbox', { name: 'Search the MCP registry by server name' });
+    await expect(searchInput).toBeFocused();
+    await postMessage(page, { type: 'state', state: {
+      ...failedSearch, mcpSearch: { ...failedSearch.mcpSearch!, error: undefined, loading: true }
+    } });
+    await expect(searchInput).toBeFocused();
+    await expect(page.getByRole('status')).toHaveText('Searching the MCP registry.');
+    await postMessage(page, { type: 'state', state: failedSearch });
+    await expect(searchInput).toBeFocused();
+    await expect(page.getByRole('status')).toHaveText('MCP registry search failed. 0 loaded.');
 
     const filteredSearch: State = {
       ...scrollSearch, mcpSearch: { ...scrollSearch.mcpSearch!,

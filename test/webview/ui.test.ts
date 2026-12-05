@@ -1396,8 +1396,15 @@ test('package browser searches the MCP registry in place and returns from detail
     page.update();
     assert.match(document.querySelector('#gallery-main')!.textContent!, /Could not search the MCP registry: HTTP 503/);
     assert.doesNotMatch(document.querySelector('#gallery-main')!.textContent!, /No registry servers match/);
-    document.querySelector<HTMLButtonElement>('#mcp-search-retry')!.click();
+    const retrySearch = document.querySelector<HTMLButtonElement>('#mcp-search-retry')!;
+    retrySearch.focus();
+    retrySearch.click();
     assert.equal(message(), JSON.stringify({ type: 'mcpSearch', action: 'refresh', projectKey: 'workspace:/project' }));
+    assert.equal(document.activeElement?.id, 'mcp-search-input', 'Move focus before removing a focused retry button');
+    const report = document.querySelector<HTMLButtonElement>('#mcp-search-report')!;
+    report.focus();
+    retrySearch.click();
+    assert.equal(document.activeElement?.id, 'mcp-search-report', 'Do not steal focus from another control');
 
     page.state.mcpSearch = { ...page.state.mcpSearch, results: [{ name: 'io.example/kept', remotes: [], packages: [] }], more: true };
     page.update();

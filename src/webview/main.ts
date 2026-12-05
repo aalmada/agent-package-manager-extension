@@ -963,7 +963,10 @@ function renderMcpSearch(content: HTMLElement, view: McpSearchView) {
   if (view.error) {
     content.append(el('p', 'notice error', `${view.results.length ? 'Could not load more MCP registry results' : 'Could not search the MCP registry'}: ${view.error}`));
     if (!view.results.length && view.query !== undefined) {
-      const retry = button('Retry search', () => mcpSearchSend('refresh', undefined, capturedProjectKey, false), 'secondary');
+      const retry = button('Retry search', () => {
+        if (document.activeElement === retry) document.getElementById('mcp-search-input')?.focus();
+        mcpSearchSend('refresh', undefined, capturedProjectKey, false);
+      }, 'secondary');
       retry.id = 'mcp-search-retry';
       retry.disabled = view.loading || stale || !state.trusted;
       content.append(retry);
