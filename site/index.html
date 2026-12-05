@@ -1,0 +1,235 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="theme-color" content="#101419">
+    <meta name="description" content="Manage AI agent plugins, skills, and MCP servers from VS Code and compatible AI editors. Browse packages, pin versions, and update your toolkit without memorizing CLI commands.">
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; base-uri 'none'; form-action 'none'; object-src 'none'">
+    <meta property="og:type" content="website">
+    <meta property="og:title" content="APM for your editor | Your AI toolkit, managed">
+    <meta property="og:description" content="Cross-harness AI packages. Reproducible versions. Easy updates. A visual interface for Agent Package Manager.">
+    <meta property="og:url" content="https://antaoalmada.dev/agent-package-manager-extension/">
+    <meta property="og:image" content="https://antaoalmada.dev/agent-package-manager-extension/images/package-browser-window.png">
+    <meta name="twitter:card" content="summary_large_image">
+    <link rel="canonical" href="https://antaoalmada.dev/agent-package-manager-extension/">
+    <link rel="icon" href="./favicon.svg" type="image/svg+xml">
+    <link rel="stylesheet" href="./styles.css">
+    <script src="./main.mjs" type="module"></script>
+    <title>APM for your editor | Your AI toolkit, managed</title>
+  </head>
+  <body>
+    <a class="skip-link" href="#main">Skip to content</a>
+    <header class="site-header">
+      <nav class="container nav" aria-label="Main navigation">
+        <a class="brand" href="#top" aria-label="APM for your editor home">
+          <img src="./favicon.svg" width="32" height="32" alt="">
+          <span>APM<span class="brand-detail">for your editor</span></span>
+        </a>
+        <div class="nav-links">
+          <a href="#advantages">Why APM</a>
+          <a href="#in-action">In action</a>
+          <a href="#get-started">Get started</a>
+          <a class="nav-github" href="https://github.com/aalmada/agent-package-manager-extension">GitHub <span aria-hidden="true">&nearr;</span></a>
+        </div>
+      </nav>
+    </header>
+
+    <main id="main">
+      <section class="hero container" id="top" aria-labelledby="hero-title">
+        <p class="eyebrow"><span class="status-dot" aria-hidden="true"></span> VS Code &amp; compatible AI editors</p>
+        <h1 id="hero-title">Your AI toolkit.<br><span>One place to manage it.</span></h1>
+        <p class="hero-copy">Browse, install, pin, and update agent plugins, skills, and MCP servers from your editor. APM handles the packages. You stay focused on the work.</p>
+        <div class="install-links">
+          <a class="button primary" href="https://marketplace.visualstudio.com/items?itemName=antao-almada.apm-package-manager">
+            Install from Marketplace <span aria-hidden="true">&nearr;</span>
+          </a>
+          <a class="button secondary" href="https://open-vsx.org/extension/antao-almada/apm-package-manager">
+            Get it on Open VSX <span aria-hidden="true">&nearr;</span>
+          </a>
+          <a class="button secondary" href="https://github.com/aalmada/agent-package-manager-extension/releases">
+            Download VSIX <span aria-hidden="true">&nearr;</span>
+          </a>
+        </div>
+        <p class="hero-note">For VS Code and compatible editors like Cursor, Windsurf, Kiro, and Antigravity. No CLI command cheat sheet required.</p>
+        <div class="hero-screen">
+          <div class="screen-bar" aria-hidden="true">
+            <span class="window-dots"><i></i><i></i><i></i></span>
+            <span>Agent Package Manager</span>
+            <span class="screen-label">Inside your editor</span>
+          </div>
+          <img src="./images/package-browser-window.png" width="2200" height="1120" alt="APM's visual package browser showing a marketplace catalog, installed versions, update indicators, and scope filters." fetchpriority="high">
+        </div>
+        <ul class="hero-points" aria-label="Key advantages">
+          <li><span aria-hidden="true">&check;</span> Cross-harness packages</li>
+          <li><span aria-hidden="true">&check;</span> Reproducible versions</li>
+          <li><span aria-hidden="true">&check;</span> Updates in a few clicks</li>
+        </ul>
+      </section>
+
+      <section class="section container" id="advantages" aria-labelledby="advantages-title">
+        <div class="section-heading">
+          <p class="eyebrow">Less configuration. More capability.</p>
+          <h2 id="advantages-title">Treat AI tools like dependencies.<br>Not files to copy around.</h2>
+          <p>A useful skill should be easy to find, easy to share, and easy to keep current. APM provides the package layer. The extension makes it approachable.</p>
+        </div>
+        <div class="features">
+          <article class="feature">
+            <span class="feature-number" aria-hidden="true">01 / PORTABILITY</span>
+            <h3>Keep your agent.<br>Share your toolkit.</h3>
+            <p>Manage packages for supported coding harnesses from one project. APM puts supported content in the right places, so your team doesn't have to standardize on one editor.</p>
+          </article>
+          <article class="feature">
+            <span class="feature-number" aria-hidden="true">02 / VERSIONING</span>
+            <h3>Know which version<br>you're working with.</h3>
+            <p>Choose versions or Git refs and keep the resolved dependencies in a lockfile. Commit the project setup so teammates can restore the same package versions.</p>
+          </article>
+          <article class="feature">
+            <span class="feature-number" aria-hidden="true">03 / UPDATES</span>
+            <h3>Stay current.<br>Stay in control.</h3>
+            <p>See available updates in the editor. Review package details, preview an update, and choose when to apply it, with workspace and global installations kept distinct.</p>
+          </article>
+          <article class="feature">
+            <span class="feature-number" aria-hidden="true">04 / DISCOVERY</span>
+            <h3>Find it.<br>Understand it. Install it.</h3>
+            <p>Search marketplace catalogs and read package documentation and contents before installing. Use visible actions instead of remembering commands and flags.</p>
+          </article>
+          <article class="feature">
+            <span class="feature-number" aria-hidden="true">05 / MCP SERVERS</span>
+            <h3>Your agents' tools,<br>in the same workflow.</h3>
+            <p>Search the MCP registry, inspect server details, and add registry, local-command, or remote servers. Manage project and global declarations from one page.</p>
+          </article>
+          <article class="feature">
+            <span class="feature-number" aria-hidden="true">06 / TEAMWORK</span>
+            <h3>Your team's knowledge.<br>A reusable package.</h3>
+            <p>Bring shared conventions and workflows into your projects through public or private sources. Manage project marketplaces and repository access without putting tokens in settings.</p>
+          </article>
+        </div>
+      </section>
+
+      <section class="section container portability" aria-labelledby="portability-title">
+        <div class="portability-copy">
+          <p class="eyebrow">One setup. Different ways to work.</p>
+          <h2 id="portability-title">Different agents.<br><span>Same shared foundation.</span></h2>
+          <p>One teammate uses Copilot. Another uses Cursor. Your automation uses Claude Code. APM manages a shared package setup without asking everyone to change tools.</p>
+          <p class="muted">The extension runs in VS Code and compatible VS Code-based desktop editors. APM can also deploy supported content for terminal-based harnesses.</p>
+          <a class="text-link" href="https://microsoft.github.io/apm/reference/targets-matrix/">Explore APM's harness support <span aria-hidden="true">&nearr;</span></a>
+        </div>
+        <div class="harness-map">
+          <div class="shared-setup">
+            <span class="map-label">YOUR PROJECT'S AI PACKAGES</span>
+            <strong>Declare once. Restore together.</strong>
+            <div class="manifest-files"><code>apm.yml</code><span aria-hidden="true">+</span><code>apm.lock.yaml</code></div>
+          </div>
+          <div class="map-connector" aria-hidden="true"></div>
+          <ul class="harnesses" aria-label="Examples of harnesses supported by APM">
+            <li>GitHub Copilot</li>
+            <li>Cursor</li>
+            <li>Windsurf</li>
+            <li>Kiro</li>
+            <li>Antigravity</li>
+            <li>Claude Code</li>
+            <li>Codex</li>
+            <li>Gemini CLI</li>
+          </ul>
+          <p class="map-note">Supported package content and deployment behavior vary by harness.</p>
+        </div>
+      </section>
+
+      <section class="section container" id="in-action" aria-labelledby="in-action-title">
+        <div class="section-heading">
+          <p class="eyebrow">From the CLI to a few clicks</p>
+          <h2 id="in-action-title">A package manager<br>you can actually see.</h2>
+          <p>The APM view and package browser bring discovery, details, and everyday package management together. The CLI is still there when you need it.</p>
+        </div>
+        <div class="showcase-tabs" role="tablist" aria-label="Explore the extension" hidden>
+          <button id="tab-browse" role="tab" aria-selected="true" aria-controls="panel-browse" tabindex="0">Browse packages</button>
+          <button id="tab-details" role="tab" aria-selected="false" aria-controls="panel-details" tabindex="-1">Review a package</button>
+          <button id="tab-mcp" role="tab" aria-selected="false" aria-controls="panel-mcp" tabindex="-1">Discover MCP servers</button>
+          <button id="tab-marketplaces" role="tab" aria-selected="false" aria-controls="panel-marketplaces" tabindex="-1">Manage marketplaces</button>
+        </div>
+        <div class="showcase">
+          <section class="showcase-panel" id="panel-browse" aria-labelledby="browse-caption">
+            <img class="showcase-image" src="./images/package-browser-window.png" width="2200" height="1120" loading="lazy" alt="The package catalog with search, marketplace groups, installed-version indicators, and scope filters.">
+            <div class="showcase-caption"><div><h3 id="browse-caption">Your catalog, without the terminal.</h3><p>Search and filter packages, see what's already installed, and open details in place.</p></div><a href="./images/package-browser-window.png">View full screenshot <span aria-hidden="true">&nearr;</span></a></div>
+          </section>
+          <section class="showcase-panel" id="panel-details" aria-labelledby="details-caption">
+            <img class="showcase-image" src="./images/package-details.png" width="1800" height="2618" loading="lazy" alt="A package details page with version, contents, documentation, and install and preview actions.">
+            <div class="showcase-caption"><div><h3 id="details-caption">Know what you're adding.</h3><p>Read the documentation, inspect contents, choose versions, and preview package changes.</p></div><a href="./images/package-details.png">View full screenshot <span aria-hidden="true">&nearr;</span></a></div>
+          </section>
+          <section class="showcase-panel" id="panel-mcp" aria-labelledby="mcp-caption">
+            <img class="showcase-image mcp-image" src="./images/mcp-registry-search.png" width="809" height="640" loading="lazy" alt="MCP registry search results with transport and package filters, declaration indicators, and server details actions.">
+            <div class="showcase-caption"><div><h3 id="mcp-caption">Find the tools your agents need.</h3><p>Browse registry results, filter loaded servers, and review details before adding one.</p></div><a href="./images/mcp-registry-search.png">View full screenshot <span aria-hidden="true">&nearr;</span></a></div>
+          </section>
+          <section class="showcase-panel" id="panel-marketplaces" aria-labelledby="marketplaces-caption">
+            <img class="showcase-image" src="./images/marketplaces.png" width="2200" height="1300" loading="lazy" alt="The Marketplaces page managing user and project sources, refs, and repository authentication.">
+            <div class="showcase-caption"><div><h3 id="marketplaces-caption">Your sources. Your team's setup.</h3><p>Manage user and project marketplaces, including access to private repositories.</p></div><a href="./images/marketplaces.png">View full screenshot <span aria-hidden="true">&nearr;</span></a></div>
+          </section>
+        </div>
+        <p class="screenshot-note">Actual extension screens with fictional example packages.</p>
+      </section>
+
+      <section class="section container" id="get-started" aria-labelledby="get-started-title">
+        <div class="section-heading">
+          <p class="eyebrow">Start in your editor</p>
+          <h2 id="get-started-title">No command list to memorize.</h2>
+          <p>A guided walkthrough takes you from installation to your first package.</p>
+        </div>
+        <ol class="steps">
+          <li><span class="step-number" aria-hidden="true">1</span><h3>Install the extension</h3><p>Use the VS Code Marketplace for VS Code, or find APM in your compatible editor's extension registry or on Open VSX.</p></li>
+          <li><span class="step-number" aria-hidden="true">2</span><h3>Follow the walkthrough</h3><p>Open <strong>APM: Get Started</strong>. Check your setup, install the CLI if needed, and initialize a project.</p></li>
+          <li><span class="step-number" aria-hidden="true">3</span><h3>Pick your packages</h3><p>Browse the catalog, review a package, choose a project or global destination, and confirm.</p></li>
+          <li><span class="step-number" aria-hidden="true">4</span><h3>Share the setup</h3><p>Commit <code>apm.yml</code> and <code>apm.lock.yaml</code> so teammates can restore the same dependencies.</p></li>
+        </ol>
+        <a class="text-link" href="https://github.com/aalmada/agent-package-manager-extension/blob/main/docs/getting-started.md">Read the getting-started guide <span aria-hidden="true">&nearr;</span></a>
+      </section>
+
+      <section class="section container faq" aria-labelledby="faq-title">
+        <div><p class="eyebrow">A few useful details</p><h2 id="faq-title">Before you install.</h2></div>
+        <div class="faq-items">
+          <details>
+            <summary>Which editors can run the extension?</summary>
+            <p>VS Code 1.96 or later and compatible VS Code-based desktop editors, including compatible versions of Cursor, Windsurf, Kiro, and Antigravity, that support its extension APIs. Availability and compatibility depend on your editor and version. Find the extension in your editor's supported marketplace or on <a href="https://open-vsx.org/extension/antao-almada/apm-package-manager">Open VSX</a>. Alternatively, download the VSIX from <a href="https://github.com/aalmada/agent-package-manager-extension/releases">GitHub Releases</a> and use <strong>Extensions: Install from VSIX...</strong> in your editor. Browser-only editors and virtual workspaces aren't supported.</p>
+            <p>Editor compatibility and APM's harness support are different things: you can use the extension in your editor to manage packages for other supported coding agents.</p>
+          </details>
+          <details>
+            <summary>Do I still need the APM CLI?</summary>
+            <p>Yes. APM resolves and installs the packages; the extension is its visual interface. The walkthrough can help install or upgrade the CLI. For SSH, WSL, or dev containers, APM must be available on the host where the extension runs.</p>
+          </details>
+          <details>
+            <summary>Do I have to learn CLI commands?</summary>
+            <p>Not for everyday package management. Browse, install, preview, update, and remove packages with the extension's actions. Advanced operations, such as publishing a registry, can still require the CLI.</p>
+          </details>
+          <details>
+            <summary>What happens before a package changes?</summary>
+            <p>The extension asks for confirmation before mutations and offers previews for supported package changes. Workspace Trust is required before running APM or reading package sources. Repository tokens are stored in the editor's secret storage, not settings.</p>
+          </details>
+          <details>
+            <summary>Is this an official Microsoft extension?</summary>
+            <p>No. This extension is independently developed and isn't affiliated with or published by Microsoft. <a href="https://microsoft.github.io/apm/">Agent Package Manager</a> is the separate open-source project maintained under Microsoft's GitHub organization.</p>
+          </details>
+        </div>
+      </section>
+
+      <section class="container final-cta" aria-labelledby="cta-title">
+        <p class="eyebrow">Your next useful AI tool is a package away.</p>
+        <h2 id="cta-title">Upgrade your toolkit.<br>Not your command memory.</h2>
+        <div class="install-links">
+          <a class="button primary" href="https://marketplace.visualstudio.com/items?itemName=antao-almada.apm-package-manager">Install from Marketplace <span aria-hidden="true">&nearr;</span></a>
+          <a class="button secondary" href="https://open-vsx.org/extension/antao-almada/apm-package-manager">Get it on Open VSX <span aria-hidden="true">&nearr;</span></a>
+          <a class="button secondary" href="https://github.com/aalmada/agent-package-manager-extension/releases">Download VSIX <span aria-hidden="true">&nearr;</span></a>
+        </div>
+      </section>
+    </main>
+
+    <footer class="container footer">
+      <div><strong>APM for your editor</strong><p>An independent, open-source visual interface for Agent Package Manager.</p></div>
+      <nav aria-label="Footer navigation">
+        <a href="https://github.com/aalmada/agent-package-manager-extension">Source</a>
+        <a href="https://github.com/aalmada/agent-package-manager-extension/blob/main/docs/user-guide.md">User guide</a>
+        <a href="https://microsoft.github.io/apm/">APM documentation</a>
+        <a href="https://github.com/aalmada/agent-package-manager-extension/issues">Feedback</a>
+      </nav>
+    </footer>
+  </body>
+</html>

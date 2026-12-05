@@ -1069,12 +1069,14 @@
   },
   "scripts": {
     "build": "node scripts/build.mjs",
+    "build:site": "node scripts/build-site.mjs",
     "watch": "node scripts/build.mjs --watch",
     "typecheck": "node node_modules/typescript-7/bin/tsc --noEmit",
-    "lint": "eslint src test scripts",
+    "lint": "eslint src test scripts site",
     "test": "tsx --test test/**/*.test.ts",
     "test:extension": "node scripts/test-extension.mjs",
     "test:browser": "playwright test",
+    "test:site": "playwright test test/browser/site.spec.ts",
     "vscode:prepublish": "npm run typecheck && npm run build",
     "package": "vsce package",
     "docs:screenshots": "tsx scripts/docs-screenshots.ts"
