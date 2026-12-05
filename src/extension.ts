@@ -1945,9 +1945,12 @@ class ApmExtension implements vscode.Disposable {
       const registryChanged = !await this.mcpRegistryCurrent(scope, registry, registryCwd);
       if (request !== context.mcpSearchRequest) return;
       const seen = new Set(base.results.map(server => server.name));
-      const results = [...base.results, ...cached.page.servers.filter(server => !seen.has(server.name))].slice(0, maxMcpSearchResults);
+      const combined = [...base.results, ...cached.page.servers.filter(server => !seen.has(server.name))];
+      const results = combined.slice(0, maxMcpSearchResults);
+      const limited = combined.length > maxMcpSearchResults || (results.length === maxMcpSearchResults && !!cached.page.nextCursor);
       context.mcpSearchCursor = cached.page.nextCursor;
       result = { ...result, results, more: !!cached.page.nextCursor && results.length < maxMcpSearchResults,
+        ...(limited ? { limited: true } : {}),
         fetchedAt: append && base.fetchedAt ? base.fetchedAt : new Date(cached.at).toISOString(),
         ...(registryChanged ? { registryChanged: true } : {}) };
     } catch (error) {

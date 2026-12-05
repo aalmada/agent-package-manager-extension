@@ -2259,6 +2259,35 @@ test('MCP registry search pages, caches, and goes stale with the registry while 
   }
 });
 
+test('MCP registry search reports the result limit only when results are truncated or another page remains', async () => {
+  const host = harness();
+  Reflect.set(host.extension, 'mcpSearchCache', new Map());
+  Reflect.set(host.extension, 'mcpRegistryCurrent', async () => true);
+  const context = { mode: 'gallery', gallery: true, extra: {} } as Panel;
+  const registry = { url: 'https://registry.example', source: 'default' as const };
+  const first = Array.from({ length: 499 }, (_, i) => ({ name: `server-${i}`, remotes: [], packages: [] }));
+  const search = async (count: number, next: boolean) => {
+    context.extra.mcpSearch = { scope: 'project', projectKey: 'workspace:/project', query: '', registry, results: first, more: true, loading: false };
+    Reflect.set(context, 'mcpSearchCursor', `next-${count}-${next}`);
+    Reflect.set(host.extension, 'mcpRegistryFetch', async () => new Response(JSON.stringify({
+      servers: Array.from({ length: count }, (_, i) => ({ server: { name: `new-${i}` } })),
+      metadata: next ? { nextCursor: 'another' } : {}
+    })));
+    await host.extension.handle({ type: 'mcpSearch', action: 'more', projectKey: 'workspace:/project' }, context as never);
+    return context.extra.mcpSearch!;
+  };
+  const exact = await search(1, false);
+  assert.equal(exact.results.length, 500);
+  assert.equal(exact.limited, undefined, 'Exactly 500 results without another page is complete');
+  const more = await search(1, true);
+  assert.equal(more.results.length, 500);
+  assert.equal(more.more, false);
+  assert.equal(more.limited, true, 'A next page at the limit is not shown');
+  const truncated = await search(2, false);
+  assert.equal(truncated.results.length, 500);
+  assert.equal(truncated.limited, true, 'A final page may itself exceed the limit');
+});
+
 test('management page actions reject stale projects and scoped initialization keeps its destination', async () => {
   const host = harness();
   Reflect.set(host.extension, 'scope', () => host.extension.state.scopes.find(scope =>

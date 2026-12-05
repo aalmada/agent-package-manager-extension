@@ -115,6 +115,8 @@ Search uses the registry APM resolves for the selected workspace folder, or for 
 
 Results also mark names declared in the selected project's or global manifest. A declaration can use a different registry or be self-defined; the label does not mean that server is installed.
 
+The result count is the number loaded so far, not a registry-wide total. If the 500-result limit stops pagination, refine the search to find other servers.
+
 **APM: Discover MCP Servers**, from the Command Palette or **More APM Actions**, opens the same pages after you choose a scope and a query:
 
 | Query | Input | Result |

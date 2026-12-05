@@ -931,9 +931,10 @@ function renderMcpSearch(content: HTMLElement, view: McpSearchView) {
   if (view.loading && !view.results.length) { content.append(el('p', 'muted', 'Searching the MCP registry…')); return; }
   const blocked = stale ? 'The selected project changed. Search again.' : undefined;
   const { section, heading } = managementGroup('mcp-search-results', view.query ? `Results for "${view.query}"` : 'Registry servers', view.results.length,
-    'Showing the latest version of each server. Open details to review its packages, remotes, and required settings before adding it.');
+    `${view.results.length} loaded. Showing the latest version of each server. Open details to review its packages, remotes, and required settings before adding it.`);
   appendListOrEmpty(section, heading, view.results.map(server => mcpSearchRow(view, server, blocked)),
     view.error ? [] : [el('p', 'empty', view.query ? `No registry servers match "${view.query}".` : 'The registry returned no servers.')]);
+  if (view.limited) section.append(el('p', 'notice', 'The 500-result limit was reached. Refine your search to see other servers.'));
   content.append(section);
   if (view.more || (view.loading && view.results.length)) {
     const more = button(view.loading ? 'Loading more…' : 'Load more', () => mcpSearchSend('more', undefined, capturedProjectKey, false), 'secondary');

@@ -116,6 +116,8 @@ export interface McpSearchView {
   results: McpServerSummary[];
   /** The registry has another page for the current query. */
   more: boolean;
+  /** Results were truncated or pagination stopped at the extension's limit. */
+  limited?: boolean;
   loading: boolean;
   error?: string;
   fetchedAt?: string;

@@ -1360,6 +1360,7 @@ test('package browser searches the MCP registry in place and returns from detail
     const main = document.querySelector('#gallery-main')!;
     assert.match(main.textContent!, /Registry.*https:\/\/registry\.example — from APM config.*Retrieved/);
     assert.match(main.textContent!, /Results for "issues"\s*2/);
+    assert.match(main.textContent!, /2 loaded/);
     const result = document.getElementById('mcp-result-io.example/issues')!.closest('li')!;
     assert.match(result.textContent!, /io\.example\/issues.*deprecated.*streamable-http.*npm.*1\.0\.0.*Issues.*Tracks issues/);
     assert.equal(result.querySelector('.version')!.textContent, '1.0.0');
@@ -1381,7 +1382,12 @@ test('package browser searches the MCP registry in place and returns from detail
     page.update();
     assert.equal(document.activeElement?.id, 'mcp-result-io.example/issues', 'Returning from details focuses the opened result');
 
-    page.state.mcpSearch = { ...page.state.mcpSearch, registryChanged: true };
+    page.state.mcpSearch = { ...page.state.mcpSearch, limited: true, more: false };
+    page.update();
+    assert.match(document.querySelector('#gallery-main')!.textContent!, /500-result limit was reached/);
+    assert.equal(document.querySelector('#mcp-search-more'), null);
+
+    page.state.mcpSearch = { ...page.state.mcpSearch, limited: false, more: true, registryChanged: true };
     page.update();
     assert.match(document.querySelector('#gallery-main')!.textContent!, /registry setting changed after these results loaded/);
     assert.equal(document.querySelector<HTMLButtonElement>('#mcp-search-more')!.disabled, true, 'Do not continue a search from another registry');
