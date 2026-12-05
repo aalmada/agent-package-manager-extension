@@ -16,6 +16,11 @@ apm.yml
 apm.lock.yaml
 AGENTS.md
 docs/**
+!docs/images/initialize-project.png
+!docs/images/marketplaces.png
+!docs/images/mcp-servers.png
+!docs/images/missing-cli.png
+!docs/images/package-browser.png
 .gitignore
 test-results/**
 playwright-report/**

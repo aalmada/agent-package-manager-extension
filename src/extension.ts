@@ -128,6 +128,7 @@ class ApmExtension implements vscode.Disposable {
   private readonly marketplaceRecovery = new Map<string, MarketplaceRecovery>();
   private readonly updateSnapshots = new Map<string, { at: number; items: PackageItem[]; checkedAt?: string; error?: string }>();
   private readonly probeSnapshots = new Map<string, { at: number; probe: Probe }>();
+  private readonly walkthroughContext = new Map<string, boolean>();
   private operation?: AbortController;
   private refreshController?: AbortController;
   private queues = new Map<string, Promise<void>>();
@@ -419,8 +420,18 @@ class ApmExtension implements vscode.Disposable {
   }
   private broadcast() {
     this.updateBadge();
+    this.updateWalkthroughContext();
     if (this.sidebar) this.send(this.sidebar);
     for (const panel of this.panels.values()) this.send(panel);
+  }
+  /** Lets walkthrough steps complete from detected state, not only from button clicks. */
+  private updateWalkthroughContext() {
+    const keys = { 'apm.cliReady': !!this.state.version, 'apm.projectReady': !!this.state.projectPresent, 'apm.packagesInstalled': this.state.installed.length > 0 };
+    for (const [key, value] of Object.entries(keys)) {
+      if (this.walkthroughContext.get(key) === value) continue;
+      this.walkthroughContext.set(key, value);
+      void vscode.commands.executeCommand('setContext', key, value);
+    }
   }
   private updateBadge() {
     if (this.sidebarView) this.sidebarView.badge = getUpdateBadge({ ...this.state, trusted: vscode.workspace.isTrusted });
@@ -1155,7 +1166,8 @@ class ApmExtension implements vscode.Disposable {
       ...(hasWorkspace ? [{ label: 'Manage Lifecycle Workflows', description: 'Inspect and manage APM lifecycle scripts', run: () => this.lifecycleWorkflows() }] : []),
       { label: 'Restore Dependencies', description: 'Install all declared dependencies', run: () => this.restoreDependencies(false) },
       { label: 'Restore Dependencies (Frozen)', description: 'Require the lockfile to match the manifest', run: () => this.restoreDependencies(true) },
-      { label: 'Install Development Dependency', description: 'Install or preview a package in devDependencies', run: () => this.installPackage(undefined, false, false, true) }
+      { label: 'Install Development Dependency', description: 'Install or preview a package in devDependencies', run: () => this.installPackage(undefined, false, false, true) },
+      { label: 'Get Started', description: 'Open the APM walkthrough', run: () => openWalkthrough(this.context) }
     ];
     const selected = await vscode.window.showQuickPick(actions, {
       title: 'More APM actions',
@@ -2794,6 +2806,9 @@ class ApmExtension implements vscode.Disposable {
 function openSettings(query: string) {
   return vscode.commands.executeCommand('workbench.action.openSettings', query);
 }
+function openWalkthrough(context: vscode.ExtensionContext) {
+  return vscode.commands.executeCommand('workbench.action.openWalkthrough', `${context.extension.id}#apm.getStarted`, false);
+}
 
 export function activate(context: vscode.ExtensionContext) {
   const extension = new ApmExtension(context);
@@ -2840,7 +2855,8 @@ export function activate(context: vscode.ExtensionContext) {
     ['apm.filter.marketplace.all', () => extension.chooseMarketplace(true)],
     ['apm.filter.marketplace.choose', () => extension.chooseMarketplace()],
     ...(['name', 'name-desc', 'marketplace'] as const).map(order => [`apm.filter.sort.${order}`, () => extension.sortBy(order)] as const),
-    ['apm.output', () => extension.showOutput()]
+    ['apm.output', () => extension.showOutput()],
+    ['apm.getStarted', () => openWalkthrough(context)]
   ] as const) {
     const handler = async (argument?: unknown) => {
       try { await callback(argument); }

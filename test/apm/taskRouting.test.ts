@@ -209,7 +209,7 @@ function harness(options: { failStart?: boolean; finishDuringStart?: boolean; fi
     process, Buffer, console, setTimeout, clearTimeout, AbortController, AbortSignal, TextDecoder, URL, URLSearchParams, Date
   });
   const extension: Harness = Object.assign(Object.create(module.exports.ApmExtension.prototype), {
-    context: { workspaceState: { get: (_key: string, fallback: unknown) => fallback, update: async (key: string, value: unknown) => { saved.set(key, value); } } },
+    context: { extension: { id: 'antao-almada.apm-package-manager' }, workspaceState: { get: (_key: string, fallback: unknown) => fallback, update: async (key: string, value: unknown) => { saved.set(key, value); } } },
     output: { appendLine() {}, show() {} },
     diagnostics: { clear() {}, begin: (key: string) => ({ key, generation: 0, run: 1 }) },
     state: { scopeKey: `workspace:${root}`, installed: [], catalog: [], marketplaces: options.marketplaces ?? [], scopes: [
@@ -218,7 +218,7 @@ function harness(options: { failStart?: boolean; finishDuringStart?: boolean; fi
       { kind: 'global', label: 'Global (user)', path: '/home/test/.apm' }
     ] },
     nativeOperations: new Set(), results: new Map(), search: '', refreshNotices: new Set(), readmeNotices: new Set(),
-    catalogSnapshots: new Map(), marketplaceRecovery: new Map(), updateSnapshots: new Map(), probeSnapshots: new Map(),
+    catalogSnapshots: new Map(), marketplaceRecovery: new Map(), updateSnapshots: new Map(), probeSnapshots: new Map(), walkthroughContext: new Map(),
     authentication: { invalidate() {}, hosts: () => [], accessPass: () => ({ generation: 0, selections: new Map() }) },
     settingsSync: { retry() {}, settled: async () => {} },
     commandEnvironment: async () => options.token ? { GITHUB_APM_PAT: options.token } : {},
@@ -2716,13 +2716,39 @@ test('More APM actions picker exposes recently added workflows', async () => {
     'Dependency Reports', 'View Dependency Tree', 'Explain Dependency', 'Find File Owner',
     'Review Executable Trust', 'Manage Executable Trust', 'Explain Package Policy',
     'Check Marketplace Health', 'Discover MCP Servers', 'Add MCP Server', 'Manage MCP Servers',
-    'Manage Lifecycle Workflows', 'Restore Dependencies', 'Restore Dependencies (Frozen)', 'Install Development Dependency'
+    'Manage Lifecycle Workflows', 'Restore Dependencies', 'Restore Dependencies (Frozen)', 'Install Development Dependency', 'Get Started'
   ]);
   const dev = harness({ picks: [14] });
   let devArgs: unknown[] = [];
   Reflect.set(dev.extension, 'installPackage', async (...args: unknown[]) => { devArgs = args; });
   await dev.extension.moreActions();
   assert.deepEqual(devArgs, [undefined, false, false, true]);
+});
+
+test('More APM actions opens the walkthrough last', async () => {
+  const host = harness({ picks: [15] });
+  await host.extension.moreActions();
+  assert.equal(host.choices[0].labels.at(-1), 'Get Started');
+  assert.ok(host.commands.includes('workbench.action.openWalkthrough'));
+  assert.equal(host.argv.length, 0);
+});
+
+test('walkthrough context keys follow detected CLI, project, and installed state', () => {
+  const h = harness();
+  const broadcast = () => (Reflect.get(h.extension, 'broadcast') as () => void).call(h.extension);
+  Object.assign(h.extension.state, { version: undefined, projectPresent: false, installed: [] });
+  broadcast();
+  assert.equal(h.contexts.get('apm.cliReady'), false);
+  assert.equal(h.contexts.get('apm.projectReady'), false);
+  assert.equal(h.contexts.get('apm.packagesInstalled'), false);
+  Object.assign(h.extension.state, { version: '0.39.2', projectPresent: true, installed: [{ id: 'owner/pkg' }] });
+  broadcast();
+  assert.equal(h.contexts.get('apm.cliReady'), true);
+  assert.equal(h.contexts.get('apm.projectReady'), true);
+  assert.equal(h.contexts.get('apm.packagesInstalled'), true);
+  const updates = h.commands.filter(id => id === 'setContext').length;
+  broadcast();
+  assert.equal(h.commands.filter(id => id === 'setContext').length, updates, 'Unchanged keys are not republished');
 });
 
 test('More APM actions hides project-only workflows without hiding global reports', async () => {
