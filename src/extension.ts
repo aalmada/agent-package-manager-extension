@@ -1854,7 +1854,7 @@ class ApmExtension implements vscode.Disposable {
     if (!target) throw new Error('Open a local workspace folder to view project MCP servers.');
     this.invalidateDetails(context);
     const request = context.detailsRequest!, controller = context.detailsController = new AbortController();
-    let view: McpDetailView = { scope, ...(projectKey ? { projectKey } : {}), name, loading: true };
+    let view: McpDetailView = { scope, ...(projectKey ? { projectKey } : {}), name, ...(lookup ? { lookup: true } : {}), loading: true };
     context.extra = { ...context.extra, mcpDetail: view, readmeImagesBlocked: undefined };
     this.send(context);
     let result: McpDetailView = { ...view, loading: false };
@@ -1866,7 +1866,7 @@ class ApmExtension implements vscode.Disposable {
       if (!reference && !lookup) throw new Error(`${scope === 'global' ? 'Your user manifest' : `${target.label}/apm.yml`} no longer declares MCP server "${name}". Refresh and retry.`);
       if (reference?.registry === false && !lookup) throw new Error(`MCP server "${name}" is self-defined (registry: false), so the registry has no details for it.`);
       const registryReference = reference?.registry === false ? undefined : reference?.registry;
-      view = { ...view, ...(lookup ? { lookup: true } : {}), ...(reference?.registry !== false && reference?.version ? { version: reference.version } : {}) };
+      view = { ...view, ...(reference?.registry !== false && reference?.version ? { version: reference.version } : {}) };
       result = { ...view, loading: false };
       context.extra.mcpDetail = { ...view, loading: true };
       this.send(context);
@@ -1908,19 +1908,22 @@ class ApmExtension implements vscode.Disposable {
   private async handle(message: Message, context: PanelContext) {
     if (message.type !== 'ready' && message.type !== 'filters') context.extra.error = undefined;
     switch (message.type) {
-      case 'ready': this.send(context);
+      case 'ready': {
+        const pending = context.gallery ? context.pendingMcpDetails : undefined;
+        const pendingGeneration = context.pageGeneration ?? 0;
+        if (pending) context.pendingMcpDetails = undefined;
+        this.send(context);
         if (context.gallery && this.pendingGallerySection) {
           await context.webview?.postMessage({ type: 'showSection', section: this.pendingGallerySection });
           this.pendingGallerySection = undefined;
         }
         if (context.mode === 'browser' || context.mode === 'gallery' || !this.state.version) await this.refresh();
-        if (context.gallery && context.pendingMcpDetails) {
-          const pending = context.pendingMcpDetails;
-          context.pendingMcpDetails = undefined;
+        if (pending && pendingGeneration === (context.pageGeneration ?? 0) && [...this.panels.values()].includes(context)) {
           this.assertManagementProject(pending.projectKey);
           await this.showMcpDetails(context, pending.scope, pending.name, pending.projectKey, false, true);
         }
         break;
+      }
       case 'refresh': await this.refreshAll(); break;
       case 'scope': {
         const scope = this.state.scopes.find(s => scopeKey(s) === message.key);
