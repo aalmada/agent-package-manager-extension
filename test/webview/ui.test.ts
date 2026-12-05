@@ -246,7 +246,8 @@ test('one browser view keeps search and filter controls above all sections', () 
 test('walkthrough steps use contributed commands and packaged media', () => {
   const contributions = JSON.parse(readFileSync('package.json', 'utf8')).contributes;
   const commands = new Set(contributions.commands.map((command: { command: string }) => command.command));
-  const ignored = readFileSync('.vscodeignore', 'utf8').split('\n');
+  const ignoreFile = readFileSync('.vscodeignore', 'utf8');
+  const ignored = ['\n', '\r\n'].map(ending => ignoreFile.replace(/\r?\n/g, ending).split(/\r?\n/));
   const cliStep = contributions.walkthroughs[0].steps.find((step: { id: string }) => step.id === 'cli');
   assert.match(cliStep.description, /\[Check existing APM setup\]\(command:apm\.refresh\)/);
   assert.deepEqual(cliStep.completionEvents, ['onContext:apm.cliReady']);
@@ -257,7 +258,9 @@ test('walkthrough steps use contributed commands and packaged media', () => {
     }
     const media = step.media.image ?? step.media.markdown;
     assert.ok(existsSync(media), `${step.id}: ${media}`);
-    if (media.startsWith('docs/')) assert.ok(ignored.includes(`!${media}`), `${step.id}: ${media} must ship in the VSIX`);
+    if (media.startsWith('docs/')) {
+      for (const lines of ignored) assert.ok(lines.includes(`!${media}`), `${step.id}: ${media} must ship in the VSIX`);
+    }
     assert.ok(step.media.markdown || step.media.altText, `${step.id} needs alt text`);
   }
 });
