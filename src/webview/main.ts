@@ -923,7 +923,15 @@ function renderMcpSearch(content: HTMLElement, view: McpSearchView) {
   }
   if (stale) content.append(el('p', 'notice warning', 'The selected project changed after this search. Search again to query the registry APM uses for it.'));
   if (view.registryChanged) content.append(el('p', 'notice warning', 'The MCP registry setting changed after these results loaded. Search again to query the registry APM now uses.'));
-  if (view.error) content.append(el('p', 'notice error', `Could not search the MCP registry: ${view.error}`));
+  if (view.error) {
+    content.append(el('p', 'notice error', `${view.results.length ? 'Could not load more MCP registry results' : 'Could not search the MCP registry'}: ${view.error}`));
+    if (!view.results.length && view.query !== undefined) {
+      const retry = button('Retry search', () => mcpSearchSend('refresh', undefined, capturedProjectKey, false), 'secondary');
+      retry.id = 'mcp-search-retry';
+      retry.disabled = view.loading || stale || !state.trusted;
+      content.append(retry);
+    }
+  }
   if (view.query === undefined) {
     if (!view.loading) content.append(el('p', 'muted', 'Enter a server name or keyword and choose Search. Leave the field empty to list servers.'));
     return;
@@ -937,7 +945,8 @@ function renderMcpSearch(content: HTMLElement, view: McpSearchView) {
   if (view.limited) section.append(el('p', 'notice', 'The 500-result limit was reached. Refine your search to see other servers.'));
   content.append(section);
   if (view.more || (view.loading && view.results.length)) {
-    const more = button(view.loading ? 'Loading more…' : 'Load more', () => mcpSearchSend('more', undefined, capturedProjectKey, false), 'secondary');
+    const more = button(view.loading ? 'Loading more…' : view.error ? 'Retry loading more' : 'Load more',
+      () => mcpSearchSend('more', undefined, capturedProjectKey, false), 'secondary');
     more.id = 'mcp-search-more';
     more.disabled = view.loading || !!view.registryChanged || stale || !state.trusted;
     if (view.registryChanged) attachTooltip(more, 'The MCP registry changed. Search again.');

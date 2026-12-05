@@ -1396,6 +1396,16 @@ test('package browser searches the MCP registry in place and returns from detail
     page.update();
     assert.match(document.querySelector('#gallery-main')!.textContent!, /Could not search the MCP registry: HTTP 503/);
     assert.doesNotMatch(document.querySelector('#gallery-main')!.textContent!, /No registry servers match/);
+    document.querySelector<HTMLButtonElement>('#mcp-search-retry')!.click();
+    assert.equal(message(), JSON.stringify({ type: 'mcpSearch', action: 'refresh', projectKey: 'workspace:/project' }));
+
+    page.state.mcpSearch = { ...page.state.mcpSearch, results: [{ name: 'io.example/kept', remotes: [], packages: [] }], more: true };
+    page.update();
+    assert.match(document.querySelector('#gallery-main')!.textContent!, /Could not load more MCP registry results: HTTP 503/);
+    assert.ok(document.getElementById('mcp-result-io.example/kept'), 'Keep earlier results on a continuation error');
+    assert.equal(document.querySelector('#mcp-search-more')!.textContent, 'Retry loading more');
+    document.querySelector<HTMLButtonElement>('#mcp-search-more')!.click();
+    assert.equal(message(), JSON.stringify({ type: 'mcpSearch', action: 'more', projectKey: 'workspace:/project' }));
 
     document.querySelector<HTMLButtonElement>('#gallery-back')!.click();
     assert.equal(message(), JSON.stringify({ type: 'back' }));

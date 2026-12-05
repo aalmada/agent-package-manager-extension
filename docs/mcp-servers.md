@@ -117,6 +117,8 @@ Results also mark names declared in the selected project's or global manifest. A
 
 The result count is the number loaded so far, not a registry-wide total. If the 500-result limit stops pagination, refine the search to find other servers.
 
+If a request fails, choose **Retry search** for the first page or **Retry loading more** for a later page. Retrying a later page keeps the results already loaded.
+
 **APM: Discover MCP Servers**, from the Command Palette or **More APM Actions**, opens the same pages after you choose a scope and a query:
 
 | Query | Input | Result |
