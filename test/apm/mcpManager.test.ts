@@ -64,7 +64,8 @@ function harness(project: Scope | undefined, global: Scope, options: { picks?: s
     project: () => project, workspaces: () => project ? [project] : [], global: () => global, hostLabel: () => 'Local',
     supports: async (_scope: Scope, flags: string[]) => { probes.push(flags); return options.supported !== false; },
     restore: async (scope: Scope) => { restored.push(scope); },
-    execute: async (scope: Scope, _title: string, args: string[]) => {
+    execute: async (scope: Scope, _title: string, args: string[], beforeExecute?: () => Promise<void>) => {
+      await beforeExecute?.();
       commands.push({ scope, args });
       if (options.rejectWithResult) {
         const error = Object.assign(new Error('APM operation was cancelled.'), {
@@ -175,6 +176,30 @@ test('adding a preset registry server asks only for the destination and version'
     assert.deepEqual(plain(preset.commands[0]), { scope: global, args: ['install', '--mcp', 'io.github.example/server', '--mcp-version', '2.0.0', '--registry', 'https://registry.example.com', '--global'] });
     assert.deepEqual(plain(preset.probes[0]), ['--mcp', '--mcp-version', '--registry', '--global']);
     await assert.rejects(harness(project, global).manager.run('add', undefined, 'a b'), /without whitespace/);
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+test('registry-detail adds revalidate the destination registry after confirmation and before execution', async () => {
+  const { root, project, global } = await fixture();
+  try {
+    let validated: Scope | undefined;
+    let confirmedBeforeValidation = false;
+    const changed = harness(project, global, { picks: ['Global (user)'], inputs: [''] });
+    await assert.rejects(changed.manager.run('add', undefined, 'io.github.example/server', undefined, async scope => {
+      validated = scope;
+      confirmedBeforeValidation = changed.warnings.length === 1;
+      throw new Error('The MCP registry changed after these details loaded.');
+    }), /registry changed/);
+    assert.deepEqual(plain(validated), plain(global));
+    assert.equal(confirmedBeforeValidation, true);
+    assert.equal(changed.warnings.length, 1, 'Revalidate after the user confirms the destination and install');
+    assert.equal(changed.commands.length, 0, 'Do not install after the reviewed registry changes');
+
+    let current: Scope | undefined;
+    const valid = harness(project, global, { picks: ['Global (user)'], inputs: [''] });
+    await valid.manager.run('add', undefined, 'io.github.example/server', undefined, async scope => { current = scope; });
+    assert.deepEqual(plain(current), plain(global));
+    assert.equal(valid.commands.length, 1);
   } finally { await rm(root, { recursive: true, force: true }); }
 });
 

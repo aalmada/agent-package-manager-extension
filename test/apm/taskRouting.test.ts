@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { homedir, tmpdir } from 'node:os';
 import { createRequire } from 'node:module';
 import { join, resolve } from 'node:path';
 import { runInNewContext } from 'node:vm';
@@ -220,7 +220,7 @@ function harness(options: { failStart?: boolean; finishDuringStart?: boolean; fi
     nativeOperations: new Set(), results: new Map(), search: '', refreshNotices: new Set(), readmeNotices: new Set(),
     catalogSnapshots: new Map(), marketplaceRecovery: new Map(), updateSnapshots: new Map(), probeSnapshots: new Map(),
     authentication: { invalidate() {}, hosts: () => [], accessPass: () => ({ generation: 0, selections: new Map() }) },
-    settingsSync: { retry() {} },
+    settingsSync: { retry() {}, settled: async () => {} },
     commandEnvironment: async () => options.token ? { GITHUB_APM_PAT: options.token } : {},
     allowRemoteImages: () => false,
     showTextResult: async (title: string, content: string) => { previews.push({ title, content }); },
@@ -1720,46 +1720,42 @@ test('marketplace validation and audit select the user registration, not a proje
   assert.equal(invalid.argv.length, 0);
 });
 
-test('MCP registry discovery runs only the selected explicit query and preserves nonzero output', async () => {
-  const listed = harness({
-    picks: [0],
-    output: () => ({ stdout: 'io.github.example/issues  Issue tracking server', stderr: '', exitCode: 0 })
-  });
-  await listed.extension.discoverMcpServers();
-  assert.deepEqual(Array.from(listed.argv[0]), ['mcp', 'list']);
-  assert.match(listed.previews[0].content, /Issue tracking server/);
+test('MCP registry discovery opens in-page search or details and keeps APM reports explicit', async () => {
+  const opened: unknown[][] = [];
+  for (const [pick, input, expected] of [[0, undefined, { query: '' }], [1, 'issue tracker', { query: 'issue tracker' }], [2, 'io.github.example/issues', { name: 'io.github.example/issues' }]] as const) {
+    const host = harness({ picks: [pick], inputs: input === undefined ? [] : [input] });
+    Reflect.set(host.extension, 'openMcpPage', async (...args: unknown[]) => { opened.push(args); });
+    await host.extension.discoverMcpServers();
+    assert.equal(host.argv.length, 0, 'Discovery opens the package browser instead of running APM');
+    assert.equal((opened.at(-1)![0] as Scope).kind, 'workspace');
+    assert.equal(JSON.stringify(opened.at(-1)![1]), JSON.stringify(expected));
+  }
+  const cancelled = harness({ picks: [1], inputs: [undefined] });
+  Reflect.set(cancelled.extension, 'openMcpPage', async () => { throw new Error('Cancelled input must not open a page.'); });
+  await cancelled.extension.discoverMcpServers();
 
   const host = harness({
-    picks: [1],
-    inputs: ['issue tracker'],
     output: args => ({
-      stdout: args[1] === 'search' ? 'io.github.example/issues  Issue tracking server' : '',
+      stdout: args[1] === 'search' ? 'io.github.example/issues  Issue tracking server' : 'io.github.example/all',
       stderr: 'Registry used: https://registry.example.test',
-      exitCode: 1
+      exitCode: args[1] === 'search' ? 1 : 0
     })
   });
-  await host.extension.discoverMcpServers();
-  assert.deepEqual(Array.from(host.argv[0]), ['mcp', 'search', 'issue tracker']);
+  const context = { mode: 'gallery', gallery: true, extra: {} };
+  const registryUrl = process.env.MCP_REGISTRY_URL;
+  process.env.MCP_REGISTRY_URL = 'https://registry.example.test/';
+  try {
+    await host.extension.handle({ type: 'mcpSearch', action: 'report', query: 'issue tracker', projectKey: 'workspace:/project' }, context as never);
+    await host.extension.handle({ type: 'mcpSearch', action: 'report', query: '' }, context as never);
+  } finally { if (registryUrl === undefined) delete process.env.MCP_REGISTRY_URL; else process.env.MCP_REGISTRY_URL = registryUrl; }
+  assert.deepEqual(host.argv.map(args => Array.from(args)), [['mcp', 'search', 'issue tracker'], ['mcp', 'list']]);
   assert.match(host.previews[0].content, /Exit code: 1/);
   assert.match(host.previews[0].content, /Issue tracking server/);
-  assert.match(host.previews[0].content, /registry\.example\.test/);
-  assert.match(host.confirmations[0], /reported findings or exited with code 1/);
+  assert.match(host.previews[0].title, /MCP registry search: "issue tracker" \(https:\/\/registry\.example\.test\)/, 'Reports name the query and registry');
+  assert.match(host.previews[1].title, /MCP registry servers \(https:\/\/registry\.example\.test\)/);
   assert.equal(host.executionScopes[0]?.kind, 'workspace');
-
-  const shown = harness({
-    picks: [2],
-    inputs: ['io.github.example/issues']
-  });
-  const opened: unknown[][] = [];
-  Reflect.set(shown.extension, 'openDiscoveredMcpDetails', async (...args: unknown[]) => { opened.push(args); });
-  await shown.extension.discoverMcpServers();
-  assert.equal(shown.argv.length, 0, 'Showing details no longer runs a text report');
-  assert.equal((opened[0][0] as Scope).kind, 'workspace');
-  assert.equal(opened[0][1], 'io.github.example/issues');
-
-  const cancelled = harness({ picks: [2], inputs: [undefined] });
-  await cancelled.extension.discoverMcpServers();
-  assert.equal(cancelled.argv.length, 0);
+  assert.equal(host.executionScopes[1]?.kind, 'global', 'Without a project key, the report runs in the global scope');
+  assert.equal(Reflect.get(context.extra, 'mcpSearch'), undefined, 'Reports do not change the search page');
 });
 
 test('MCP discovery opens the existing package browser and handles pending detail lookups', async () => {
@@ -1776,14 +1772,14 @@ test('MCP discovery opens the existing package browser and handles pending detai
     assert.equal((args[0] as { mode: string }).mode, 'gallery');
     shown.push(args);
   });
-  await Reflect.get(host.extension, 'openDiscoveredMcpDetails').call(host.extension, scope, 'remote');
+  await Reflect.get(host.extension, 'openMcpPage').call(host.extension, scope, { name: 'remote' });
   assert.equal(JSON.stringify(messages), JSON.stringify([{ type: 'showSection', section: 'mcp' }]));
   assert.deepEqual(shown[0].slice(1), ['project', 'remote', 'workspace:/project', false, true]);
 
   const pendingMessages: unknown[] = [], pendingShown: unknown[][] = [];
   const pendingContext = {
     mode: 'gallery', gallery: true, extra: {},
-    pendingMcpDetails: { scope: 'project', projectKey: 'workspace:/project', name: 'unlisted' },
+    pendingMcp: { scope: 'project', projectKey: 'workspace:/project', name: 'unlisted' },
     panel: { reveal() {} },
     webview: { postMessage: async (message: unknown) => { pendingMessages.push(message); return true; } }
   };
@@ -1793,8 +1789,8 @@ test('MCP discovery opens the existing package browser and handles pending detai
   Reflect.set(host.extension, 'send', () => {});
   Reflect.set(host.extension, 'refresh', async () => {});
   Reflect.set(host.extension, 'showMcpDetails', async (...args: unknown[]) => { pendingShown.push(args); });
-  await Reflect.get(host.extension, 'openDiscoveredMcpDetails').call(host.extension, scope, 'newer');
-  assert.equal((pendingContext as { pendingMcpDetails?: unknown }).pendingMcpDetails, undefined, 'A newer lookup replaces the pending lookup before ready');
+  await Reflect.get(host.extension, 'openMcpPage').call(host.extension, scope, { name: 'newer' });
+  assert.equal((pendingContext as { pendingMcp?: unknown }).pendingMcp, undefined, 'A newer lookup replaces the pending lookup before ready');
   assert.deepEqual(pendingShown.map(args => args[2]), ['newer']);
   await host.extension.handle({ type: 'ready' }, pendingContext as never);
   assert.equal(JSON.stringify(pendingMessages), JSON.stringify([
@@ -1815,7 +1811,7 @@ test('MCP discovery opens the existing package browser and handles pending detai
   Reflect.set(host.extension, 'refresh', () => slowRefresh);
   const raceContext = {
     mode: 'gallery', gallery: true, extra: {},
-    pendingMcpDetails: { scope: 'project', projectKey: 'workspace:/project', name: 'old' },
+    pendingMcp: { scope: 'project', projectKey: 'workspace:/project', name: 'old' },
     panel: { reveal() {} }, webview: { postMessage: async () => true }
   };
   panels.set('race', raceContext);
@@ -1826,18 +1822,33 @@ test('MCP discovery opens the existing package browser and handles pending detai
     target.pageGeneration = (target.pageGeneration ?? 0) + 1;
   });
   const ready = host.extension.handle({ type: 'ready' }, raceContext as never);
-  assert.equal(raceContext.pendingMcpDetails, undefined, 'Consume pending details before awaiting refresh');
-  await Reflect.get(host.extension, 'openDiscoveredMcpDetails').call(host.extension, scope, 'newer');
+  assert.equal(raceContext.pendingMcp, undefined, 'Consume pending details before awaiting refresh');
+  await Reflect.get(host.extension, 'openMcpPage').call(host.extension, scope, { name: 'newer' });
   finishRefresh();
   await ready;
   assert.deepEqual(raceShown.map(args => args[2]), ['newer'], 'Do not replace a newer lookup after refresh');
+
+  let finishClosedRefresh!: () => void;
+  const closedRefresh = new Promise<void>(resolve => { finishClosedRefresh = resolve; });
+  Reflect.set(host.extension, 'refresh', () => closedRefresh);
+  const closedContext = {
+    mode: 'gallery', gallery: true, extra: {},
+    pendingMcp: { scope: 'project', projectKey: 'workspace:/project', name: 'must-not-reopen' },
+    panel: { reveal() {} }, webview: { postMessage: async () => true }
+  };
+  panels.set('closed-search', closedContext);
+  const closedReady = host.extension.handle({ type: 'ready' }, closedContext as never);
+  await host.extension.handle({ type: 'mcpSearch', action: 'close' }, closedContext as never);
+  finishClosedRefresh();
+  await closedReady;
+  assert.deepEqual(raceShown.map(args => args[2]), ['newer'], 'Closing search invalidates an older pending page while refresh is running');
 
   let finishDisposedRefresh!: () => void;
   const disposedRefresh = new Promise<void>(resolve => { finishDisposedRefresh = resolve; });
   Reflect.set(host.extension, 'refresh', () => disposedRefresh);
   const disposedContext = {
     mode: 'gallery', gallery: true, extra: {},
-    pendingMcpDetails: { scope: 'project', projectKey: 'workspace:/project', name: 'closed' },
+    pendingMcp: { scope: 'project', projectKey: 'workspace:/project', name: 'closed' },
     panel: { reveal() {} }, webview: { postMessage: async () => true }
   };
   panels.set('disposed', disposedContext);
@@ -1869,6 +1880,43 @@ test('MCP commands delegate to the manager and run mutations serialized with pro
   const untrusted = harness({ trusted: false });
   await assert.rejects(Reflect.get(untrusted.extension, 'executeMutation').call(untrusted.extension, global, 'Add', ['install']), /Trust this workspace/);
   assert.equal(untrusted.argv.length, 0);
+});
+
+test('MCP mutations drain settings sync before registry revalidation in the mutation queue', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'apm-mcp-mutation-sync-'));
+  try {
+    const apmHome = join(root, '.apm');
+    await mkdir(apmHome);
+    await writeFile(join(apmHome, 'config.json'), JSON.stringify({ mcp_registry_url: 'https://registry.example' }));
+    const scope: Scope = { kind: 'workspace', label: 'project', path: root };
+    const host = harness({ root, scope });
+    const serialize = Object.getPrototypeOf(host.extension).serialize.bind(host.extension) as <T>(key: string, operation: () => Promise<T>) => Promise<T>;
+    Reflect.set(host.extension, 'serialize', serialize);
+    let syncFinished = false, syncCalls = 0, registryUrl: string | undefined;
+    Reflect.set(host.extension, 'settingsSync', {
+      settled: async () => {
+        syncCalls++;
+        await serialize('apm-mutations', async () => { syncFinished = true; });
+      }
+    });
+    const readRegistryAt = Reflect.get(host.extension, 'readMcpRegistryAt') as (...args: unknown[]) => Promise<{ url: string }>;
+    const execute: (scope: Scope, title: string, args: string[], requireManifest: boolean, beforeExecute: () => Promise<void>) => Promise<{ exitCode: number }> =
+      Reflect.get(host.extension, 'executeMutation').bind(host.extension);
+    const mutation = execute(scope, 'Adding MCP server server', ['install', '--mcp', 'server'], false, async () => {
+      assert.equal(syncFinished, true, 'Settings sync must finish before the mutation acquires the queue');
+      registryUrl = (await readRegistryAt.call(host.extension, root, undefined, { ...process.env, APM_HOME: apmHome })).url;
+    });
+    let timeout: ReturnType<typeof setTimeout> | undefined;
+    try {
+      await Promise.race([
+        mutation,
+        new Promise<never>((_, reject) => { timeout = setTimeout(() => reject(new Error('MCP mutation deadlocked with settings sync')), 1000); })
+      ]);
+    } finally { if (timeout) clearTimeout(timeout); }
+    assert.equal(syncCalls, 1, 'The in-queue registry check must not wait on settings sync again');
+    assert.equal(registryUrl, 'https://registry.example');
+    assert.deepEqual(Array.from(host.argv[0]), ['install', '--mcp', 'server']);
+  } finally { await rm(root, { recursive: true, force: true }); }
 });
 
 test('MCP registry details load in place anonymously, reuse a cache, and ignore self-defined servers', async () => {
@@ -2013,6 +2061,202 @@ test('MCP APM reports retain the registry selected by the details page', async (
     emptyMessage: 'empty', environment: { MCP_REGISTRY_URL: 'https://custom.example' }
   });
   assert.deepEqual(environments, [{ MCP_REGISTRY_URL: 'https://custom.example' }]);
+});
+
+test('MCP registry changes wait for settings sync, mark loaded details stale, and block adding from them', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'apm-mcp-registry-change-'));
+  const env = { MCP_REGISTRY_URL: process.env.MCP_REGISTRY_URL, PROXY_REGISTRY_ONLY: process.env.PROXY_REGISTRY_ONLY, APM_HOME: process.env.APM_HOME };
+  try {
+    delete process.env.MCP_REGISTRY_URL; delete process.env.PROXY_REGISTRY_ONLY; process.env.APM_HOME = join(root, '.apm');
+    await mkdir(join(root, '.apm'));
+    const config = (url: string) => writeFile(join(root, '.apm', 'config.json'), JSON.stringify({ mcp_registry_url: url }));
+    await config('https://old.example');
+    const host = harness({ root, scope: { kind: 'workspace', label: 'project', path: root } });
+    let release!: () => void;
+    const sync = new Promise<void>(resolve => { release = resolve; });
+    Reflect.set(host.extension, 'settingsSync', { settled: () => sync });
+    const requests: string[] = [];
+    Reflect.set(host.extension, 'mcpDetailCache', new Map());
+    Reflect.set(host.extension, 'readMcpManifest', async () => undefined);
+    Reflect.set(host.extension, 'mcpRegistryFetch', async (url: string) => {
+      requests.push(url);
+      return new Response(JSON.stringify({ server: { name: 'server' } }));
+    });
+    const runs: unknown[][] = [];
+    const globalScope = host.extension.state.scopes.find(scope => scope.kind === 'global')!;
+    Reflect.set(host.extension, 'mcpManager', { run: async (...args: unknown[]) => {
+      runs.push(args);
+      if (typeof args[4] === 'function') await (args[4] as (scope: Scope) => Promise<void>)(globalScope);
+    } });
+    const context = { mode: 'gallery', gallery: true, extra: {} } as Panel;
+    host.extension.panels.set('gallery', context as never);
+    const loading = Reflect.get(host.extension, 'showMcpDetails').call(host.extension, context, 'project', 'server', 'workspace:' + root, false, true);
+    await config('https://new.example');
+    release();
+    await loading;
+    assert.match(requests[0], /^https:\/\/new\.example\//, 'Resolve the registry only after settings synchronization settles');
+
+    await Reflect.get(host.extension, 'checkMcpRegistries').call(host.extension);
+    assert.equal((context.extra.mcpDetail as { registryChanged?: boolean }).registryChanged, undefined, 'An unchanged registry stays current');
+    await config('https://other.example');
+    await host.extension.handle({ type: 'mcp', action: 'add', name: 'server' }, context as never).then(
+      () => assert.fail('Adding must fail after a registry change'), error => assert.match(String(error), /Refresh details/));
+    assert.equal((context.extra.mcpDetail as { registryChanged?: boolean }).registryChanged, true);
+    assert.equal(runs.length, 0);
+
+    await Reflect.get(host.extension, 'showMcpDetails').call(host.extension, context, 'project', 'server', 'workspace:' + root, true, true);
+    assert.equal((context.extra.mcpDetail as { registryChanged?: boolean }).registryChanged, undefined, 'Refresh clears the stale registry');
+    const readRegistryAt = Reflect.get(host.extension, 'readMcpRegistryAt') as (...args: unknown[]) => Promise<{ url: string; source: string }>;
+    Reflect.set(host.extension, 'readMcpRegistryAt', (cwd: string, ...args: unknown[]) => cwd === homedir()
+      ? Promise.resolve({ url: 'https://different-global.example', source: 'config' })
+      : readRegistryAt.call(host.extension, cwd, ...args));
+    await assert.rejects(host.extension.handle({ type: 'mcp', action: 'add', name: 'server' }, context as never), /registry changed/);
+    assert.deepEqual(runs[0].slice(0, 4), ['add', undefined, 'server', undefined]);
+    assert.equal(typeof runs[0][4], 'function', 'Revalidate the registry after destination selection and confirmation');
+    assert.equal((context.extra.mcpDetail as { registryChanged?: boolean }).registryChanged, true,
+      'Mark details stale when the chosen destination resolves a different registry');
+    await config('https://changed-again.example');
+    await Reflect.get(host.extension, 'checkMcpRegistries').call(host.extension);
+    assert.equal((context.extra.mcpDetail as { registryChanged?: boolean }).registryChanged, true);
+
+    await config('https://details-race-before.example');
+    let startDetails!: () => void, finishDetails!: () => void;
+    const detailsStarted = new Promise<void>(resolve => { startDetails = resolve; });
+    const detailsGate = new Promise<void>(resolve => { finishDetails = resolve; });
+    Reflect.set(host.extension, 'mcpRegistryFetch', async () => {
+      startDetails();
+      await detailsGate;
+      return new Response(JSON.stringify({ server: { name: 'server-race' } }));
+    });
+    const loadingDetails = Reflect.get(host.extension, 'showMcpDetails').call(host.extension, context, 'project', 'server-race', 'workspace:' + root, false, true);
+    await detailsStarted;
+    await config('https://details-race-after.example');
+    finishDetails();
+    await loadingDetails;
+    assert.equal((context.extra.mcpDetail as { registryChanged?: boolean }).registryChanged, true,
+      'Details completed from a registry that changed during the request are marked stale');
+    assert.equal((context.extra.mcpDetail as { server?: { name: string } }).server?.name, 'server-race');
+  } finally {
+    for (const [key, value] of Object.entries(env)) if (value === undefined) delete process.env[key]; else process.env[key] = value;
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test('MCP registry search pages, caches, and goes stale with the registry while details return to results', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'apm-mcp-search-'));
+  const env = { MCP_REGISTRY_URL: process.env.MCP_REGISTRY_URL, PROXY_REGISTRY_ONLY: process.env.PROXY_REGISTRY_ONLY, APM_HOME: process.env.APM_HOME };
+  try {
+    delete process.env.MCP_REGISTRY_URL; delete process.env.PROXY_REGISTRY_ONLY; process.env.APM_HOME = join(root, '.apm');
+    await mkdir(join(root, '.apm'));
+    const config = (url: string) => writeFile(join(root, '.apm', 'config.json'), JSON.stringify({ mcp_registry_url: url }));
+    await config('https://old.example');
+    const host = harness({ root, scope: { kind: 'workspace', label: 'project', path: root } });
+    const projectKey = 'workspace:' + root;
+    const requests: string[] = [];
+    Reflect.set(host.extension, 'mcpSearchCache', new Map());
+    Reflect.set(host.extension, 'mcpRegistryFetch', async (url: string) => {
+      requests.push(url);
+      const cursor = new URL(url).searchParams.get('cursor');
+      return new Response(JSON.stringify(cursor
+        ? { servers: [{ server: { name: 'io.example/a' } }, { server: { name: requests.length > 4 ? 'io.example/fresh-c' : 'io.example/c' } }],
+          metadata: requests.length > 4 ? { nextCursor: 'next2' } : {} }
+        : { servers: [{ server: { name: 'io.example/a' } }, { server: { name: 'io.example/b' } }], metadata: { nextCursor: 'next' } }));
+    });
+    const details: unknown[][] = [];
+    Reflect.set(host.extension, 'showMcpDetails', async (target: Panel, ...args: unknown[]) => {
+      details.push(args);
+      target.extra.mcpDetail = { scope: args[0], name: args[1], lookup: true, loading: false } as never;
+    });
+    const context = { mode: 'gallery', gallery: true, extra: {} } as Panel;
+    host.extension.panels.set('gallery', context as never);
+    const search = () => context.extra.mcpSearch as { query?: string; results: { name: string }[]; more: boolean; registry?: { url: string }; registryChanged?: boolean; loading: boolean };
+
+    await host.extension.handle(parseMessage({ type: 'mcpSearch', action: 'open', projectKey }), context as never);
+    assert.equal(requests.length, 1, 'Explicitly opening registry search loads the first page');
+    assert.equal(new URL(requests[0]).searchParams.get('search'), null, 'The initial page lists servers without a search filter');
+    assert.equal(search().query, '');
+    assert.deepEqual([...search().results.map(server => server.name)], ['io.example/a', 'io.example/b']);
+    assert.equal(search().more, true);
+    assert.throws(() => parseMessage({ type: 'mcpSearch', action: 'search', query: '--registry' }), /malformed/);
+    assert.throws(() => parseMessage({ type: 'mcpSearch', action: 'search', query: 'https://user:secret@example.test' }), /malformed/);
+
+    await host.extension.handle(parseMessage({ type: 'mcpSearch', action: 'search', query: ' issues ', projectKey }), context as never);
+    assert.match(requests[1], /^https:\/\/old\.example\/v0\.1\/servers\?.*search=issues/);
+    assert.deepEqual([...search().results.map(server => server.name)], ['io.example/a', 'io.example/b']);
+    assert.equal(search().more, true);
+    assert.doesNotMatch(JSON.stringify(context.extra), /next/, 'The cursor stays in the extension host');
+
+    const loaded = search();
+    await host.extension.handle(parseMessage({ type: 'mcpSearch', action: 'open', projectKey }), context as never);
+    assert.equal(requests.length, 2, 'Reopening an existing search does not start another request');
+    assert.equal(search(), loaded, 'Reopening preserves the query, results, and pagination');
+
+    await host.extension.handle(parseMessage({ type: 'mcpSearch', action: 'more', projectKey }), context as never);
+    assert.match(requests[2], /cursor=next/);
+    assert.deepEqual([...search().results.map(server => server.name)], ['io.example/a', 'io.example/b', 'io.example/c'], 'Load more appends unique servers');
+    assert.equal(search().more, false);
+    await assert.rejects(host.extension.handle(parseMessage({ type: 'mcpSearch', action: 'more', projectKey }), context as never), /no longer current/);
+
+    await host.extension.handle(parseMessage({ type: 'mcpSearch', action: 'search', query: 'issues', projectKey }), context as never);
+    assert.equal(requests.length, 3, 'Repeat searches reuse cached pages');
+    await host.extension.handle(parseMessage({ type: 'mcpSearch', action: 'refresh', projectKey }), context as never);
+    assert.equal(requests.length, 4, 'Refresh bypasses the cache');
+    assert.match(requests[3], /search=issues/);
+    await host.extension.handle(parseMessage({ type: 'mcpSearch', action: 'more', projectKey }), context as never);
+    assert.equal(requests.length, 5, 'Refresh invalidates cached continuation pages');
+    assert.ok(search().results.some(server => server.name === 'io.example/fresh-c'), 'Load more uses the refreshed continuation page');
+
+    await config('https://new.example');
+    await Reflect.get(host.extension, 'checkMcpRegistries').call(host.extension);
+    assert.equal(search().registryChanged, true);
+    await assert.rejects(host.extension.handle(parseMessage({ type: 'mcpSearch', action: 'more', projectKey }), context as never), /registry changed/);
+    await host.extension.handle(parseMessage({ type: 'mcpSearch', action: 'search', query: 'issues', projectKey }), context as never);
+    assert.match(requests.at(-1)!, /^https:\/\/new\.example\//);
+    assert.equal(search().registryChanged, undefined);
+    assert.equal(search().more, true, 'A fresh search retains its continuation cursor');
+    const beforeStaleMore = requests.length;
+    await config('https://changed-without-refresh.example');
+    await assert.rejects(host.extension.handle(parseMessage({ type: 'mcpSearch', action: 'more', projectKey }), context as never), /registry changed/);
+    assert.equal(requests.length, beforeStaleMore, 'Reject continuation requests when the resolved registry changed');
+    assert.equal(search().registryChanged, true, 'Mark results stale before refusing continuation');
+
+    await config('https://search-race-before.example');
+    let startSearch!: () => void, finishSearch!: () => void;
+    const searchStarted = new Promise<void>(resolve => { startSearch = resolve; });
+    const searchGate = new Promise<void>(resolve => { finishSearch = resolve; });
+    Reflect.set(host.extension, 'mcpRegistryFetch', async (url: string) => {
+      requests.push(url);
+      startSearch();
+      await searchGate;
+      return new Response(JSON.stringify({ servers: [{ server: { name: 'io.example/raced' } }], metadata: {} }));
+    });
+    const racingSearch = host.extension.handle(parseMessage({ type: 'mcpSearch', action: 'search', query: 'race', projectKey }), context as never);
+    await searchStarted;
+    await config('https://search-race-after.example');
+    finishSearch();
+    await racingSearch;
+    assert.equal(search().registryChanged, true, 'Mark a completed search stale when its registry changed during the request');
+    assert.equal(search().registry?.url, 'https://search-race-before.example');
+    assert.ok(search().results.some(server => server.name === 'io.example/raced'));
+
+    await host.extension.handle(parseMessage({ type: 'mcp', action: 'lookup', scope: 'project', name: 'io.example/b', projectKey }), context as never);
+    assert.deepEqual(details[0], ['project', 'io.example/b', projectKey, false, true], 'Result details open as an undeclared lookup');
+    Reflect.set(host.extension, 'closeMcpDetails', (target: Panel) => { target.extra.mcpDetail = undefined; });
+    await host.extension.handle({ type: 'back' }, context as never);
+    assert.equal(context.extra.mcpDetail, undefined);
+    assert.equal(search().query, 'race', 'Back from details returns to the latest results');
+    await host.extension.handle({ type: 'back' }, context as never);
+    assert.equal(context.extra.mcpSearch, undefined, 'Back from results returns to the MCP servers list');
+
+    await host.extension.handle(parseMessage({ type: 'mcpSearch', action: 'search', query: 'issues', projectKey }), context as never);
+    context.extra.mcpDetail = { scope: 'project', name: 'io.example/a', loading: false } as never;
+    await host.extension.handle(parseMessage({ type: 'mcpSearch', action: 'close' }), context as never);
+    assert.equal(context.extra.mcpSearch, undefined, 'Leaving the section closes search and details together');
+    assert.equal(context.extra.mcpDetail, undefined);
+  } finally {
+    for (const [key, value] of Object.entries(env)) if (value === undefined) delete process.env[key]; else process.env[key] = value;
+    await rm(root, { recursive: true, force: true });
+  }
 });
 
 test('management page actions reject stale projects and scoped initialization keeps its destination', async () => {

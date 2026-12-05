@@ -146,6 +146,10 @@ test('marketplace icon actions keep details readable and accessible at narrow wi
   await postMessage(page, { type: 'state', state });
   await page.locator('#gallery-nav-mcp').click();
   await expect(page.getByLabel('Workspace folder')).toBeVisible();
+  await page.getByRole('button', { name: 'Search MCP registry' }).hover();
+  await expect(tooltip).toBeVisible();
+  await expect(tooltip).toHaveText('Search MCP registry (may use network)');
+  await page.screenshot({ path: testInfo.outputPath('mcp-search-tooltip-narrow.png') });
   await page.getByRole('button', { name: 'Install declared project MCP servers' }).click();
   await expect(page.locator('html')).toHaveAttribute('data-last-message', '{"type":"mcp","action":"install","scope":"project","projectKey":"workspace:/project"}');
   await page.screenshot({ path: testInfo.outputPath('mcp-multi-root-narrow.png') });
@@ -658,6 +662,9 @@ for (const theme of ['dark', 'light', 'high-contrast']) {
     await expect(page.locator('.gallery-group-heading > span:first-child')).toHaveText(['copilot-plugins', 'team-skills']);
     await expect(page.locator('.gallery-main img')).toHaveCount(0);
     const cards = page.locator('.package-card');
+    const packageVersionStyle = await cards.first().locator('.version').evaluate(element => ({
+      color: getComputedStyle(element).color, fontSize: getComputedStyle(element).fontSize
+    }));
     const [first, second] = [(await cards.nth(0).boundingBox())!, (await cards.nth(1).boundingBox())!];
     expect(second.y).toBe(first.y);
     expect(second.x).toBeGreaterThan(first.x + first.width);
@@ -775,5 +782,72 @@ for (const theme of ['dark', 'light', 'high-contrast']) {
     await expect(lastFilter).toBeInViewport();
     expect(await page.locator('#gallery-sidebar').evaluate(element => element.scrollTop)).toBeGreaterThan(0);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+
+    await page.locator('#gallery-nav-mcp').click();
+    const mcpSearch: State = {
+      ...state,
+      mcpSearch: {
+        scope: 'project', projectKey: 'workspace:/project', query: 'issues',
+        registry: { url: 'https://registry.example', source: 'config' },
+        results: [
+          { name: 'io.example/issues', title: 'Issues', description: 'A fictional issue-tracking server with a deliberately long summary to exercise wrapping in narrow layouts.', version: '1.0.0', status: 'deprecated', remotes: ['streamable-http'], packages: ['npm'] },
+          { name: 'io.example/other', title: 'Another fictional server', remotes: [], packages: [] }
+        ],
+        more: true, loading: false
+      }
+    };
+    await postMessage(page, { type: 'state', state: mcpSearch });
+    await expect(page.getByRole('heading', { name: 'Registry servers' })).toHaveCount(0);
+    await expect(page.getByRole('heading', { name: 'Results for "issues"' })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Load more' })).toBeVisible();
+    await page.setViewportSize({ width: 809, height: 640 });
+    const result = page.locator('.mcp-row').first(), version = result.locator('.version');
+    await expect(version).toHaveText('1.0.0');
+    await expect(version).toHaveCSS('color', packageVersionStyle.color);
+    await expect(version).toHaveCSS('font-size', packageVersionStyle.fontSize);
+    await expect(version).not.toHaveClass(/badge/);
+    const resultTitleBox = (await result.locator('.marketplace-title').boundingBox())!, versionBox = (await version.boundingBox())!;
+    expect(versionBox.x + versionBox.width).toBeCloseTo(resultTitleBox.x + resultTitleBox.width, 0);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+    await page.screenshot({ path: testInfo.outputPath(`mcp-registry-search-${theme}.png`) });
+    await page.setViewportSize({ width: 320, height: 640 });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+    expect(await page.locator('#gallery-main').evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
+    await page.screenshot({ path: testInfo.outputPath(`mcp-registry-search-narrow-${theme}.png`) });
+    const longVersion = '1.' + '2'.repeat(254);
+    mcpSearch.mcpSearch!.results[1].version = longVersion;
+    await postMessage(page, { type: 'state', state: mcpSearch });
+    await expect(page.locator('.mcp-row').last().locator('.version')).toHaveText(longVersion);
+    expect(await page.locator('#gallery-main').evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
+
+    await page.setViewportSize({ width: 809, height: 640 });
+    const resultName = 'io.example/server-19';
+    const scrollSearch: State = {
+      ...mcpSearch,
+      mcpSearch: {
+        ...mcpSearch.mcpSearch!,
+        results: Array.from({ length: 20 }, (_, i) => ({
+          name: `io.example/server-${i}`, title: `Server ${i}`, description: `Description for server ${i}`,
+          remotes: [], packages: []
+        }))
+      }
+    };
+    await postMessage(page, { type: 'state', state: scrollSearch });
+    const openedResult = page.locator('.mcp-row').last().getByRole('button', { name: `Show registry details for ${resultName}` });
+    await openedResult.scrollIntoViewIfNeeded();
+    const searchScroll = await page.locator('#gallery-main').evaluate(element => element.scrollTop);
+    expect(searchScroll).toBeGreaterThan(0);
+    await openedResult.click();
+    await postMessage(page, { type: 'state', state: {
+      ...scrollSearch,
+      mcpDetail: { scope: 'project', projectKey: 'workspace:/project', name: resultName, lookup: true, loading: true }
+    } });
+    await expect(page.locator('#gallery-main')).toHaveJSProperty('scrollTop', 0);
+    await page.getByRole('button', { name: 'Back to search results' }).click();
+    await postMessage(page, { type: 'state', state: scrollSearch });
+    const restoredResult = page.locator('.mcp-row').last().getByRole('button', { name: `Show registry details for ${resultName}` });
+    await expect(restoredResult).toBeFocused();
+    await expect(restoredResult).toBeInViewport();
+    expect(await page.locator('#gallery-main').evaluate(element => element.scrollTop)).toBe(searchScroll);
   });
 }
