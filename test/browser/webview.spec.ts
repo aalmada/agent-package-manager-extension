@@ -819,5 +819,35 @@ for (const theme of ['dark', 'light', 'high-contrast']) {
     await postMessage(page, { type: 'state', state: mcpSearch });
     await expect(page.locator('.mcp-row').last().locator('.version')).toHaveText(longVersion);
     expect(await page.locator('#gallery-main').evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
+
+    await page.setViewportSize({ width: 809, height: 640 });
+    const resultName = 'io.example/server-19';
+    const scrollSearch: State = {
+      ...mcpSearch,
+      mcpSearch: {
+        ...mcpSearch.mcpSearch!,
+        results: Array.from({ length: 20 }, (_, i) => ({
+          name: `io.example/server-${i}`, title: `Server ${i}`, description: `Description for server ${i}`,
+          remotes: [], packages: []
+        }))
+      }
+    };
+    await postMessage(page, { type: 'state', state: scrollSearch });
+    const openedResult = page.locator('.mcp-row').last().getByRole('button', { name: `Show registry details for ${resultName}` });
+    await openedResult.scrollIntoViewIfNeeded();
+    const searchScroll = await page.locator('#gallery-main').evaluate(element => element.scrollTop);
+    expect(searchScroll).toBeGreaterThan(0);
+    await openedResult.click();
+    await postMessage(page, { type: 'state', state: {
+      ...scrollSearch,
+      mcpDetail: { scope: 'project', projectKey: 'workspace:/project', name: resultName, lookup: true, loading: true }
+    } });
+    await expect(page.locator('#gallery-main')).toHaveJSProperty('scrollTop', 0);
+    await page.getByRole('button', { name: 'Back to search results' }).click();
+    await postMessage(page, { type: 'state', state: scrollSearch });
+    const restoredResult = page.locator('.mcp-row').last().getByRole('button', { name: `Show registry details for ${resultName}` });
+    await expect(restoredResult).toBeFocused();
+    await expect(restoredResult).toBeInViewport();
+    expect(await page.locator('#gallery-main').evaluate(element => element.scrollTop)).toBe(searchScroll);
   });
 }

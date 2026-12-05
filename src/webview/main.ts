@@ -39,6 +39,7 @@ let dependencyScope = typeof saved?.dependencyScope === 'string' ? saved.depende
 const collapsedTree = new Set<string>();
 let treeFocus = '';
 let galleryScroll = 0;
+let mcpSearchScroll = 0;
 let galleryFocus = '';
 /** Unsubmitted registry search text, and the submitted query it was last synchronized with. */
 let mcpQueryDraft = '';
@@ -177,6 +178,7 @@ function render() {
   const main = document.getElementById('gallery-main');
   const page = root.dataset.page, pageItem = root.dataset.item;
   if (main && page === 'list') galleryScroll = main.scrollTop;
+  if (main && page === 'search') mcpSearchScroll = main.scrollTop;
   const detailsScroll = main && page !== 'list' ? main.scrollTop : 0;
   root.replaceChildren();
   const gallery = isGallery();
@@ -187,12 +189,14 @@ function render() {
     : state.item ? `${state.scopeKey}|${state.item.id}` : '';
   if (gallery) Object.assign(root.dataset, { page: state.mode === 'details' || mcpDetail ? 'details' : mcpSearch ? 'search' : 'list', item: itemKey });
   else { delete root.dataset.page; delete root.dataset.item; }
+  const returningFromMcpDetails = page === 'details' && root.dataset.page === 'search' && pageItem?.startsWith('mcp|');
   if (state.mode === 'browser') renderBrowser();
   else if (gallery) renderGallery();
   else renderDetails(root);
   for (const body of root.querySelectorAll<HTMLElement>('.section-body, .gallery-sidebar')) body.scrollTop = scroll.get(body.id) ?? 0;
   const nextMain = document.getElementById('gallery-main');
-  if (nextMain) nextMain.scrollTop = root.dataset.page === 'list' ? galleryScroll : page === root.dataset.page && pageItem === itemKey ? detailsScroll : 0;
+  if (nextMain) nextMain.scrollTop = root.dataset.page === 'list' ? galleryScroll
+    : returningFromMcpDetails ? mcpSearchScroll : page === root.dataset.page && pageItem === itemKey ? detailsScroll : 0;
   if (gallery && page && page !== root.dataset.page) {
     const target = root.dataset.page === 'details' ? document.getElementById('gallery-back')
       : root.dataset.page === 'search' ? (mcpSearchFocus && document.getElementById(mcpSearchFocus)) || document.getElementById('mcp-search-input')
