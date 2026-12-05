@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.12.0
+
+- Add a **Get Started with APM** walkthrough covering CLI setup, projects, packages, MCP servers, private repositories, and compilation.
+- Search the MCP registry and inspect server details inside the package browser, with pagination, local filters, declaration indicators, and retry actions.
+- Warn when the configured MCP registry changes and prevent stale search or details from being used to add servers.
+- Improve global policy reports, marketplace health reports, lifecycle testing, and folder-scoping for scripts and project actions.
+- Offer Workspace Trust guidance for restricted-workspace errors and keep **More APM Actions** relevant to the open workspace.
+
 ## 0.11.1
 
 - Publish the validated extension package to GitHub Releases and Open VSX as well as the VS Code Marketplace.
