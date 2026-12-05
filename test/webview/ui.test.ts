@@ -1500,6 +1500,63 @@ test('MCP registry results mark only known declarations in the matching project 
   } finally { page.dom.window.close(); }
 });
 
+test('MCP search filters only loaded results and retains filters across pagination and details', () => {
+  const page = browser();
+  try {
+    Object.assign(page.state, {
+      mode: 'gallery', gallery: true, browserSearch: '',
+      mcpConfig: { project: { label: 'project', manifest: true, servers: [] }, global: { label: 'Global (user)', manifest: false, servers: [] } },
+      mcpSearch: {
+        scope: 'project', projectKey: 'workspace:/project', query: 'servers', more: true, loading: false,
+        results: [
+          { name: 'local', remotes: [], packages: ['npm'], transports: ['stdio'] },
+          { name: 'remote', remotes: ['streamable-http'], packages: [] },
+          { name: 'both', remotes: ['streamable-http'], packages: ['oci'], transports: ['streamable-http', 'stdio'] }
+        ]
+      }
+    });
+    page.update();
+    page.dom.window.dispatchEvent(new page.dom.window.MessageEvent('message', { data: { type: 'showSection', section: 'mcp' } }));
+    const document = page.document;
+    const choose = (id: string, value: string) => {
+      const select = document.querySelector<HTMLSelectElement>(id)!;
+      select.focus(); select.value = value; select.dispatchEvent(new page.dom.window.Event('change'));
+      assert.equal(document.activeElement?.id, id.slice(1));
+    };
+    const names = () => [...document.querySelectorAll('.mcp-row .marketplace-name')].map(node => node.textContent);
+    const messages = page.messages.length;
+    choose('#mcp-filter-transport', 'stdio');
+    assert.deepEqual(names(), ['local', 'both']);
+    assert.match(document.querySelector('#gallery-main')!.textContent!, /2 of 3 loaded/);
+    assert.match(document.querySelector('#mcp-search-status')!.textContent!, /2 of 3 loaded MCP servers match filters/);
+    choose('#mcp-filter-package', 'npm');
+    assert.deepEqual(names(), ['local']);
+    choose('#mcp-filter-package', 'oci');
+    assert.deepEqual(names(), ['both']);
+    choose('#mcp-filter-transport', 'streamable-http');
+    choose('#mcp-filter-package', 'npm');
+    assert.deepEqual(names(), []);
+    assert.match(document.querySelector('#gallery-main')!.textContent!, /No loaded results match these filters/);
+    assert.equal(page.messages.length, messages, 'Local filters must not send requests to the host');
+
+    page.state.mcpSearch!.results.push({ name: 'new', remotes: ['streamable-http'], packages: ['npm'] });
+    page.update();
+    assert.deepEqual(names(), ['new'], 'New pages are filtered using the current selections');
+    document.getElementById('mcp-result-new')!.click();
+    page.state.mcpDetail = { scope: 'project', projectKey: 'workspace:/project', name: 'new', lookup: true, loading: true };
+    page.update();
+    page.state.mcpDetail = undefined;
+    page.update();
+    assert.deepEqual(names(), ['new'], 'Returning from details preserves the filters');
+    assert.equal((document.querySelector('#mcp-filter-transport') as HTMLSelectElement).value, 'streamable-http');
+    page.state.mcpSearch = { ...page.state.mcpSearch!, query: 'another' };
+    page.update();
+    assert.equal((document.querySelector('#mcp-filter-transport') as HTMLSelectElement).value, '');
+    assert.equal((document.querySelector('#mcp-filter-package') as HTMLSelectElement).value, '');
+    assert.equal(names().length, 4, 'A new query resets local filters');
+  } finally { page.dom.window.close(); }
+});
+
 test('management pages expose workspace selection without changing header add destinations', () => {
   const page = browser();
   try {

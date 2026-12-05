@@ -131,7 +131,7 @@ test('registry search pages are anonymous latest-version requests summarized wit
     return new Response(JSON.stringify({
       servers: [
         entry('io.github.example/issues', { remotes: [{ type: 'streamable-http', url: 'https://mcp.example' }, { type: 'streamable-http', url: 'https://other.example' }],
-          packages: [{ registryType: 'npm', identifier: '@example/issues' }] }),
+          packages: [{ registryType: 'npm', identifier: '@example/issues', transport: { type: 'stdio' } }] }),
         entry('io.github.example/issues'), { server: { name: 'bad name' } }, 'not an entry'
       ],
       metadata: { nextCursor: 'cursor-2' }
@@ -143,7 +143,8 @@ test('registry search pages are anonymous latest-version requests summarized wit
   assert.equal(requests[0].init.credentials, 'omit');
   assert.equal(requests[0].init.redirect, 'error');
   assert.deepEqual(page, {
-    servers: [{ name: 'io.github.example/issues', description: 'io.github.example/issues server', version: '1.0.0', remotes: ['streamable-http'], packages: ['npm'] }],
+    servers: [{ name: 'io.github.example/issues', description: 'io.github.example/issues server', version: '1.0.0', remotes: ['streamable-http'], packages: ['npm'],
+      transports: ['streamable-http', 'stdio'] }],
     nextCursor: 'cursor-2'
   }, 'Deduplicate names, drop invalid entries and READMEs, and keep the continuation');
 
