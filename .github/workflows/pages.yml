@@ -2,14 +2,16 @@ name: Deploy GitHub Pages
 on:
   push:
     branches: [main]
+    # Deployed inputs only; keep the image list aligned with scripts/build-site.mjs.
+    # CI runs the site tests on pull requests, including dependency updates.
     paths:
       - site/**
       - scripts/build-site.mjs
-      - test/browser/site.spec.ts
-      - docs/images/**
+      - docs/images/package-browser-window.png
+      - docs/images/package-details.png
+      - docs/images/mcp-registry-search.png
+      - docs/images/marketplaces.png
       - media/apm.svg
-      - package.json
-      - package-lock.json
       - .github/workflows/pages.yml
   workflow_dispatch:
 permissions:

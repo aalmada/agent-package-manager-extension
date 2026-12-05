@@ -96,7 +96,7 @@ npm run test:site
 
 For a local preview, run `python3 -m http.server 4173 --bind 127.0.0.1 --directory _site` and open <http://127.0.0.1:4173/>. Stop the server after previewing. Site tests also check assets under the project's Pages URL prefix, keyboard navigation, narrow layouts, and the no-JavaScript fallback.
 
-The [Pages workflow](.github/workflows/pages.yml) builds and tests the site before deploying relevant `main` changes or a manual run on `main`. Configure **Settings > Pages > Build and deployment > Source** as **GitHub Actions**, and retain the `github-pages` environment's deployment restrictions. The site inherits the account's Pages domain and is published at <https://antaoalmada.dev/agent-package-manager-extension/>. If that domain changes, update the page's canonical/social URLs and README link. Site source and `_site/` are excluded from the VSIX.
+The [Pages workflow](.github/workflows/pages.yml) builds and tests the site before deploying it. It runs only when a `main` push changes a deployed input (site source, the build script, a selected screenshot, the favicon, or the workflow), or when started manually on `main`. When you change the screenshots copied by the build script, update the workflow's `paths` list too. Configure **Settings > Pages > Build and deployment > Source** as **GitHub Actions**, and retain the `github-pages` environment's deployment restrictions. The site inherits the account's Pages domain and is published at <https://antaoalmada.dev/agent-package-manager-extension/>. If that domain changes, update the page's canonical/social URLs and README link. Site source and `_site/` are excluded from the VSIX.
 
 ## Updating the visual command contract
 
