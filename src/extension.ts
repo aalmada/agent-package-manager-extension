@@ -1891,12 +1891,7 @@ class ApmExtension implements vscode.Disposable {
     const sameScope = previous?.scope === scope && previous.projectKey === projectKey;
     if (action === 'report') { await this.mcpSearchReport(target, query ?? (sameScope ? previous?.query : undefined) ?? ''); return; }
     if (context.extra.mcpDetail) this.closeMcpDetails(context);
-    if (action === 'open') {
-      if (!sameScope) {
-        this.invalidateMcpSearch(context);
-        context.mcpSearchCursor = undefined;
-        context.extra.mcpSearch = { scope, ...(projectKey ? { projectKey } : {}), results: [], more: false, loading: false };
-      }
+    if (action === 'open' && sameScope && previous?.query !== undefined) {
       this.send(context);
       return;
     }

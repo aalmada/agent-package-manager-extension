@@ -2090,28 +2090,36 @@ test('MCP registry search pages, caches, and goes stale with the registry while 
     const search = () => context.extra.mcpSearch as { query?: string; results: { name: string }[]; more: boolean; registry?: { url: string }; registryChanged?: boolean; loading: boolean };
 
     await host.extension.handle(parseMessage({ type: 'mcpSearch', action: 'open', projectKey }), context as never);
-    assert.equal(requests.length, 0, 'Opening the search page does not query the registry');
-    assert.equal(search().query, undefined);
+    assert.equal(requests.length, 1, 'Explicitly opening registry search loads the first page');
+    assert.equal(new URL(requests[0]).searchParams.get('search'), null, 'The initial page lists servers without a search filter');
+    assert.equal(search().query, '');
+    assert.deepEqual([...search().results.map(server => server.name)], ['io.example/a', 'io.example/b']);
+    assert.equal(search().more, true);
     assert.throws(() => parseMessage({ type: 'mcpSearch', action: 'search', query: '--registry' }), /malformed/);
     assert.throws(() => parseMessage({ type: 'mcpSearch', action: 'search', query: 'https://user:secret@example.test' }), /malformed/);
 
     await host.extension.handle(parseMessage({ type: 'mcpSearch', action: 'search', query: ' issues ', projectKey }), context as never);
-    assert.match(requests[0], /^https:\/\/old\.example\/v0\.1\/servers\?.*search=issues/);
+    assert.match(requests[1], /^https:\/\/old\.example\/v0\.1\/servers\?.*search=issues/);
     assert.deepEqual([...search().results.map(server => server.name)], ['io.example/a', 'io.example/b']);
     assert.equal(search().more, true);
     assert.doesNotMatch(JSON.stringify(context.extra), /next/, 'The cursor stays in the extension host');
 
+    const loaded = search();
+    await host.extension.handle(parseMessage({ type: 'mcpSearch', action: 'open', projectKey }), context as never);
+    assert.equal(requests.length, 2, 'Reopening an existing search does not start another request');
+    assert.equal(search(), loaded, 'Reopening preserves the query, results, and pagination');
+
     await host.extension.handle(parseMessage({ type: 'mcpSearch', action: 'more', projectKey }), context as never);
-    assert.match(requests[1], /cursor=next/);
+    assert.match(requests[2], /cursor=next/);
     assert.deepEqual([...search().results.map(server => server.name)], ['io.example/a', 'io.example/b', 'io.example/c'], 'Load more appends unique servers');
     assert.equal(search().more, false);
     await assert.rejects(host.extension.handle(parseMessage({ type: 'mcpSearch', action: 'more', projectKey }), context as never), /no longer current/);
 
     await host.extension.handle(parseMessage({ type: 'mcpSearch', action: 'search', query: 'issues', projectKey }), context as never);
-    assert.equal(requests.length, 2, 'Repeat searches reuse cached pages');
+    assert.equal(requests.length, 3, 'Repeat searches reuse cached pages');
     await host.extension.handle(parseMessage({ type: 'mcpSearch', action: 'refresh', projectKey }), context as never);
-    assert.equal(requests.length, 3, 'Refresh bypasses the cache');
-    assert.match(requests[2], /search=issues/);
+    assert.equal(requests.length, 4, 'Refresh bypasses the cache');
+    assert.match(requests[3], /search=issues/);
 
     await config('https://new.example');
     await Reflect.get(host.extension, 'checkMcpRegistries').call(host.extension);

@@ -99,7 +99,7 @@ You can also open this page from [registry search](#discover-mcp-servers) result
 
 ## Discover MCP servers
 
-Choose **Search MCP registry** (the magnifier) in the **MCP servers** section to open the search page. Opening it does not contact the registry. Enter a server name or keyword and choose **Search** or press Enter; leave the field empty to list servers. Each result shows the server name, latest version, status when it is not active, remote transports, package types, title, and description. Choose **Details** on a result to open its [registry details](#registry-details), review what it needs, and choose **Add to…** from there.
+Choose **Search MCP registry** (the magnifier) in the **MCP servers** section to open the search page and load its first 20 servers. This explicit action uses the network unless the page is cached; the main **MCP servers** page still reads only local data. Enter a server name or keyword and choose **Search** or press Enter; leave the field empty to list servers. Each result shows the server name, latest version, status when it is not active, remote transports, package types, title, and description. Choose **Details** on a result to open its [registry details](#registry-details), review what it needs, and choose **Add to…** from there. Returning from details preserves the search results.
 
 ![The package browser showing in-page search results for fictional MCP servers](images/mcp-registry-search.png)
 

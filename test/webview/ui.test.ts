@@ -1326,12 +1326,12 @@ test('package browser searches the MCP registry in place and returns from detail
     page.dom.window.dispatchEvent(new page.dom.window.MessageEvent('message', { data: { type: 'showSection', section: 'mcp' } }));
     const document = page.document;
     const message = () => JSON.stringify(page.messages.at(-1));
-    page.state.mcpSearch = { scope: 'project', projectKey: 'workspace:/project', results: [], more: false, loading: false };
+    page.state.mcpSearch = { scope: 'project', projectKey: 'workspace:/project', query: '', results: [], more: false, loading: true };
     page.update();
     assert.equal(document.querySelector('[data-page]')!.getAttribute('data-page'), 'search');
     assert.equal(document.activeElement?.id, 'mcp-search-input', 'Opening search focuses its input');
-    assert.match(document.querySelector('#gallery-main')!.textContent!, /Leave the field empty to list servers/);
-    assert.equal(document.querySelector<HTMLButtonElement>('#mcp-search-refresh')!.disabled, true, 'Nothing to refresh before a search');
+    assert.match(document.querySelector('#gallery-main')!.textContent!, /Searching the MCP registry/);
+    assert.equal(document.querySelector<HTMLButtonElement>('#mcp-search-refresh')!.disabled, true, 'Wait for the initial page before refreshing');
 
     const input = document.querySelector<HTMLInputElement>('#mcp-search-input')!;
     input.value = '--registry'; input.dispatchEvent(new page.dom.window.Event('input'));

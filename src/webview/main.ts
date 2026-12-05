@@ -815,7 +815,7 @@ function renderMcpServers(content: HTMLElement) {
   appendManagementHeader(content, title, subtitle, [
     managementControl('mcp-add', 'Add MCP server', 'add', () => mcpSend('add')),
     managementControl('mcp-browse', 'Search MCP registry', 'search', () => { galleryFocus = 'mcp-browse'; mcpSearchFocus = ''; mcpSearchSend('open'); },
-      'Search MCP registry: find servers and open their details. Searching uses the network.'),
+      'Search MCP registry: load the first page, then search or open server details. Uses the network.'),
     managementControl('mcp-registry', 'MCP registry settings', 'settings', () => mcpSend('registry'), 'MCP registry settings: choose the registry APM queries.')
   ], 'MCP servers');
   const config = state.mcpConfig;
