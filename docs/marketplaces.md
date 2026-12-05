@@ -2,6 +2,8 @@
 
 Marketplaces are package catalogs configured with APM. The **Catalog** section of the [package browser](package-browser.md) lists packages from the marketplaces effective in the selected scope.
 
+APM does not provide a central public directory for discovering marketplaces. Get a repository or catalog source from its maintainer, then register it as a user or project marketplace. This differs from the searchable MCP server registry.
+
 ## Manage marketplaces
 
 Marketplaces are configured in two places, and the **Marketplaces** section of the package browser shows both together:
@@ -79,7 +81,7 @@ Each supported repository row shows its provider and repository. Choose **Check 
 | Local path | `/path/to/marketplace`, `~/marketplaces/team` |
 
 - `marketplace.json` URLs do not take a ref.
-- Project marketplaces must use an absolute or `~/` local path; APM rejects relative paths in `apm.yml`. For user marketplaces, a relative path is resolved against the project's workspace folder.
+- Project marketplaces must use an absolute or `~/` local path; APM rejects relative paths in `apm.yml`. For user marketplaces, a relative path is resolved against the workspace folder used for the action: the selected project, or the first workspace folder when global scope is selected. Without an open workspace folder, use an absolute or `~/` path.
 - Do not put credentials in URLs; SSH usernames are allowed. Use [private repository authentication](private-repositories.md) instead.
 
 Package details follow APM's routing for hostless plugin sources in a catalog: `owner/repo` naming the catalog's own repository uses the catalog's host, and any other `owner/repo` uses `GITHUB_HOST` (GitHub.com when unset). Explicit hosts are kept. Approve a custom host before its details can load.

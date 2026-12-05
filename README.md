@@ -58,7 +58,7 @@ Run **APM: Sign in to GitHub** to connect a GitHub account, or **APM: Manage Rep
 
 ## Requirements
 
-- **A compatible desktop editor:** VS Code 1.96 or later, or a fork that supports the same extension API. For remote workspaces (SSH, WSL, or dev containers), the extension runs on the remote host.
+- **A compatible desktop editor:** VS Code 1.96 or later is the declared baseline. Other VS Code-based editors may work when they support the required extension APIs, but compatibility varies and no fork-specific version guarantees are published. See [editor compatibility](docs/getting-started.md#requirements). For remote workspaces (SSH, WSL, or dev containers), the extension runs on the remote host.
 - **APM CLI** must be available on the host where the extension runs. Install or upgrade it from the extension, or configure an existing executable with `apm.executablePath`. The extension targets APM 0.39.2 and checks command compatibility.
 - **Workspace Trust** before running APM or reading package sources.
 

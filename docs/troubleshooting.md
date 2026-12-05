@@ -36,7 +36,7 @@ For Remote Development, install APM on the remote host, not on your local machin
 
 ## APM version compatibility
 
-The extension targets APM 0.39.2. Older versions get compatibility checks, and unsupported commands or options are reported instead of failing silently. A newer version is not assumed to be compatible just because its version number is higher.
+The extension's documented compatibility baseline is APM 0.39.2. Older versions get compatibility checks, and unsupported commands or options are reported instead of failing silently. Feature-specific sections call out behavior tied to later CLI versions, such as the APM 0.39.4 MCP environment-reference behavior. A newer version is not assumed to be compatible just because its version number is higher.
 
 When the extension recommends an upgrade, a notification offers **Update APM**, and the Activity Bar badge counts it. You can also run **APM: Install or Upgrade CLI**.
 

@@ -56,6 +56,7 @@ Most operations have more than one entry point. Use whichever fits your workflow
 | [Inspect dependencies](dependencies.md) | **Dependencies** filter or package browser page; **View dependency tree** or **Tree**; **Explain dependency** | **APM: View Dependency Tree**, **APM: Explain Dependency**, **APM: Dependency Reports**; More APM Actions | |
 | [Find which package deployed a file](dependencies.md#find-a-files-owner) | | **APM: Find File Owner**; Explorer and editor context menus | |
 | [Manage MCP servers](mcp-servers.md#manage-mcp-servers) | **MCP servers** in the package browser | **APM: Manage MCP Servers**, **APM: Add MCP Server**; More APM Actions | `apm.config.mcpRegistryUrl` |
+| [Discover MCP servers](mcp-servers.md#discover-mcp-servers) | **Search MCP registry** on the MCP servers page | **APM: Discover MCP Servers**; More APM Actions | |
 | [Approve or deny executables](security-and-trust.md#executable-trust-and-policy) | | **APM: Manage Executable Trust**; More APM Actions | |
 | [Access a private repository](private-repositories.md) | | **APM: Sign in to GitHub**, **APM: Manage Repository Accounts** | |
 | [Allow README images](security-and-trust.md#remote-images) | | | `apm.allowRemoteImages` |

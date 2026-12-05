@@ -1,10 +1,15 @@
 # Getting started
 
-This page takes you from installing the extension to installing your first APM package. Each step can be done from the APM view, the Command Palette, or your editor's settings; use whichever you prefer.
+This page takes you from installing the extension to installing your first APM package. Each section lists the entry points available for that step, including the APM view, Command Palette, and your editor's settings.
 
 ## Requirements
 
-- **VS Code 1.96 or later**, or a compatible VS Code-based desktop editor, on the desktop or through Remote Development (SSH, WSL, or dev containers). Browser-only VS Code-based editors and virtual workspaces are not supported because they cannot run the APM CLI.
+| Editor | Compatibility |
+| --- | --- |
+| VS Code desktop | Version 1.96 or later. |
+| Compatible VS Code-based desktop editor | Compatibility depends on the editor version and supported extension APIs. The project does not publish fork-specific version guarantees; check your editor's extension registry for availability. |
+| Browser-only editor or virtual workspace | Not supported because the APM CLI cannot run there. |
+
 - **The APM CLI** on the host where the extension runs. The extension does not bundle the CLI. It targets APM 0.39.2; see [APM version compatibility](troubleshooting.md#apm-version-compatibility).
 - **A trusted workspace.** The extension does not run APM or read package sources until the workspace is trusted. See [Workspace Trust](security-and-trust.md#workspace-trust).
 
