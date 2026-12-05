@@ -808,6 +808,16 @@ for (const theme of ['dark', 'light', 'high-contrast']) {
     await expect(version).not.toHaveClass(/badge/);
     const resultTitleBox = (await result.locator('.marketplace-title').boundingBox())!, versionBox = (await version.boundingBox())!;
     expect(versionBox.x + versionBox.width).toBeCloseTo(resultTitleBox.x + resultTitleBox.width, 0);
+    await page.evaluate(() => { document.documentElement.dataset.lastMessage = 'unchanged'; });
+    const transportFilter = page.getByRole('combobox', { name: 'Transport', exact: true });
+    await transportFilter.focus();
+    await transportFilter.selectOption('streamable-http');
+    await expect(transportFilter).toBeFocused();
+    await expect(page.locator('.mcp-row')).toHaveCount(1);
+    await expect(page.locator('html')).toHaveAttribute('data-last-message', 'unchanged');
+    await expect(page.getByRole('status')).toHaveText('1 of 2 loaded MCP servers match filters.');
+    await transportFilter.selectOption('');
+    await page.getByRole('textbox', { name: 'Search the MCP registry by server name' }).focus();
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
     await page.screenshot({ path: testInfo.outputPath(`mcp-registry-search-${theme}.png`) });
     await page.setViewportSize({ width: 320, height: 640 });
@@ -849,5 +859,66 @@ for (const theme of ['dark', 'light', 'high-contrast']) {
     await expect(restoredResult).toBeFocused();
     await expect(restoredResult).toBeInViewport();
     expect(await page.locator('#gallery-main').evaluate(element => element.scrollTop)).toBe(searchScroll);
+
+    const more = page.getByRole('button', { name: 'Load more' });
+    await more.focus();
+    await page.keyboard.press('Enter');
+    await expect(page.locator('html')).toHaveAttribute('data-last-message', '{"type":"mcpSearch","action":"more","projectKey":"workspace:/project"}');
+    await postMessage(page, { type: 'state', state: { ...scrollSearch, mcpSearch: { ...scrollSearch.mcpSearch!, loading: true } } });
+    await expect(page.getByRole('button', { name: 'Loading more…' })).toBeFocused();
+    await expect(page.getByRole('status')).toHaveText('Loading more MCP servers. 20 loaded.');
+    await page.evaluate(() => { document.documentElement.dataset.lastMessage = 'unchanged'; });
+    await page.keyboard.press('Enter');
+    await expect(page.locator('html')).toHaveAttribute('data-last-message', 'unchanged');
+    await postMessage(page, { type: 'state', state: { ...scrollSearch, mcpSearch: {
+      ...scrollSearch.mcpSearch!,
+      results: [...scrollSearch.mcpSearch!.results, { name: 'io.example/next', remotes: [], packages: [] }],
+      more: false
+    } } });
+    await expect(page.getByRole('status')).toHaveText('21 MCP servers loaded.');
+    const nextResult = page.getByRole('button', { name: 'Show registry details for io.example/next' });
+    await expect(nextResult).toBeFocused();
+    await expect(nextResult).toBeInViewport();
+
+    await postMessage(page, { type: 'state', state: scrollSearch });
+    await page.getByRole('button', { name: 'Load more' }).focus();
+    await page.keyboard.press('Enter');
+    await postMessage(page, { type: 'state', state: { ...scrollSearch, mcpSearch: { ...scrollSearch.mcpSearch!, loading: true } } });
+    const failedSearch: State = {
+      ...scrollSearch, mcpSearch: { ...scrollSearch.mcpSearch!, results: [], more: false, error: 'HTTP 503' }
+    };
+    await postMessage(page, { type: 'state', state: failedSearch });
+    const retrySearch = page.getByRole('button', { name: 'Retry search' });
+    await retrySearch.focus();
+    await page.keyboard.press('Enter');
+    await expect(page.locator('html')).toHaveAttribute('data-last-message', '{"type":"mcpSearch","action":"refresh","projectKey":"workspace:/project"}');
+    const searchInput = page.getByRole('textbox', { name: 'Search the MCP registry by server name' });
+    await expect(searchInput).toBeFocused();
+    await postMessage(page, { type: 'state', state: {
+      ...failedSearch, mcpSearch: { ...failedSearch.mcpSearch!, error: undefined, loading: true }
+    } });
+    await expect(searchInput).toBeFocused();
+    await expect(page.getByRole('status')).toHaveText('Searching the MCP registry.');
+    await postMessage(page, { type: 'state', state: failedSearch });
+    await expect(searchInput).toBeFocused();
+    await expect(page.getByRole('status')).toHaveText('MCP registry search failed. 0 loaded.');
+
+    const filteredSearch: State = {
+      ...scrollSearch, mcpSearch: { ...scrollSearch.mcpSearch!,
+        results: scrollSearch.mcpSearch!.results.map(server => ({ ...server, transports: ['stdio'] })) }
+    };
+    await postMessage(page, { type: 'state', state: filteredSearch });
+    await page.getByRole('combobox', { name: 'Transport', exact: true }).selectOption('stdio');
+    await page.getByRole('button', { name: 'Load more' }).focus();
+    await page.keyboard.press('Enter');
+    await postMessage(page, { type: 'state', state: { ...filteredSearch, mcpSearch: { ...filteredSearch.mcpSearch!, loading: true } } });
+    await postMessage(page, { type: 'state', state: { ...filteredSearch, mcpSearch: {
+      ...filteredSearch.mcpSearch!, more: false,
+      results: [...filteredSearch.mcpSearch!.results,
+        { name: 'io.example/hidden', remotes: ['sse'], packages: [], transports: ['sse'] },
+        { name: 'io.example/visible', remotes: [], packages: ['npm'], transports: ['stdio'] }]
+    } } });
+    await expect(page.getByRole('button', { name: 'Show registry details for io.example/visible' })).toBeFocused();
+    await expect(page.getByRole('status')).toHaveText('21 of 22 loaded MCP servers match filters.');
   });
 }

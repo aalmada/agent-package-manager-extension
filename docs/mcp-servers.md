@@ -113,6 +113,14 @@ Choose **Search MCP registry** (the magnifier) in the **MCP servers** section to
 
 Search uses the registry APM resolves for the selected workspace folder, or for the global scope when no folder is open: `MCP_REGISTRY_URL`, then `apm.config.mcpRegistryUrl`, then the public registry. It respects `PROXY_REGISTRY_ONLY`, sends anonymous `/v0.1/servers` requests without credentials, and reuses identical pages for five minutes. The page names the registry and when results were retrieved. Choose **Back to MCP servers** or another section to leave it.
 
+Results also mark names declared in the selected project's or global manifest. A declaration can use a different registry or be self-defined; the label does not mean that server is installed.
+
+The result count is the number loaded so far, not a registry-wide total. If the 500-result limit stops pagination, refine the search to find other servers.
+
+Use **Transport** and **Package type** to filter the results already loaded, including package and remote transports. Filtering makes no registry request and does not search unloaded pages; choose **Load more** to include more results.
+
+If a request fails, choose **Retry search** for the first page or **Retry loading more** for a later page. Retrying a later page keeps the results already loaded.
+
 **APM: Discover MCP Servers**, from the Command Palette or **More APM Actions**, opens the same pages after you choose a scope and a query:
 
 | Query | Input | Result |

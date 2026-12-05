@@ -201,6 +201,8 @@ export interface McpServerSummary {
   remotes: string[];
   /** Package registry types, such as `npm` or `oci`. */
   packages: string[];
+  /** Transport types exposed by remote endpoints and packages. */
+  transports?: string[];
 }
 export interface McpSearchPage { servers: McpServerSummary[]; nextCursor?: string }
 
@@ -222,7 +224,8 @@ export async function searchMcpServers(query: string, cursor: string | undefined
     return [{
       name: server.name, ...(server.title ? { title: server.title } : {}), ...(server.description ? { description: server.description } : {}),
       ...(server.version ? { version: server.version } : {}), ...(server.status ? { status: server.status } : {}),
-      remotes: unique(server.remotes.map(remote => remote.type)), packages: unique(server.packages.map(entry => entry.registryType))
+      remotes: unique(server.remotes.map(remote => remote.type)), packages: unique(server.packages.map(entry => entry.registryType)),
+      transports: unique([...server.remotes.map(remote => remote.type), ...server.packages.map(entry => entry.transport)])
     }];
   });
   const metadata = record(data.metadata) ? data.metadata : {};

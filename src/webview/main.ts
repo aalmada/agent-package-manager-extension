@@ -18,7 +18,10 @@ const tooltipNode = el('div', 'webview-tooltip');
 tooltipNode.id = 'apm-webview-tooltip';
 tooltipNode.setAttribute('role', 'tooltip');
 tooltipNode.hidden = true;
-document.body.append(tooltipNode);
+const mcpSearchStatus = el('div', 'visually-hidden');
+mcpSearchStatus.id = 'mcp-search-status';
+mcpSearchStatus.setAttribute('role', 'status');
+document.body.append(tooltipNode, mcpSearchStatus);
 let tooltipTarget: HTMLElement | undefined;
 type PackageSection = 'catalog' | 'installed' | 'updates' | 'dependencies';
 type GallerySection = PackageSection | 'marketplaces' | 'mcp';
@@ -46,6 +49,8 @@ let mcpQueryDraft = '';
 let mcpQuerySeen: string | undefined;
 /** Search page element to focus when returning from details. */
 let mcpSearchFocus = '';
+let pendingMcpMore: { key: string; count: number; loading: boolean } | undefined;
+let mcpFilterKey = '', mcpTransportFilter = '', mcpPackageFilter = '';
 let stopResize: (() => void) | undefined;
 const send = (message: Message) => api.postMessage(message);
 function save() { api.setState({ search, limit: limits, collapsed, sizes, gallerySection, dependencyView, dependencyScope }); }
@@ -169,6 +174,10 @@ function attachTooltip(target: HTMLElement, label: string) {
   }
 }
 function isGallery() { return state.mode === 'gallery' || !!state.gallery; }
+function mcpMatchesFilters(server: McpServerSummary) {
+  return (!mcpTransportFilter || (server.transports ?? server.remotes).includes(mcpTransportFilter))
+    && (!mcpPackageFilter || server.packages.includes(mcpPackageFilter));
+}
 function render() {
   stopResize?.();
   const focused = document.activeElement instanceof HTMLElement ? document.activeElement.id : '';
@@ -187,6 +196,30 @@ function render() {
   const mcpDetail = mcpDetailShown(), mcpSearch = mcpDetail ? undefined : mcpSearchShown();
   const itemKey = mcpDetail ? `mcp|${mcpDetail.scope}|${mcpDetail.name}` : mcpSearch ? `mcp-search|${mcpSearch.scope}|${mcpSearch.projectKey ?? ''}|${mcpSearch.query ?? ''}`
     : state.item ? `${state.scopeKey}|${state.item.id}` : '';
+  if (!mcpSearch && !mcpDetail) mcpFilterKey = '';
+  if (mcpSearch && mcpFilterKey !== itemKey) {
+    mcpFilterKey = itemKey; mcpTransportFilter = ''; mcpPackageFilter = '';
+  }
+  const filteredStatus = mcpSearch && (mcpTransportFilter || mcpPackageFilter)
+    ? `${mcpSearch.results.filter(mcpMatchesFilters).length} of ${mcpSearch.results.length} loaded MCP servers match filters.`
+    : `${mcpSearch?.results.length ?? 0} MCP servers loaded.`;
+  const status = !mcpSearch || mcpSearch.query === undefined ? '' : mcpSearch.loading
+    ? mcpSearch.results.length ? `Loading more MCP servers. ${mcpSearch.results.length} loaded.` : 'Searching the MCP registry.'
+    : mcpSearch.error ? `MCP registry search failed. ${mcpSearch.results.length} loaded.`
+      : `${filteredStatus}${mcpSearch.limited ? ' Result limit reached.' : ''}`;
+  if (mcpSearchStatus.textContent !== status) mcpSearchStatus.textContent = status;
+  let moreFocus: string | undefined;
+  if (pendingMcpMore) {
+    if (!mcpSearch || pendingMcpMore.key !== itemKey || (pendingMcpMore.loading && focused !== 'mcp-search-more')) pendingMcpMore = undefined;
+    else if (mcpSearch.loading) pendingMcpMore.loading = true;
+    else if (pendingMcpMore.loading) {
+      const next = mcpSearch.results.slice(pendingMcpMore.count).find(mcpMatchesFilters);
+      const visible = mcpSearch.results.filter(mcpMatchesFilters);
+      moreFocus = next ? `mcp-result-${next.name}` : mcpSearch.more ? 'mcp-search-more'
+        : visible.length ? `mcp-result-${visible.at(-1)!.name}` : 'mcp-search-input';
+      pendingMcpMore = undefined;
+    }
+  }
   if (gallery) Object.assign(root.dataset, { page: state.mode === 'details' || mcpDetail ? 'details' : mcpSearch ? 'search' : 'list', item: itemKey });
   else { delete root.dataset.page; delete root.dataset.item; }
   const returningFromMcpDetails = page === 'details' && root.dataset.page === 'search' && pageItem?.startsWith('mcp|');
@@ -202,6 +235,10 @@ function render() {
       : root.dataset.page === 'search' ? (mcpSearchFocus && document.getElementById(mcpSearchFocus)) || document.getElementById('mcp-search-input')
       : document.getElementById(galleryFocus) ?? document.getElementById('search');
     target?.focus({ preventScroll: true });
+  } else if (moreFocus) {
+    const target = document.getElementById(moreFocus);
+    if (target instanceof HTMLButtonElement && target.disabled) document.getElementById('mcp-search-input')?.focus();
+    else target?.focus();
   } else if (focused) {
     const input = document.getElementById(focused);
     input?.focus({ preventScroll: true });
@@ -848,6 +885,14 @@ function mcpSearchRow(view: McpSearchView, server: McpServerSummary, blocked: st
   if (server.status && server.status !== 'active') title.append(badge(server.status));
   for (const type of server.remotes) { const tag = badge(type); attachTooltip(tag, 'Remote transport'); title.append(tag); }
   for (const type of server.packages) { const tag = badge(type); attachTooltip(tag, 'Package registry'); title.append(tag); }
+  const project = view.scope !== 'project' || view.projectKey === managementProjectKey() ? state.mcpConfig?.project : undefined;
+  for (const [label, group] of [['Project', project], ['Global', state.mcpConfig?.global]] as const) {
+    if (group && !group.error && group.servers.some(row => row.name === server.name && row.origin !== 'dependency' && row.origin !== 'stale')) {
+      const tag = badge(`Declared: ${label}`);
+      attachTooltip(tag, `A server with this name is declared in the ${label.toLowerCase()} manifest. Its source may differ; this does not indicate installation.`);
+      title.append(tag);
+    }
+  }
   if (server.version) title.append(el('span', 'version', server.version));
   info.append(title);
   if (server.title && server.title !== server.name) info.append(el('span', 'marketplace-source', server.title));
@@ -915,22 +960,62 @@ function renderMcpSearch(content: HTMLElement, view: McpSearchView) {
   }
   if (stale) content.append(el('p', 'notice warning', 'The selected project changed after this search. Search again to query the registry APM uses for it.'));
   if (view.registryChanged) content.append(el('p', 'notice warning', 'The MCP registry setting changed after these results loaded. Search again to query the registry APM now uses.'));
-  if (view.error) content.append(el('p', 'notice error', `Could not search the MCP registry: ${view.error}`));
+  if (view.error) {
+    content.append(el('p', 'notice error', `${view.results.length ? 'Could not load more MCP registry results' : 'Could not search the MCP registry'}: ${view.error}`));
+    if (!view.results.length && view.query !== undefined) {
+      const retry = button('Retry search', () => {
+        if (document.activeElement === retry) document.getElementById('mcp-search-input')?.focus();
+        mcpSearchSend('refresh', undefined, capturedProjectKey, false);
+      }, 'secondary');
+      retry.id = 'mcp-search-retry';
+      retry.disabled = view.loading || stale || !state.trusted;
+      content.append(retry);
+    }
+  }
   if (view.query === undefined) {
     if (!view.loading) content.append(el('p', 'muted', 'Enter a server name or keyword and choose Search. Leave the field empty to list servers.'));
     return;
   }
   if (view.loading && !view.results.length) { content.append(el('p', 'muted', 'Searching the MCP registry…')); return; }
   const blocked = stale ? 'The selected project changed. Search again.' : undefined;
-  const { section, heading } = managementGroup('mcp-search-results', view.query ? `Results for "${view.query}"` : 'Registry servers', view.results.length,
-    'Showing the latest version of each server. Open details to review its packages, remotes, and required settings before adding it.');
-  appendListOrEmpty(section, heading, view.results.map(server => mcpSearchRow(view, server, blocked)),
-    view.error ? [] : [el('p', 'empty', view.query ? `No registry servers match "${view.query}".` : 'The registry returned no servers.')]);
+  const filtered = view.results.filter(mcpMatchesFilters);
+  const filtering = !!mcpTransportFilter || !!mcpPackageFilter;
+  const { section, heading } = managementGroup('mcp-search-results', view.query ? `Results for "${view.query}"` : 'Registry servers', filtered.length,
+    `${filtering ? `${filtered.length} of ${view.results.length}` : view.results.length} loaded. Showing the latest version of each server. Open details to review its packages, remotes, and required settings before adding it.`);
+  if (view.results.length || filtering) {
+    const filters = el('div', 'mcp-search-filters');
+    const filter = (id: string, label: string, all: string, value: string, values: string[], update: (next: string) => void) => {
+      const wrapper = el('label', 'field');
+      wrapper.append(el('span', '', label));
+      const select = el('select'); select.id = id;
+      select.append(new Option(all, ''), ...[...new Set([...values, ...(value ? [value] : [])])].sort((a, b) => a.localeCompare(b)).map(option => new Option(option, option)));
+      select.value = value;
+      select.addEventListener('change', () => { update(select.value); render(); });
+      wrapper.append(select); filters.append(wrapper);
+    };
+    filter('mcp-filter-transport', 'Transport', 'All transports', mcpTransportFilter,
+      view.results.flatMap(server => server.transports ?? server.remotes), value => { mcpTransportFilter = value; });
+    filter('mcp-filter-package', 'Package type', 'All package types', mcpPackageFilter,
+      view.results.flatMap(server => server.packages), value => { mcpPackageFilter = value; });
+    section.append(el('p', 'muted', 'Filters apply only to loaded results.'), filters);
+  }
+  appendListOrEmpty(section, heading, filtered.map(server => mcpSearchRow(view, server, blocked)),
+    filtering && view.results.length ? [el('p', 'empty', 'No loaded results match these filters.')]
+      : view.error ? [] : [el('p', 'empty', view.query ? `No registry servers match "${view.query}".` : 'The registry returned no servers.')]);
+  if (view.limited) section.append(el('p', 'notice', 'The 500-result limit was reached. Refine your search to see other servers.'));
   content.append(section);
   if (view.more || (view.loading && view.results.length)) {
-    const more = button(view.loading ? 'Loading more…' : 'Load more', () => mcpSearchSend('more', undefined, capturedProjectKey, false), 'secondary');
+    const more = button(view.loading ? 'Loading more…' : view.error ? 'Retry loading more' : 'Load more',
+      () => {
+        if (view.loading) return;
+        if (document.activeElement === more) pendingMcpMore = {
+          key: `mcp-search|${view.scope}|${view.projectKey ?? ''}|${view.query ?? ''}`, count: view.results.length, loading: false
+        };
+        mcpSearchSend('more', undefined, capturedProjectKey, false);
+      }, 'secondary');
     more.id = 'mcp-search-more';
-    more.disabled = view.loading || !!view.registryChanged || stale || !state.trusted;
+    more.disabled = !!view.registryChanged || stale || !state.trusted;
+    more.setAttribute('aria-disabled', String(view.loading || more.disabled));
     if (view.registryChanged) attachTooltip(more, 'The MCP registry changed. Search again.');
     content.append(more);
   }
