@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { fetchMcpServer, mcpRegistryCommandEnvironment, needsMcpRegistryConfig, normalizeMcpServer, readConfiguredMcpRegistry, resolveMcpRegistry } from '../../src/apm/mcpRegistry';
+import { fetchMcpServer, searchMcpServers, mcpRegistryCommandEnvironment, needsMcpRegistryConfig, normalizeMcpServer, readConfiguredMcpRegistry, resolveMcpRegistry } from '../../src/apm/mcpRegistry';
 
 test('registry resolution follows APM precedence and validation', () => {
   assert.deepEqual(resolveMcpRegistry({ env: {} }), { url: 'https://api.mcp.github.com', source: 'default' });
@@ -120,4 +120,38 @@ test('oversized UTF-8 registry bodies are cancelled while streaming', async () =
   assert.ok(utf8.byteLength > 2 * 1024 * 1024);
   await assert.rejects(fetchMcpServer('server', undefined, { url: 'https://registry.example', source: 'default' },
     async () => new Response(new ReadableStream({ start(controller) { controller.enqueue(utf8); } }))), /response is too large/);
+});
+
+test('registry search pages are anonymous latest-version requests summarized without READMEs', async () => {
+  const requests: { url: string; init: RequestInit }[] = [];
+  const registry = { url: 'https://registry.example', source: 'default' as const };
+  const entry = (name: string, extra: Record<string, unknown> = {}) => ({ server: { name, description: `${name} server`, version: '1.0.0', ...extra }, _meta: { readme: 'x'.repeat(1000) } });
+  const page = await searchMcpServers(' issues ', 'cursor-1', registry, async (url, init) => {
+    requests.push({ url, init });
+    return new Response(JSON.stringify({
+      servers: [
+        entry('io.github.example/issues', { remotes: [{ type: 'streamable-http', url: 'https://mcp.example' }, { type: 'streamable-http', url: 'https://other.example' }],
+          packages: [{ registryType: 'npm', identifier: '@example/issues' }] }),
+        entry('io.github.example/issues'), { server: { name: 'bad name' } }, 'not an entry'
+      ],
+      metadata: { nextCursor: 'cursor-2' }
+    }));
+  });
+  const url = new URL(requests[0].url);
+  assert.equal(url.origin + url.pathname, 'https://registry.example/v0.1/servers');
+  assert.deepEqual(Object.fromEntries(url.searchParams), { limit: '20', version: 'latest', search: 'issues', cursor: 'cursor-1' });
+  assert.equal(requests[0].init.credentials, 'omit');
+  assert.equal(requests[0].init.redirect, 'error');
+  assert.deepEqual(page, {
+    servers: [{ name: 'io.github.example/issues', description: 'io.github.example/issues server', version: '1.0.0', remotes: ['streamable-http'], packages: ['npm'] }],
+    nextCursor: 'cursor-2'
+  }, 'Deduplicate names, drop invalid entries and READMEs, and keep the continuation');
+
+  const listed = await searchMcpServers('', undefined, registry, async requested => {
+    assert.equal(new URL(requested).searchParams.has('search'), false, 'An empty query lists servers');
+    return new Response(JSON.stringify({ servers: [], metadata: { nextCursor: 'ignored' } }));
+  });
+  assert.deepEqual(listed, { servers: [] }, 'An empty page ends the listing');
+  await assert.rejects(searchMcpServers('x', undefined, registry, async () => new Response('', { status: 404 })), /does not support listing.*v0\.1 API/);
+  await assert.rejects(searchMcpServers('x', undefined, registry, async () => new Response(JSON.stringify({ items: [] }))), /unexpected response/);
 });

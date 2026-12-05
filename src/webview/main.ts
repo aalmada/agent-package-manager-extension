@@ -1,5 +1,5 @@
-import type { BrowserSection, MarketplaceAction, MarketplaceRow, MarketplaceScope, McpAction, McpDetailView, McpScope, McpServerGroup, McpServerRow, State, Message } from '../protocol';
-import type { McpRegistrySource, McpServerInput } from '../apm/mcpRegistry';
+import type { BrowserSection, MarketplaceAction, MarketplaceRow, MarketplaceScope, McpAction, McpDetailView, McpScope, McpSearchAction, McpSearchView, McpServerGroup, McpServerRow, State, Message } from '../protocol';
+import type { McpRegistrySource, McpServerInput, McpServerSummary } from '../apm/mcpRegistry';
 import type { PackageAction } from '../apm/actions';
 import type { PackageItem, Scope } from '../apm/types';
 import { dependencyTreeItem, type DependencyTreeNode } from '../apm/dependencyTree';
@@ -9,7 +9,7 @@ import { renderActionResult, renderDetailSections } from './details';
 import { countHeading, el, setRoleLabel } from './dom';
 import { filterPackages, filterTokens, sectionPackages, withStatus, withToken, type Filters } from './filter';
 import type { Workflow } from '../apm/workflows';
-import { scopeKey, scopeKindLabel } from '../protocol';
+import { scopeKey, scopeKindLabel, validMcpSearchQuery } from '../protocol';
 
 declare function acquireVsCodeApi(): { postMessage(message: Message): void; getState(): unknown; setState(value: unknown): void };
 const api = acquireVsCodeApi();
@@ -40,6 +40,11 @@ const collapsedTree = new Set<string>();
 let treeFocus = '';
 let galleryScroll = 0;
 let galleryFocus = '';
+/** Unsubmitted registry search text, and the submitted query it was last synchronized with. */
+let mcpQueryDraft = '';
+let mcpQuerySeen: string | undefined;
+/** Search page element to focus when returning from details. */
+let mcpSearchFocus = '';
 let stopResize: (() => void) | undefined;
 const send = (message: Message) => api.postMessage(message);
 function save() { api.setState({ search, limit: limits, collapsed, sizes, gallerySection, dependencyView, dependencyScope }); }
@@ -172,23 +177,25 @@ function render() {
   const main = document.getElementById('gallery-main');
   const page = root.dataset.page, pageItem = root.dataset.item;
   if (main && page === 'list') galleryScroll = main.scrollTop;
-  const detailsScroll = main && page === 'details' ? main.scrollTop : 0;
+  const detailsScroll = main && page !== 'list' ? main.scrollTop : 0;
   root.replaceChildren();
   const gallery = isGallery();
   root.className = state.mode === 'browser' ? 'sidebar' : gallery ? 'gallery' : 'editor';
   root.setAttribute('aria-busy', String(state.busy));
-  const mcpDetail = mcpDetailShown();
-  const itemKey = mcpDetail ? `mcp|${mcpDetail.scope}|${mcpDetail.name}` : state.item ? `${state.scopeKey}|${state.item.id}` : '';
-  if (gallery) Object.assign(root.dataset, { page: state.mode === 'details' || mcpDetail ? 'details' : 'list', item: itemKey });
+  const mcpDetail = mcpDetailShown(), mcpSearch = mcpDetail ? undefined : mcpSearchShown();
+  const itemKey = mcpDetail ? `mcp|${mcpDetail.scope}|${mcpDetail.name}` : mcpSearch ? `mcp-search|${mcpSearch.scope}|${mcpSearch.projectKey ?? ''}|${mcpSearch.query ?? ''}`
+    : state.item ? `${state.scopeKey}|${state.item.id}` : '';
+  if (gallery) Object.assign(root.dataset, { page: state.mode === 'details' || mcpDetail ? 'details' : mcpSearch ? 'search' : 'list', item: itemKey });
   else { delete root.dataset.page; delete root.dataset.item; }
   if (state.mode === 'browser') renderBrowser();
   else if (gallery) renderGallery();
   else renderDetails(root);
   for (const body of root.querySelectorAll<HTMLElement>('.section-body, .gallery-sidebar')) body.scrollTop = scroll.get(body.id) ?? 0;
   const nextMain = document.getElementById('gallery-main');
-  if (nextMain) nextMain.scrollTop = root.dataset.page === 'list' ? galleryScroll : page === 'details' && pageItem === itemKey ? detailsScroll : 0;
+  if (nextMain) nextMain.scrollTop = root.dataset.page === 'list' ? galleryScroll : page === root.dataset.page && pageItem === itemKey ? detailsScroll : 0;
   if (gallery && page && page !== root.dataset.page) {
     const target = root.dataset.page === 'details' ? document.getElementById('gallery-back')
+      : root.dataset.page === 'search' ? (mcpSearchFocus && document.getElementById(mcpSearchFocus)) || document.getElementById('mcp-search-input')
       : document.getElementById(galleryFocus) ?? document.getElementById('search');
     target?.focus({ preventScroll: true });
   } else if (focused) {
@@ -528,8 +535,9 @@ function galleryFilters(): Filters { return { ...filters(), text: withStatus(sea
 function selectGallerySection(section: GallerySection) {
   gallerySection = section; galleryScroll = 0; galleryFocus = `gallery-nav-${section}`;
   save();
-  const leaving = state.mode === 'details' || !!state.mcpDetail;
-  if (leaving) send({ type: 'back' });
+  const leaving = state.mode === 'details' || !!state.mcpDetail || !!state.mcpSearch;
+  if (state.mcpSearch) send({ type: 'mcpSearch', action: 'close' });
+  else if (leaving) send({ type: 'back' });
   const next = withStatus(search, '');
   if (next !== search) applySearch(next);
   else if (!leaving) render();
@@ -563,7 +571,11 @@ function renderGallery() {
   if (!ready) content.append(welcome('gallery-welcome'));
   else if (state.mode === 'details') renderDetails(content);
   else if (current === 'marketplaces') renderMarketplaces(content);
-  else if (current === 'mcp') { if (state.mcpDetail) renderMcpDetail(content, state.mcpDetail); else renderMcpServers(content); }
+  else if (current === 'mcp') {
+    if (state.mcpDetail) renderMcpDetail(content, state.mcpDetail);
+    else if (state.mcpSearch) renderMcpSearch(content, state.mcpSearch);
+    else renderMcpServers(content);
+  }
   else renderGalleryList(content, current);
 }
 function managementProjectKey() {
@@ -802,7 +814,8 @@ function renderMcpServers(content: HTMLElement) {
   const [, title, subtitle] = galleryHeadings.mcp;
   appendManagementHeader(content, title, subtitle, [
     managementControl('mcp-add', 'Add MCP server', 'add', () => mcpSend('add')),
-    managementControl('mcp-browse', 'Browse MCP registry', 'search', () => mcpSend('browse'), 'Browse MCP registry: list, search, or show servers. Uses the network.'),
+    managementControl('mcp-browse', 'Search MCP registry', 'search', () => { galleryFocus = 'mcp-browse'; mcpSearchFocus = ''; mcpSearchSend('open'); },
+      'Search MCP registry: find servers and open their details. Searching uses the network.'),
     managementControl('mcp-registry', 'MCP registry settings', 'settings', () => mcpSend('registry'), 'MCP registry settings: choose the registry APM queries.')
   ], 'MCP servers');
   const config = state.mcpConfig;
@@ -818,6 +831,103 @@ function renderMcpServers(content: HTMLElement) {
   const global = config.global;
   mcpGroup(content, 'global', 'Global MCP servers', 'Declared in your user manifest (~/.apm/apm.yml) and configured for your agents in every project.', global,
     [global.error ? manifestError(global.error) : el('p', 'empty', 'No global MCP servers.')], !global.error);
+}
+const mcpSearchSend = (action: McpSearchAction, query?: string) => {
+  const projectKey = managementProjectKey();
+  send({ type: 'mcpSearch', action, ...(query !== undefined ? { query } : {}), ...(projectKey ? { projectKey } : {}) });
+};
+function mcpSearchShown() { return isGallery() && state.mcpSearch && currentGallerySection() === 'mcp' ? state.mcpSearch : undefined; }
+function mcpSearchRow(view: McpSearchView, server: McpServerSummary, blocked: string | undefined) {
+  const node = el('li', 'marketplace-row mcp-row');
+  const info = el('div', 'marketplace-info'), title = el('div', 'marketplace-title');
+  title.append(el('span', 'marketplace-name', server.name));
+  if (server.version) title.append(badge(`version: ${server.version}`));
+  if (server.status && server.status !== 'active') title.append(badge(server.status));
+  for (const type of server.remotes) { const tag = badge(type); attachTooltip(tag, 'Remote transport'); title.append(tag); }
+  for (const type of server.packages) { const tag = badge(type); attachTooltip(tag, 'Package registry'); title.append(tag); }
+  info.append(title);
+  if (server.title && server.title !== server.name) info.append(el('span', 'marketplace-source', server.title));
+  if (server.description) info.append(el('span', 'marketplace-source', server.description));
+  const actions = el('div', 'marketplace-actions');
+  const id = `mcp-result-${server.name}`;
+  appendManagementAction(actions, 'Details', 'info', `Show registry details for ${server.name}`, () => {
+    mcpSearchFocus = id; mcpSend('lookup', view.scope, server.name);
+  }, blocked);
+  const details = actions.lastElementChild;
+  if (details) details.id = id;
+  node.append(info, actions);
+  return node;
+}
+function renderMcpSearch(content: HTMLElement, view: McpSearchView) {
+  if (view.query !== mcpQuerySeen) { mcpQuerySeen = view.query; mcpQueryDraft = view.query ?? ''; }
+  const head = header('Search MCP registry', 'Find servers in the registry APM uses, then open their details to add them. Searching uses the network.');
+  const back = iconButton('Back to MCP servers', 'back', () => send({ type: 'back' }), 'back-button');
+  back.id = 'gallery-back';
+  head.prepend(back);
+  content.append(head);
+  content.setAttribute('aria-busy', String(view.loading));
+  const stale = view.scope === 'project' ? view.projectKey !== managementProjectKey() : managementProjectKey() !== undefined;
+  const searchbar = el('div', 'searchbar mcp-search');
+  searchbar.setAttribute('role', 'search');
+  const input = el('input'); input.type = 'text'; input.id = 'mcp-search-input'; input.maxLength = 200;
+  input.placeholder = 'Search by name, or leave empty to list servers'; input.value = mcpQueryDraft;
+  input.setAttribute('aria-label', 'Search the MCP registry by server name');
+  const submit = button('Search', () => run(), '');
+  submit.id = 'mcp-search-submit';
+  const run = () => {
+    if (submit.disabled) return;
+    mcpSearchFocus = ''; mcpQueryDraft = input.value; mcpSearchSend('search', input.value.trim());
+  };
+  const validate = () => {
+    const valid = validMcpSearchQuery(input.value);
+    input.setAttribute('aria-invalid', String(!valid));
+    submit.disabled = !valid || !state.trusted;
+    submit.title = valid ? '' : 'Remove leading flags, control characters, or URL credentials.';
+  };
+  input.addEventListener('input', () => { mcpQueryDraft = input.value; validate(); });
+  input.addEventListener('keydown', event => { if (event.key === 'Enter') { event.preventDefault(); run(); } });
+  validate();
+  searchbar.append(input, submit);
+  const toolbar = el('div', 'toolbar');
+  const control = (id: string, text: string, act: () => void, tip: string, blocked: boolean) => {
+    const node = button(text, act, 'secondary');
+    node.id = id; node.disabled = blocked || !state.trusted;
+    attachTooltip(node, tip);
+    toolbar.append(node);
+  };
+  control('mcp-search-refresh', 'Refresh', () => mcpSearchSend('refresh'), 'Run the current search again, bypassing cached results. Uses the network.', view.loading || view.query === undefined);
+  control('mcp-search-report', 'Open APM report', () => mcpSearchSend('report', view.query ?? mcpQueryDraft.trim()),
+    'Run apm mcp search, or apm mcp list for an empty query, and open its report in a read-only editor. Uses the network.', !validMcpSearchQuery(view.query ?? mcpQueryDraft));
+  control('mcp-registry-settings', 'Registry settings', () => mcpSend('registry'), 'Choose the registry APM queries.', false);
+  content.append(searchbar, toolbar);
+  if (view.registry || view.fetchedAt) {
+    const fields = el('dl', 'detail-fields mcp-local');
+    const field = (term: string, value: string) => fields.append(el('dt', '', term), el('dd', '', value));
+    if (view.registry) field('Registry', `${view.registry.url} — ${mcpRegistrySources[view.registry.source]}`);
+    if (view.fetchedAt) field('Retrieved', new Date(view.fetchedAt).toLocaleString());
+    content.append(fields);
+  }
+  if (stale) content.append(el('p', 'notice warning', 'The selected project changed after this search. Search again to query the registry APM uses for it.'));
+  if (view.registryChanged) content.append(el('p', 'notice warning', 'The MCP registry setting changed after these results loaded. Search again to query the registry APM now uses.'));
+  if (view.error) content.append(el('p', 'notice error', `Could not search the MCP registry: ${view.error}`));
+  if (view.query === undefined) {
+    if (!view.loading) content.append(el('p', 'muted', 'Enter a server name or keyword and choose Search. Leave the field empty to list servers.'));
+    return;
+  }
+  if (view.loading && !view.results.length) { content.append(el('p', 'muted', 'Searching the MCP registry…')); return; }
+  const blocked = stale ? 'The selected project changed. Search again.' : undefined;
+  const { section, heading } = managementGroup('mcp-search-results', view.query ? `Results for "${view.query}"` : 'Registry servers', view.results.length,
+    'Showing the latest version of each server. Open details to review its packages, remotes, and required settings before adding it.');
+  appendListOrEmpty(section, heading, view.results.map(server => mcpSearchRow(view, server, blocked)),
+    view.error ? [] : [el('p', 'empty', view.query ? `No registry servers match "${view.query}".` : 'The registry returned no servers.')]);
+  content.append(section);
+  if (view.more || (view.loading && view.results.length)) {
+    const more = button(view.loading ? 'Loading more…' : 'Load more', () => mcpSearchSend('more'), 'secondary');
+    more.id = 'mcp-search-more';
+    more.disabled = view.loading || !!view.registryChanged || stale || !state.trusted;
+    if (view.registryChanged) attachTooltip(more, 'The MCP registry changed. Search again.');
+    content.append(more);
+  }
 }
 /** The MCP detail page applies only while the MCP servers section is current. */
 function mcpDetailShown() { return isGallery() && state.mcpDetail && currentGallerySection() === 'mcp' ? state.mcpDetail : undefined; }
@@ -846,7 +956,7 @@ function mcpLink(text: string, url: string) {
 function renderMcpDetail(content: HTMLElement, detail: McpDetailView) {
   const server = detail.server;
   const head = header(server?.title ?? detail.name, server?.description);
-  const back = iconButton('Back to MCP servers', 'back', () => send({ type: 'back' }), 'back-button');
+  const back = iconButton(state.mcpSearch ? 'Back to search results' : 'Back to MCP servers', 'back', () => send({ type: 'back' }), 'back-button');
   back.id = 'gallery-back';
   head.prepend(back);
   content.append(head);
@@ -880,7 +990,8 @@ function renderMcpDetail(content: HTMLElement, detail: McpDetailView) {
     if (tip) attachTooltip(node, tip);
     toolbar.append(node);
   };
-  control('Add to…', () => mcpSend('add', undefined, detail.name), '', 'Declare this registry server in another project or the global manifest.', !server);
+  control('Add to…', () => mcpSend('add', undefined, detail.name), '', detail.registryChanged
+    ? 'The MCP registry changed after these details loaded. Refresh details first.' : 'Declare this registry server in another project or the global manifest.', !server || !!detail.registryChanged);
   control('Show in apm.yml', () => mcpSend('reveal', detail.scope, detail.name));
   control('Remove', () => mcpSend('remove', detail.scope, detail.name));
   control('Open APM report', () => mcpSend('report', detail.scope, detail.name), 'secondary', 'Run apm mcp show and open its report in a read-only editor. Uses the network.', !row && !registryActions);
@@ -889,6 +1000,9 @@ function renderMcpDetail(content: HTMLElement, detail: McpDetailView) {
   if (server?.websiteUrl) toolbar.append(mcpLink('Website', server.websiteUrl));
   content.append(toolbar);
   if (detail.loading) { content.append(el('p', 'muted', 'Loading registry details…')); return; }
+  if (detail.registryChanged) {
+    content.append(el('p', 'notice warning', 'The MCP registry setting changed after these details loaded. Refresh details to query the registry APM now uses.'));
+  }
   if (detail.error) content.append(el('p', 'notice error', `Could not load registry details: ${detail.error}`));
   if (!server) return;
   if (server.status && server.status !== 'active') {
@@ -1401,7 +1515,8 @@ window.addEventListener('message', (event: MessageEvent<{ type: string; state?: 
   const shown = event.data?.section;
   if (event.data?.type === 'showSection' && (shown === 'marketplaces' || shown === 'mcp')) {
     gallerySection = shown; galleryScroll = 0; galleryFocus = `gallery-nav-${shown}`; save();
-    if (state?.mode === 'details' || (state?.mcpDetail && shown !== 'mcp')) send({ type: 'back' });
+    if (state?.mcpSearch && shown !== 'mcp') send({ type: 'mcpSearch', action: 'close' });
+    else if (state?.mode === 'details' || (state?.mcpDetail && shown !== 'mcp')) send({ type: 'back' });
     else if (state) render();
     return;
   }

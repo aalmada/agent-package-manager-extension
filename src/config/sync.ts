@@ -40,6 +40,11 @@ export class SettingsSync {
     return this.running;
   }
 
+  /** Resolves once no synchronization is running, so readers observe the CLI configuration the settings imply. */
+  async settled(): Promise<void> {
+    while (this.running) await this.running.catch(() => undefined);
+  }
+
   async retry(): Promise<void> {
     while (this.running) await this.running;
     this.seedAttempted = false;
