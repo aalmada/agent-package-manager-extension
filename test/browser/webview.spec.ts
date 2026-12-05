@@ -146,6 +146,10 @@ test('marketplace icon actions keep details readable and accessible at narrow wi
   await postMessage(page, { type: 'state', state });
   await page.locator('#gallery-nav-mcp').click();
   await expect(page.getByLabel('Workspace folder')).toBeVisible();
+  await page.getByRole('button', { name: 'Search MCP registry' }).hover();
+  await expect(tooltip).toBeVisible();
+  await expect(tooltip).toHaveText('Search MCP registry (may use network)');
+  await page.screenshot({ path: testInfo.outputPath('mcp-search-tooltip-narrow.png') });
   await page.getByRole('button', { name: 'Install declared project MCP servers' }).click();
   await expect(page.locator('html')).toHaveAttribute('data-last-message', '{"type":"mcp","action":"install","scope":"project","projectKey":"workspace:/project"}');
   await page.screenshot({ path: testInfo.outputPath('mcp-multi-root-narrow.png') });

@@ -1152,6 +1152,13 @@ test('package browser manages project and global MCP servers without showing set
     assert.equal(document.querySelector('#gallery-nav-mcp .gallery-nav-count')!.textContent, '4');
     assert.equal(document.querySelector('.gallery-header h1')!.textContent, 'MCP servers');
     assert.equal(document.querySelector('.gallery-filter-panel, .gallery-filters'), null, 'Package filters are hidden');
+    const browse = document.querySelector<HTMLButtonElement>('#mcp-browse')!;
+    browse.dispatchEvent(new page.dom.window.MouseEvent('mouseenter'));
+    const tooltip = document.querySelector<HTMLElement>('#apm-webview-tooltip')!;
+    assert.equal(tooltip.textContent, 'Search MCP registry (may use network)');
+    assert.equal(tooltip.hidden, false);
+    assert.equal(browse.getAttribute('aria-describedby'), tooltip.id);
+    browse.dispatchEvent(new page.dom.window.MouseEvent('mouseleave'));
     assert.deepEqual([...document.querySelectorAll('.marketplace-group .gallery-group-heading > span:first-child')].map(node => node.textContent),
       ['Project MCP servers', 'Global MCP servers']);
     const row = (name: string) => document.getElementById(`mcp-project-${name}`)!;
