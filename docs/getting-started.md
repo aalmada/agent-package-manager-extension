@@ -19,7 +19,7 @@ The **Get Started with APM** walkthrough covers the steps on this page with acti
 
 | Step | Completes when |
 | --- | --- |
-| Set up the APM CLI | The extension finds a working APM CLI. |
+| Set up the APM CLI | The extension finds a working APM CLI. Choose **Check existing APM setup** first to detect an already-installed CLI before using the install or upgrade action. |
 | Open a project folder | You choose **Open Folder**. Shown only without a workspace folder. |
 | Initialize a project | The selected workspace folder has an `apm.yml`. Shown only with a workspace folder. |
 | Add marketplaces | You open **Manage Marketplaces**. |

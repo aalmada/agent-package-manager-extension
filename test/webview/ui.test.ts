@@ -247,6 +247,9 @@ test('walkthrough steps use contributed commands and packaged media', () => {
   const contributions = JSON.parse(readFileSync('package.json', 'utf8')).contributes;
   const commands = new Set(contributions.commands.map((command: { command: string }) => command.command));
   const ignored = readFileSync('.vscodeignore', 'utf8').split('\n');
+  const cliStep = contributions.walkthroughs[0].steps.find((step: { id: string }) => step.id === 'cli');
+  assert.match(cliStep.description, /\[Check existing APM setup\]\(command:apm\.refresh\)/);
+  assert.deepEqual(cliStep.completionEvents, ['onContext:apm.cliReady']);
   for (const step of contributions.walkthroughs[0].steps as { id: string; description: string; media: Record<string, string>; completionEvents?: string[] }[]) {
     for (const [, command] of step.description.matchAll(/\(command:(apm\.[\w.]+)/g)) assert.ok(commands.has(command), `${step.id}: ${command}`);
     for (const event of step.completionEvents ?? []) {

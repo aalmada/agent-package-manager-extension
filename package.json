@@ -950,7 +950,7 @@
           {
             "id": "cli",
             "title": "Set up the APM CLI",
-            "description": "The extension runs the APM CLI on the workspace host, including SSH, WSL, and dev containers. This step completes when the extension finds a working CLI.\n[Install or Upgrade CLI](command:apm.setup)\nAlready installed elsewhere? [Set the executable path](command:workbench.action.openSettings?%5B%22apm.executablePath%22%5D).",
+            "description": "The extension runs the APM CLI on the workspace host, including SSH, WSL, and dev containers. This step completes when the extension finds a working CLI.\n[Check existing APM setup](command:apm.refresh) to detect an installed CLI before choosing an action.\n[Install or Upgrade CLI](command:apm.setup)\nAlready installed elsewhere? [Set the executable path](command:workbench.action.openSettings?%5B%22apm.executablePath%22%5D).",
             "media": {
               "image": "docs/images/missing-cli.png",
               "altText": "The APM view showing that the APM CLI is not available, with Install APM CLI and Show Output buttons."
