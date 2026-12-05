@@ -101,6 +101,8 @@ You can also open this page from [registry search](#discover-mcp-servers) result
 
 Choose **Search MCP registry** (the magnifier) in the **MCP servers** section to open the search page. Opening it does not contact the registry. Enter a server name or keyword and choose **Search** or press Enter; leave the field empty to list servers. Each result shows the server name, latest version, status when it is not active, remote transports, package types, title, and description. Choose **Details** on a result to open its [registry details](#registry-details), review what it needs, and choose **Add to…** from there.
 
+![The package browser showing in-page search results for fictional MCP servers](images/mcp-registry-search.png)
+
 | Control | Result |
 | --- | --- |
 | **Search** | Queries the registry for the latest version of each matching server, 20 at a time. |

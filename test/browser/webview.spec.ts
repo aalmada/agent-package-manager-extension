@@ -786,7 +786,7 @@ for (const theme of ['dark', 'light', 'high-contrast']) {
           { name: 'io.example/issues', title: 'Issues', description: 'A fictional issue-tracking server with a deliberately long summary to exercise wrapping in narrow layouts.', version: '1.0.0', status: 'deprecated', remotes: ['streamable-http'], packages: ['npm'] },
           { name: 'io.example/other', title: 'Another fictional server', remotes: [], packages: [] }
         ],
-        more: true, loading: false, fetchedAt: '2026-01-01T12:00:00.000Z'
+        more: true, loading: false
       }
     };
     await postMessage(page, { type: 'state', state: mcpSearch });
