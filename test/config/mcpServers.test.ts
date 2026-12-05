@@ -174,3 +174,17 @@ test('registry references expose the raw registry and pin only to the host', () 
   assert.deepEqual(declaredMcpRegistryReference(source, 'debug-server'), {});
   assert.equal(declaredMcpRegistryReference(source, 'missing'), undefined);
 });
+
+test('registry references resolve YAML aliases using the document context', () => {
+  const source = `sharedRegistry: &sharedRegistry https://registry.example
+sharedVersion: &sharedVersion 1.2.3
+dependencies:
+  mcp:
+    - name: aliased
+      registry: *sharedRegistry
+      version: *sharedVersion
+`;
+  assert.deepEqual(declaredMcpRegistryReference(source, 'aliased'), {
+    registry: 'https://registry.example', version: '1.2.3'
+  });
+});

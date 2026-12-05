@@ -14,7 +14,7 @@ import { catalogDiagnosis, catalogReport } from './apm/catalogDiagnostics';
 import { MarketplaceManager } from './marketplaceManager';
 import { McpManager } from './mcpManager';
 import { declaredMcpRegistryReference, describeMcpServers } from './config/mcpServers';
-import { fetchMcpServer, needsMcpRegistryConfig, readConfiguredMcpRegistry, resolveMcpRegistry, type McpServerDetail } from './apm/mcpRegistry';
+import { fetchMcpServer, mcpRegistryCommandEnvironment, needsMcpRegistryConfig, readConfiguredMcpRegistry, resolveMcpRegistry, type McpServerDetail } from './apm/mcpRegistry';
 import { webviewHtml } from './views/html';
 import { filterTokens, withStatus, withToken, type Ordering } from './webview/filter';
 import { renderMarkdown } from './views/markdown';
@@ -175,7 +175,7 @@ class ApmExtension implements vscode.Disposable {
       restore: scope => this.restoreDependencies(false, scope),
       showResult: (title, content) => this.showTextResult(title, content),
       report: (scope, name, registry) => this.showInspectionReport(scope, `MCP server details: ${name} — ${scope.label}`, ['mcp', 'show', name], {
-        ...(registry ? { environment: { MCP_REGISTRY_URL: registry } } : {}),
+        ...(registry ? { environment: mcpRegistryCommandEnvironment(registry) } : {}),
         emptyMessage: 'APM returned an empty MCP registry report. Review APM Output.'
       }),
       browse: () => this.discoverMcpServers(),

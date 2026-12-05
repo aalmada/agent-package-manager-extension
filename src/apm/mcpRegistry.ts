@@ -8,6 +8,14 @@ export const defaultMcpRegistry = 'https://api.mcp.github.com';
 export type McpRegistrySource = 'explicit' | 'environment' | 'config' | 'default';
 export interface McpRegistry { url: string; source: McpRegistrySource }
 
+/** Command-scoped environment for `apm mcp show` to query the exact selected registry. */
+export function mcpRegistryCommandEnvironment(registryUrl: string): Record<string, string> {
+  return {
+    MCP_REGISTRY_URL: registryUrl,
+    ...(registryUrl.startsWith('http://') ? { MCP_REGISTRY_ALLOW_HTTP: '1' } : {})
+  };
+}
+
 /** A server input's description and flags; values, defaults, and choices never leave the host. */
 export interface McpServerInput { name: string; description?: string; required: boolean; secret: boolean }
 export interface McpServerRemote { type: string; url?: string; headers: McpServerInput[] }

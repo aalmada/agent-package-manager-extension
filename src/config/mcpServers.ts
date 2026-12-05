@@ -80,9 +80,10 @@ export function declaredMcpRegistryReference(source: string, name: string): { re
   const document = load(source);
   const location = find(document, name);
   if (!location) return undefined;
-  const node: unknown = location.list.items[location.index];
-  if (!isMap(node)) return {};
-  const entry: unknown = (node as YAMLMap).toJSON();
+  const manifest: unknown = document.toJS();
+  const section = record(manifest) ? manifest[location.section] : undefined;
+  const entries = record(section) && Array.isArray(section.mcp) ? section.mcp : [];
+  const entry: unknown = entries[location.index];
   if (!record(entry)) return {};
   const registry = entry.registry === false ? false : text(entry.registry), version = text(entry.version);
   return { ...(registry !== undefined ? { registry } : {}), ...(version ? { version } : {}) };

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { fetchMcpServer, needsMcpRegistryConfig, normalizeMcpServer, readConfiguredMcpRegistry, resolveMcpRegistry } from '../../src/apm/mcpRegistry';
+import { fetchMcpServer, mcpRegistryCommandEnvironment, needsMcpRegistryConfig, normalizeMcpServer, readConfiguredMcpRegistry, resolveMcpRegistry } from '../../src/apm/mcpRegistry';
 
 test('registry resolution follows APM precedence and validation', () => {
   assert.deepEqual(resolveMcpRegistry({ env: {} }), { url: 'https://api.mcp.github.com', source: 'default' });
@@ -33,6 +33,15 @@ test('registry config is needed only when a fallback or proxy comparison require
   assert.equal(needsMcpRegistryConfig('https://explicit.example', {}), false);
   assert.equal(needsMcpRegistryConfig('https://explicit.example', { PROXY_REGISTRY_ONLY: '1' }), true);
   assert.equal(needsMcpRegistryConfig('https://explicit.example', { PROXY_REGISTRY_ONLY: '1', MCP_REGISTRY_URL: 'https://proxy.example' }), false);
+});
+
+test('registry report environment preserves configured HTTP opt-in without persisting it', () => {
+  assert.deepEqual(mcpRegistryCommandEnvironment('http://registry.example'), {
+    MCP_REGISTRY_URL: 'http://registry.example', MCP_REGISTRY_ALLOW_HTTP: '1'
+  });
+  assert.deepEqual(mcpRegistryCommandEnvironment('https://registry.example'), {
+    MCP_REGISTRY_URL: 'https://registry.example'
+  });
 });
 
 test('configured registry is read from APM config.json', async () => {
