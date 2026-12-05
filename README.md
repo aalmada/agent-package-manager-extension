@@ -8,6 +8,8 @@ Browse agent packages, preview what an install will change, and update your tool
 
 This extension is independently developed and is not part of the APM project.
 
+[Explore the extension](https://antaoalmada.dev/agent-package-manager-extension/) | [Install from VS Code Marketplace](https://marketplace.visualstudio.com/items?itemName=antao-almada.apm-package-manager) | [Get it on Open VSX](https://open-vsx.org/extension/antao-almada/apm-package-manager)
+
 <img src="docs/images/package-browser.png" width="340" alt="The APM view listing catalog, installed, and update packages with search and filters">
 
 ## Highlights

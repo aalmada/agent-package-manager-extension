@@ -1,6 +1,8 @@
 src/**
 test/**
 scripts/**
+site/**
+_site/**
 node_modules/**
 .vscode/**
 .github/**

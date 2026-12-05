@@ -23,6 +23,7 @@ This repository is a TypeScript VS Code extension for Microsoft's Agent Package 
 - Run outdated dependency checks only after an explicit user action; label their network behavior and do not invalidate cached package-update results. Export SBOMs from the selected workspace or global lockfile, and require confirmation only when writing a chosen output file.
 - Restore dependencies only after scope selection and confirmation; normal restore uses `--no-frozen`, frozen restore uses `--frozen`, and both can execute trusted lifecycle scripts. Keep MCP restore available even when no server rows remain.
 - [`scripts/`](scripts/) builds and generates the CLI contract; [`test/`](test/) contains unit, browser, and extension-host tests.
+- [`site/`](site/) contains the static GitHub Pages product page. Reuse fictional-data documentation screenshots; keep editor compatibility distinct from APM harness support. See [website guidance](CONTRIBUTING.md#product-website).
 - [`docs/user-guide.md`](docs/user-guide.md) is the root of the user documentation and links one page per topic. Document every entry point for an operation (view, Command Palette, context menus, More APM Actions, settings, tasks) and keep [`docs/commands.md`](docs/commands.md) and [`docs/settings.md`](docs/settings.md) aligned with `package.json`.
 
 ## Development
@@ -31,11 +32,13 @@ CI uses Node.js 22 and tests the baseline APM CLI on Linux, Windows, and macOS. 
 
 - Use `codebase-memory-mcp` to search code structure, symbols, and relationships. Check index readiness and freshness before querying; index or update this repository when missing or stale, and refresh the index after code changes. Verify graph results against source when coverage is incomplete.
 - `npm run typecheck`: check strict TypeScript types.
-- `npm run lint`: lint TypeScript and JavaScript under source, tests, and scripts.
+- `npm run lint`: lint TypeScript and JavaScript under source, tests, scripts, and site.
 - `npm test`: run Node unit tests; real-CLI tests are opt-in.
 - `npx tsx --test test/apm/commands.test.ts`: run one unit-test file.
 - `npm run build`: bundle the extension, webview, and extension-host test; copy CSS and collect production licenses.
-- `npm run test:browser`: after building, run Playwright tests with Chromium. Results go to `test-results/`; pass `-- --output <directory>` to preserve existing results.
+- `npm run build:site`: assemble the product page and selected screenshots into generated `_site/`; never hand-edit `_site/`.
+- `npm run test:site`: after `build:site`, run the product page's Chromium tests.
+- `npm run test:browser`: after `build` and `build:site`, run all Playwright tests with Chromium. Results go to `test-results/`; pass `-- --output <directory>` to preserve existing results.
 - `npm run docs:screenshots`: after building, regenerate `docs/images/` from fixture data with Chromium; pass `-- --output <directory>` to write elsewhere.
 - `npm run test:extension`: after building, run the VS Code host tests with an APM executable available. The runner resolves or downloads VS Code unless `VSCODE_EXECUTABLE_PATH` is set; Linux CI uses Xvfb.
 - `npm run package`: build and create a VSIX. The manual [publishing workflow](.github/workflows/publish.yml) validates and publishes it to GitHub Releases, VS Code Marketplace, and Open VSX; see [release instructions](CONTRIBUTING.md#publishing).
