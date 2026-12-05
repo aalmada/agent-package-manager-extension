@@ -1767,11 +1767,15 @@ test('MCP discovery opens the existing package browser and handles pending detai
   const scope = host.extension.state.scopes[0]!;
   const messages: unknown[] = [], shown: unknown[][] = [];
   const context = {
-    mode: 'gallery', gallery: true, extra: {},
+    mode: 'details', gallery: true, extra: {},
     panel: { reveal() {} }, webview: { postMessage: async (message: unknown) => { messages.push(message); return true; } }
   };
   host.extension.panels.set('gallery', context as never);
-  Reflect.set(host.extension, 'showMcpDetails', async (...args: unknown[]) => { shown.push(args); });
+  Reflect.set(host.extension, 'send', (target: { mode: string }) => { assert.equal(target.mode, 'gallery'); });
+  Reflect.set(host.extension, 'showMcpDetails', async (...args: unknown[]) => {
+    assert.equal((args[0] as { mode: string }).mode, 'gallery');
+    shown.push(args);
+  });
   await Reflect.get(host.extension, 'openDiscoveredMcpDetails').call(host.extension, scope, 'remote');
   assert.equal(JSON.stringify(messages), JSON.stringify([{ type: 'showSection', section: 'mcp' }]));
   assert.deepEqual(shown[0].slice(1), ['project', 'remote', 'workspace:/project', false, true]);
@@ -1790,6 +1794,13 @@ test('MCP discovery opens the existing package browser and handles pending detai
   await host.extension.handle({ type: 'ready' }, pendingContext as never);
   assert.equal(JSON.stringify(pendingMessages), JSON.stringify([{ type: 'showSection', section: 'mcp' }]));
   assert.deepEqual(pendingShown[0].slice(1), ['project', 'unlisted', 'workspace:/project', false, true]);
+
+  const refreshed: unknown[][] = [];
+  Reflect.set(host.extension, 'showMcpDetails', async (...args: unknown[]) => { refreshed.push(args); });
+  await host.extension.handle({ type: 'mcp', action: 'refreshDetails', scope: 'project', name: 'unlisted', projectKey: 'workspace:/project' }, {
+    mode: 'gallery', gallery: true, extra: { mcpDetail: { scope: 'project', projectKey: 'workspace:/project', name: 'unlisted', lookup: true } }
+  } as never);
+  assert.deepEqual(refreshed[0].slice(1), ['project', 'unlisted', 'workspace:/project', true, true]);
 });
 
 test('MCP commands delegate to the manager and run mutations serialized with progress and refresh', async () => {

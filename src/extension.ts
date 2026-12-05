@@ -1834,6 +1834,7 @@ class ApmExtension implements vscode.Disposable {
     this.assertManagementProject(projectKey);
     const context = [...this.panels.values()].filter(entry => entry.gallery && entry.panel).at(-1);
     if (context?.panel) {
+      if (context.mode === 'details') this.showPackageList(context);
       context.panel.reveal();
       await context.webview?.postMessage({ type: 'showSection', section: 'mcp' });
       this.assertManagementProject(projectKey);
@@ -1991,7 +1992,10 @@ class ApmExtension implements vscode.Disposable {
       case 'mcp': {
         this.assertManagementProject(message.projectKey);
         if (context.gallery && message.scope && message.name && (message.action === 'details' || message.action === 'refreshDetails')) {
-          await this.showMcpDetails(context, message.scope, message.name, message.projectKey, message.action === 'refreshDetails');
+          const detail = context.extra.mcpDetail;
+          const lookup = message.action === 'refreshDetails' && detail?.lookup === true && detail.name === message.name
+            && detail.scope === message.scope && (message.scope !== 'project' || detail.projectKey === message.projectKey);
+          await this.showMcpDetails(context, message.scope, message.name, message.projectKey, message.action === 'refreshDetails', lookup);
           break;
         }
         const detail = context.extra.mcpDetail;

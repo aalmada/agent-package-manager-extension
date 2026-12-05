@@ -856,6 +856,7 @@ function renderMcpDetail(content: HTMLElement, detail: McpDetailView) {
   content.append(el('p', 'muted', summary));
   const project = detail.scope === 'project' ? state.mcpConfig?.project : state.mcpConfig?.global;
   const stale = detail.scope === 'project' && detail.projectKey !== managementProjectKey();
+  const registryActions = detail.lookup && !stale;
   const row = stale ? undefined : project?.servers.find(candidate => candidate.name === detail.name &&
     ['registry', 'customRegistry'].includes(candidate.origin));
   const where = detail.scope === 'global' ? 'Global (~/.apm/apm.yml)' : `Project${project ? ` (${project.label}/apm.yml)` : ''}`;
@@ -882,8 +883,8 @@ function renderMcpDetail(content: HTMLElement, detail: McpDetailView) {
   control('Add to…', () => mcpSend('add', undefined, detail.name), '', 'Declare this registry server in another project or the global manifest.', !server);
   control('Show in apm.yml', () => mcpSend('reveal', detail.scope, detail.name));
   control('Remove', () => mcpSend('remove', detail.scope, detail.name));
-  control('Open APM report', () => mcpSend('report', detail.scope, detail.name), 'secondary', 'Run apm mcp show and open its report in a read-only editor. Uses the network.');
-  control('Refresh details', () => mcpSend('refreshDetails', detail.scope, detail.name), 'secondary', 'Query the registry again. Uses the network.');
+  control('Open APM report', () => mcpSend('report', detail.scope, detail.name), 'secondary', 'Run apm mcp show and open its report in a read-only editor. Uses the network.', !row && !registryActions);
+  control('Refresh details', () => mcpSend('refreshDetails', detail.scope, detail.name), 'secondary', 'Query the registry again. Uses the network.', !row && !registryActions);
   if (server?.repositoryUrl) toolbar.append(mcpLink('Repository', server.repositoryUrl));
   if (server?.websiteUrl) toolbar.append(mcpLink('Website', server.websiteUrl));
   content.append(toolbar);

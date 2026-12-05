@@ -1299,6 +1299,12 @@ test('registry discovery details work for undeclared servers without local-manif
     assert.equal(button('Add to…').disabled, false);
     assert.equal(button('Show in apm.yml').disabled, true);
     assert.equal(button('Remove').disabled, true);
+    assert.equal(button('Open APM report').disabled, false);
+    assert.equal(button('Refresh details').disabled, false);
+    button('Open APM report').click();
+    assert.equal(JSON.stringify(page.messages.at(-1)), JSON.stringify({ type: 'mcp', action: 'report', scope: 'project', name: 'io.github.example/unlisted', projectKey: 'workspace:/project' }));
+    button('Refresh details').click();
+    assert.equal(JSON.stringify(page.messages.at(-1)), JSON.stringify({ type: 'mcp', action: 'refreshDetails', scope: 'project', name: 'io.github.example/unlisted', projectKey: 'workspace:/project' }));
   } finally { page.dom.window.close(); }
 });
 
