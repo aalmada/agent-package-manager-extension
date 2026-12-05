@@ -21,7 +21,7 @@ The extension's settings select the APM CLI, control a few extension behaviors, 
 | `apm.config.target` | `[]` | Default targets for `apm install` and `apm update` when neither `--target` nor `apm.yml` sets them. Empty uses auto-detection. Mirrors APM's `target`; APM may canonicalize aliases such as `vscode` to `copilot`. |
 | `apm.config.preferSsh` | `false` | Prefer SSH transport for `owner/repo` shorthand dependencies. Mirrors APM's `prefer-ssh`. |
 | `apm.config.allowProtocolFallback` | `false` | Retry a failed clone with the opposite protocol (SSH or HTTPS). Mirrors APM's `allow-protocol-fallback`. |
-| `apm.config.mcpRegistryUrl` | `""` | Private MCP registry endpoint for `apm mcp`, `apm install --mcp`, and the in-page [registry details](mcp-servers.md#registry-details). Empty uses the public registry; `MCP_REGISTRY_URL` overrides it. Mirrors APM's `mcp-registry-url`. See [MCP servers](mcp-servers.md#use-a-private-registry). |
+| `apm.config.mcpRegistryUrl` | `""` | Private MCP registry endpoint for `apm mcp`, `apm install --mcp`, and the in-page [registry search and details](mcp-servers.md#discover-mcp-servers). Empty uses the public registry; `MCP_REGISTRY_URL` overrides it. Mirrors APM's `mcp-registry-url`. See [MCP servers](mcp-servers.md#use-a-private-registry). |
 | `apm.config.tempDir` | `""` | Existing directory for clone and download operations. Empty uses the system temporary directory; `APM_TEMP_DIR` overrides it. Mirrors APM's `temp-dir`. |
 
 `apm.tasks.includeScripts` can be set per workspace or folder. `apm.executablePath` is a machine setting that a workspace can override. The other settings are machine settings: set them in your user settings or, for Remote Development, in the remote host's settings.

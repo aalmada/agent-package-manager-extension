@@ -775,5 +775,30 @@ for (const theme of ['dark', 'light', 'high-contrast']) {
     await expect(lastFilter).toBeInViewport();
     expect(await page.locator('#gallery-sidebar').evaluate(element => element.scrollTop)).toBeGreaterThan(0);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+
+    await page.locator('#gallery-nav-mcp').click();
+    const mcpSearch: State = {
+      ...state,
+      mcpSearch: {
+        scope: 'project', projectKey: 'workspace:/project', query: 'issues',
+        registry: { url: 'https://registry.example', source: 'config' },
+        results: [
+          { name: 'io.example/issues', title: 'Issues', description: 'A fictional issue-tracking server with a deliberately long summary to exercise wrapping in narrow layouts.', version: '1.0.0', status: 'deprecated', remotes: ['streamable-http'], packages: ['npm'] },
+          { name: 'io.example/other', title: 'Another fictional server', remotes: [], packages: [] }
+        ],
+        more: true, loading: false, fetchedAt: '2026-01-01T12:00:00.000Z'
+      }
+    };
+    await postMessage(page, { type: 'state', state: mcpSearch });
+    await expect(page.getByRole('heading', { name: 'Registry servers' })).toHaveCount(0);
+    await expect(page.getByRole('heading', { name: 'Results for "issues"' })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Load more' })).toBeVisible();
+    await page.setViewportSize({ width: 809, height: 640 });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+    await page.screenshot({ path: testInfo.outputPath(`mcp-registry-search-${theme}.png`) });
+    await page.setViewportSize({ width: 320, height: 640 });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+    expect(await page.locator('#gallery-main').evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
+    await page.screenshot({ path: testInfo.outputPath(`mcp-registry-search-narrow-${theme}.png`) });
   });
 }
