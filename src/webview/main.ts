@@ -751,9 +751,9 @@ function renderMarketplaces(content: HTMLElement) {
     config.userError ? [] : config.user.map(row => marketplaceRow('user', row, projectAvailable)),
     [el('p', config.userError ? 'empty error' : 'empty', config.userError ? `Could not read registered marketplaces: ${config.userError}` : 'No user marketplaces registered.')], 'user');
 }
-const mcpSend = (action: McpAction, scope?: McpScope, name?: string) => {
-  const projectKey = scope === 'project' ? managementProjectKey() : undefined;
-  send({ type: 'mcp', action, ...(scope ? { scope } : {}), ...(name ? { name } : {}), ...(projectKey ? { projectKey } : {}) });
+const mcpSend = (action: McpAction, scope?: McpScope, name?: string, projectKey?: string, useCurrentProject = true) => {
+  const destination = useCurrentProject && scope === 'project' ? managementProjectKey() : projectKey;
+  send({ type: 'mcp', action, ...(scope ? { scope } : {}), ...(name ? { name } : {}), ...(destination ? { projectKey: destination } : {}) });
 };
 const mcpOrigins: Record<McpServerRow['origin'], [string, string]> = {
   registry: ['Registry', 'Resolved from the configured MCP registry.'],
@@ -832,9 +832,9 @@ function renderMcpServers(content: HTMLElement) {
   mcpGroup(content, 'global', 'Global MCP servers', 'Declared in your user manifest (~/.apm/apm.yml) and configured for your agents in every project.', global,
     [global.error ? manifestError(global.error) : el('p', 'empty', 'No global MCP servers.')], !global.error);
 }
-const mcpSearchSend = (action: McpSearchAction, query?: string) => {
-  const projectKey = managementProjectKey();
-  send({ type: 'mcpSearch', action, ...(query !== undefined ? { query } : {}), ...(projectKey ? { projectKey } : {}) });
+const mcpSearchSend = (action: McpSearchAction, query?: string, projectKey?: string, useCurrentProject = true) => {
+  const destination = useCurrentProject ? managementProjectKey() : projectKey;
+  send({ type: 'mcpSearch', action, ...(query !== undefined ? { query } : {}), ...(destination ? { projectKey: destination } : {}) });
 };
 function mcpSearchShown() { return isGallery() && state.mcpSearch && currentGallerySection() === 'mcp' ? state.mcpSearch : undefined; }
 function mcpSearchRow(view: McpSearchView, server: McpServerSummary, blocked: string | undefined) {
@@ -851,7 +851,7 @@ function mcpSearchRow(view: McpSearchView, server: McpServerSummary, blocked: st
   const actions = el('div', 'marketplace-actions');
   const id = `mcp-result-${server.name}`;
   appendManagementAction(actions, 'Details', 'info', `Show registry details for ${server.name}`, () => {
-    mcpSearchFocus = id; mcpSend('lookup', view.scope, server.name);
+    mcpSearchFocus = id; mcpSend('lookup', view.scope, server.name, view.projectKey, false);
   }, blocked);
   const details = actions.lastElementChild;
   if (details) details.id = id;
@@ -866,7 +866,7 @@ function renderMcpSearch(content: HTMLElement, view: McpSearchView) {
   head.prepend(back);
   content.append(head);
   content.setAttribute('aria-busy', String(view.loading));
-  const stale = view.scope === 'project' ? view.projectKey !== managementProjectKey() : managementProjectKey() !== undefined;
+  const stale = view.scope === 'project' && view.projectKey !== managementProjectKey();
   const searchbar = el('div', 'searchbar mcp-search');
   searchbar.setAttribute('role', 'search');
   const input = el('input'); input.type = 'text'; input.id = 'mcp-search-input'; input.maxLength = 200;
@@ -876,7 +876,8 @@ function renderMcpSearch(content: HTMLElement, view: McpSearchView) {
   submit.id = 'mcp-search-submit';
   const run = () => {
     if (submit.disabled) return;
-    mcpSearchFocus = ''; mcpQueryDraft = input.value; mcpSearchSend('search', input.value.trim());
+    mcpSearchFocus = ''; mcpQueryDraft = input.value;
+    mcpSearchSend('search', input.value.trim(), view.scope === 'project' ? managementProjectKey() : undefined, false);
   };
   const validate = () => {
     const valid = validMcpSearchQuery(input.value);
@@ -895,8 +896,9 @@ function renderMcpSearch(content: HTMLElement, view: McpSearchView) {
     attachTooltip(node, tip);
     toolbar.append(node);
   };
-  control('mcp-search-refresh', 'Refresh', () => mcpSearchSend('refresh'), 'Run the current search again, bypassing cached results. Uses the network.', view.loading || view.query === undefined);
-  control('mcp-search-report', 'Open APM report', () => mcpSearchSend('report', view.query ?? mcpQueryDraft.trim()),
+  const capturedProjectKey = view.scope === 'project' ? view.projectKey : undefined;
+  control('mcp-search-refresh', 'Refresh', () => mcpSearchSend('refresh', undefined, capturedProjectKey, false), 'Run the current search again, bypassing cached results. Uses the network.', view.loading || view.query === undefined);
+  control('mcp-search-report', 'Open APM report', () => mcpSearchSend('report', view.query ?? mcpQueryDraft.trim(), capturedProjectKey, false),
     'Run apm mcp search, or apm mcp list for an empty query, and open its report in a read-only editor. Uses the network.', !validMcpSearchQuery(view.query ?? mcpQueryDraft));
   control('mcp-registry-settings', 'Registry settings', () => mcpSend('registry'), 'Choose the registry APM queries.', false);
   content.append(searchbar, toolbar);
@@ -922,7 +924,7 @@ function renderMcpSearch(content: HTMLElement, view: McpSearchView) {
     view.error ? [] : [el('p', 'empty', view.query ? `No registry servers match "${view.query}".` : 'The registry returned no servers.')]);
   content.append(section);
   if (view.more || (view.loading && view.results.length)) {
-    const more = button(view.loading ? 'Loading more…' : 'Load more', () => mcpSearchSend('more'), 'secondary');
+    const more = button(view.loading ? 'Loading more…' : 'Load more', () => mcpSearchSend('more', undefined, capturedProjectKey, false), 'secondary');
     more.id = 'mcp-search-more';
     more.disabled = view.loading || !!view.registryChanged || stale || !state.trusted;
     if (view.registryChanged) attachTooltip(more, 'The MCP registry changed. Search again.');

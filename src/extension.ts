@@ -183,7 +183,7 @@ class ApmExtension implements vscode.Disposable {
       workspaces: () => this.state.scopes.filter(scope => scope.kind === 'workspace'),
       hostLabel: () => this.hostLabel(),
       supports: (scope, flags) => this.client(scope).supports(['install'], flags),
-      execute: (scope, title, args) => this.executeMutation(scope, title, args),
+      execute: (scope, title, args, beforeExecute) => this.executeMutation(scope, title, args, false, beforeExecute),
       restore: scope => this.restoreDependencies(false, scope),
       showResult: (title, content) => this.showTextResult(title, content),
       report: (scope, name, registry) => this.showInspectionReport(scope, `MCP server details: ${name}${registry ? ` (${registry})` : ''} — ${scope.label}`, ['mcp', 'show', name], {
@@ -1555,7 +1555,7 @@ class ApmExtension implements vscode.Disposable {
     this.assertMutationScope(project);
   }
   /** Runs a confirmed APM mutation outside a page, asking for values APM requests, then refreshes the changed scope. */
-  private async executeMutation(scope: Scope, title: string, args: string[], requireManifest = false): Promise<ExecutionResult> {
+  private async executeMutation(scope: Scope, title: string, args: string[], requireManifest = false, beforeExecute?: () => Promise<void>): Promise<ExecutionResult> {
     this.requireTrust();
     const client = this.client(scope), controller = new AbortController();
     const operation: PanelContext = { mode: 'native', scope, extra: {}, controller };
@@ -1565,6 +1565,8 @@ class ApmExtension implements vscode.Disposable {
         this.requireTrust();
         this.assertMutationScope(scope);
         if (requireManifest && !await hasProjectManifest(scope.path)) throw new Error(`${scope.label} no longer has an apm.yml. Refresh and retry.`);
+        this.assertMutationScope(scope);
+        await beforeExecute?.();
         this.assertMutationScope(scope);
         this.output.appendLine(`\n$ ${redactApmCommand(args)} (${scope.label})`);
         return vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title: `${title}…`, cancellable: true }, async (_progress, cancellation) => {
@@ -1866,6 +1868,7 @@ class ApmExtension implements vscode.Disposable {
     else await this.searchMcpRegistry(context, 'search', page.query, page.projectKey);
   }
   private invalidateMcpSearch(context: PanelContext) {
+    context.pageGeneration = (context.pageGeneration ?? 0) + 1;
     context.mcpSearchRequest = (context.mcpSearchRequest ?? 0) + 1;
     context.mcpSearchController?.abort();
     context.mcpSearchController = undefined;
@@ -1887,6 +1890,7 @@ class ApmExtension implements vscode.Disposable {
     const scope: McpScope = projectKey ? 'project' : 'global';
     const target = scope === 'global' ? this.globalScope() : this.marketplaceProject();
     if (!target) throw new Error('Open a local workspace folder to search the MCP registry for a project.');
+    const registryCwd = scope === 'global' ? homedir() : target.path;
     const previous = context.extra.mcpSearch;
     const sameScope = previous?.scope === scope && previous.projectKey === projectKey;
     if (action === 'report') { await this.mcpSearchReport(target, query ?? (sameScope ? previous?.query : undefined) ?? ''); return; }
@@ -1901,6 +1905,16 @@ class ApmExtension implements vscode.Disposable {
       throw new Error('These search results are no longer current. Search again.');
     }
     if (append && previous?.registryChanged) throw new Error('The MCP registry changed after these results loaded. Search again.');
+    if (append) {
+      const currentRequest = context.mcpSearchRequest;
+      const registryCurrent = await this.mcpRegistryCurrent(scope, previous!.registry!, registryCwd);
+      if (context.extra.mcpSearch !== previous || context.mcpSearchRequest !== currentRequest) return;
+      if (!registryCurrent) {
+        context.extra.mcpSearch = { ...previous!, registryChanged: true };
+        this.send(context);
+        throw new Error('The MCP registry changed after these results loaded. Search again.');
+      }
+    }
     const text = append ? previous!.query! : action === 'refresh' ? (sameScope ? previous?.query : undefined) ?? '' : query ?? '';
     this.invalidateMcpSearch(context);
     const request = context.mcpSearchRequest!, controller = context.mcpSearchController = new AbortController();
@@ -1911,11 +1925,15 @@ class ApmExtension implements vscode.Disposable {
     this.send(context);
     let result: McpSearchView = base;
     try {
-      const registry = append ? previous!.registry! : await this.resolveMcpRegistryAt(scope === 'global' ? homedir() : target.path, undefined);
+      const registry = append ? previous!.registry! : await this.resolveMcpRegistryAt(registryCwd, undefined);
       if (request !== context.mcpSearchRequest) return;
       result = { ...result, registry };
       const key = JSON.stringify([registry.url, text, cursor ?? '']);
-      let cached = action === 'refresh' ? undefined : this.mcpSearchCache.get(key);
+      if (action === 'refresh') {
+        const prefix = `${JSON.stringify([registry.url, text]).slice(0, -1)},`;
+        for (const stored of this.mcpSearchCache.keys()) if (stored.startsWith(prefix)) this.mcpSearchCache.delete(stored);
+      }
+      let cached = this.mcpSearchCache.get(key);
       if (cached && Date.now() - cached.at > remoteRefreshInterval) cached = undefined;
       if (!cached) {
         cached = { at: Date.now(), page: await searchMcpServers(text, cursor, registry, this.mcpRegistryFetch, controller.signal) };
@@ -1923,11 +1941,14 @@ class ApmExtension implements vscode.Disposable {
         this.mcpSearchCache.set(key, cached);
       }
       if (request !== context.mcpSearchRequest) return;
+      const registryChanged = !await this.mcpRegistryCurrent(scope, registry, registryCwd);
+      if (request !== context.mcpSearchRequest) return;
       const seen = new Set(base.results.map(server => server.name));
       const results = [...base.results, ...cached.page.servers.filter(server => !seen.has(server.name))].slice(0, maxMcpSearchResults);
       context.mcpSearchCursor = cached.page.nextCursor;
       result = { ...result, results, more: !!cached.page.nextCursor && results.length < maxMcpSearchResults,
-        fetchedAt: append && base.fetchedAt ? base.fetchedAt : new Date(cached.at).toISOString() };
+        fetchedAt: append && base.fetchedAt ? base.fetchedAt : new Date(cached.at).toISOString(),
+        ...(registryChanged ? { registryChanged: true } : {}) };
     } catch (error) {
       if (request !== context.mcpSearchRequest) return;
       const message = redact(error instanceof Error ? error.name === 'TimeoutError' ? 'The MCP registry did not respond in time.' : error.message : String(error));
@@ -1974,7 +1995,10 @@ class ApmExtension implements vscode.Disposable {
         this.mcpDetailCache.set(key, cached);
       }
       if (request !== context.detailsRequest) return;
+      const registryCurrent = await this.mcpRegistryCurrent(scope, registry, scope === 'global' ? homedir() : target.path);
+      if (request !== context.detailsRequest) return;
       result = { ...result, server: cached.server, fetchedAt: new Date(cached.at).toISOString(),
+        ...(!registryCurrent ? { registryChanged: true } : {}),
         ...(cached.server.readme ? { readmeHtml: this.renderReadme(context, cached.server.readme) } : {}) };
     } catch (error) {
       if (request !== context.detailsRequest) return;
@@ -2007,9 +2031,9 @@ class ApmExtension implements vscode.Disposable {
     return scope === 'global' ? homedir() : this.marketplaceProject()?.path;
   }
   /** Whether APM would still query `registry` for a non-explicit lookup; unresolvable configuration counts as changed. */
-  private async mcpRegistryCurrent(scope: McpScope, registry: McpRegistry): Promise<boolean> {
+  private async mcpRegistryCurrent(scope: McpScope, registry: McpRegistry, capturedCwd?: string): Promise<boolean> {
     if (registry.source === 'explicit') return true;
-    const cwd = this.mcpRegistryCwd(scope);
+    const cwd = capturedCwd ?? this.mcpRegistryCwd(scope);
     if (!cwd) return false;
     try { return (await this.resolveMcpRegistryAt(cwd, undefined)).url === registry.url; } catch { return false; }
   }
@@ -2140,7 +2164,21 @@ class ApmExtension implements vscode.Disposable {
         if (message.action === 'add' && detail && detail.name === message.name) await this.assertMcpDetailRegistry(context, detail);
         const registry = message.action === 'add' && detail && detail.name === message.name && detail.registry?.source === 'explicit' ? detail.registry.url
           : message.action === 'report' && detail?.name === message.name ? detail?.registry?.url : undefined;
-        await this.mcpManager.run(message.action, message.scope, message.name, registry);
+        const reviewedDetail = message.action === 'add' && detail?.name === message.name ? detail : undefined;
+        const reviewedRegistryUrl = reviewedDetail?.registry && reviewedDetail.registry.source !== 'explicit' ? reviewedDetail.registry.url : undefined;
+        const validateRegistry = reviewedRegistryUrl
+          ? async (destination: Scope) => {
+            const current = await this.resolveMcpRegistryAt(destination.kind === 'global' ? homedir() : destination.path, undefined);
+            if (current.url === reviewedRegistryUrl) return;
+            if (reviewedDetail && context.extra.mcpDetail === reviewedDetail) {
+              context.extra.mcpDetail = { ...reviewedDetail, registryChanged: true };
+              this.send(context);
+            }
+            throw new Error('The MCP registry changed after these details loaded. Refresh details before adding this server.');
+          }
+          : undefined;
+        if (validateRegistry) await this.mcpManager.run(message.action, message.scope, message.name, registry, validateRegistry);
+        else await this.mcpManager.run(message.action, message.scope, message.name, registry);
         break;
       }
       case 'mcpSearch':

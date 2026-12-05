@@ -17,8 +17,8 @@ export interface McpHost {
   global(): Scope;
   hostLabel(): string;
   supports(scope: Scope, flags: string[]): Promise<boolean>;
-  /** Runs one serialized APM mutation, asking for server values APM requests, then refreshes. */
-  execute(scope: Scope, title: string, args: string[]): Promise<ExecutionResult>;
+  /** Runs one serialized APM mutation after its optional preflight, then refreshes. */
+  execute(scope: Scope, title: string, args: string[], beforeExecute?: () => Promise<void>): Promise<ExecutionResult>;
   restore(scope: Scope): Promise<void>;
   showResult(title: string, text: string): Promise<void>;
   /** Explicit registry lookup (`apm mcp show`) opened as a read-only report. */
@@ -52,10 +52,10 @@ export class McpManager {
   constructor(private readonly host: McpHost) {}
 
   /** `registry` applies to `add` with a preset `name`: the custom registry that resolves it. */
-  async run(action: McpAction, scope?: McpScope, name?: string, registry?: string) {
+  async run(action: McpAction, scope?: McpScope, name?: string, registry?: string, validateRegistry?: (scope: Scope) => Promise<void>) {
     if (!vscode.workspace.isTrusted) throw new Error('Trust this workspace before managing MCP servers.');
     switch (action) {
-      case 'add': await this.add(scope, name === undefined ? undefined : { name, ...(registry ? { registry } : {}) }); break;
+      case 'add': await this.add(scope, name === undefined ? undefined : { name, ...(registry ? { registry } : {}) }, validateRegistry); break;
       case 'install': await this.host.restore({ ...this.scope(scope) }); break;
       case 'remove': await this.remove(this.scope(scope), this.required(name)); break;
       case 'reveal': await this.reveal(this.scope(scope), this.required(name)); break;
@@ -102,7 +102,7 @@ export class McpManager {
     return choice ? { ...choice.scope } : undefined;
   }
 
-  private async add(requested?: McpScope, preset?: { name: string; registry?: string }) {
+  private async add(requested?: McpScope, preset?: { name: string; registry?: string }, validateRegistry?: (scope: Scope) => Promise<void>) {
     const invalid = preset && validateServerName(preset.name);
     if (invalid) throw new Error(invalid);
     const scope = await this.destination(requested, preset?.name);
@@ -163,7 +163,8 @@ export class McpManager {
     if (answer !== 'Add') return;
     this.assertOpen(scope);
     const title = `MCP server installation: ${server} — ${scope.label}`;
-    const result = await this.executeAndReport(scope, `Adding MCP server ${server}`, args, title);
+    const result = await this.executeAndReport(scope, `Adding MCP server ${server}`, args, title,
+      validateRegistry ? () => validateRegistry(scope) : undefined);
     if (result.exitCode !== 0) throw new Error(`APM could not add MCP server "${server}". Review the result document.`);
     void vscode.window.showInformationMessage(`Added MCP server "${server}" to ${where}.`);
   }
@@ -212,9 +213,9 @@ export class McpManager {
     await vscode.window.showTextDocument(document, { selection: new vscode.Range(position, position), preview: false });
   }
 
-  private async executeAndReport(scope: Scope, title: string, args: string[], reportTitle: string): Promise<ExecutionResult> {
+  private async executeAndReport(scope: Scope, title: string, args: string[], reportTitle: string, beforeExecute?: () => Promise<void>): Promise<ExecutionResult> {
     try {
-      const result = await this.host.execute(scope, title, args);
+      const result = await this.host.execute(scope, title, args, beforeExecute);
       await this.host.showResult(reportTitle, output(result));
       return result;
     } catch (error) {

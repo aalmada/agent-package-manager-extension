@@ -1398,6 +1398,57 @@ test('package browser searches the MCP registry in place and returns from detail
   } finally { page.dom.window.close(); }
 });
 
+test('MCP search preserves its scope across global and stale project actions', () => {
+  const page = browser();
+  try {
+    Object.assign(page.state, {
+      mode: 'gallery', gallery: true, browserSearch: '',
+      scopes: [
+        { kind: 'workspace', label: 'project', path: '/project' },
+        { kind: 'workspace', label: 'other', path: '/other' }
+      ],
+      scopeKey: 'workspace:/project',
+      mcpConfig: { project: { label: 'project', manifest: true, servers: [] }, global: { label: 'Global (user)', manifest: false, servers: [] } },
+      mcpSearch: {
+        scope: 'global', query: 'issues', results: [{ name: 'io.example/issues', remotes: [], packages: [] }],
+        more: true, loading: false
+      }
+    });
+    page.update();
+    page.dom.window.dispatchEvent(new page.dom.window.MessageEvent('message', { data: { type: 'showSection', section: 'mcp' } }));
+    const document = page.document;
+    const message = () => JSON.stringify(page.messages.at(-1));
+    assert.doesNotMatch(document.querySelector('#gallery-main')!.textContent!, /selected project changed/);
+    assert.equal((document.getElementById('mcp-result-io.example/issues') as HTMLButtonElement).disabled, false);
+    document.getElementById('mcp-result-io.example/issues')!.click();
+    assert.equal(message(), JSON.stringify({ type: 'mcp', action: 'lookup', scope: 'global', name: 'io.example/issues' }));
+    document.querySelector<HTMLButtonElement>('#mcp-search-more')!.click();
+    assert.equal(message(), JSON.stringify({ type: 'mcpSearch', action: 'more' }));
+    document.querySelector<HTMLButtonElement>('#mcp-search-refresh')!.click();
+    assert.equal(message(), JSON.stringify({ type: 'mcpSearch', action: 'refresh' }));
+    document.querySelector<HTMLButtonElement>('#mcp-search-report')!.click();
+    assert.equal(message(), JSON.stringify({ type: 'mcpSearch', action: 'report', query: 'issues' }));
+
+    page.state.mcpSearch = {
+      scope: 'project', projectKey: 'workspace:/project', query: 'issues',
+      results: [{ name: 'io.example/issues', remotes: [], packages: [] }], more: true, loading: false
+    };
+    page.state.scopeKey = 'workspace:/other';
+    page.update();
+    assert.match(document.querySelector('#gallery-main')!.textContent!, /selected project changed/);
+    assert.equal(document.querySelector<HTMLButtonElement>('#mcp-search-more')!.disabled, true);
+    document.querySelector<HTMLButtonElement>('#mcp-search-refresh')!.click();
+    assert.equal(message(), JSON.stringify({ type: 'mcpSearch', action: 'refresh', projectKey: 'workspace:/project' }));
+    document.querySelector<HTMLButtonElement>('#mcp-search-report')!.click();
+    assert.equal(message(), JSON.stringify({ type: 'mcpSearch', action: 'report', query: 'issues', projectKey: 'workspace:/project' }));
+    const input = document.querySelector<HTMLInputElement>('#mcp-search-input')!;
+    input.value = 'new query';
+    input.dispatchEvent(new page.dom.window.Event('input'));
+    document.querySelector<HTMLButtonElement>('#mcp-search-submit')!.click();
+    assert.equal(message(), JSON.stringify({ type: 'mcpSearch', action: 'search', query: 'new query', projectKey: 'workspace:/other' }));
+  } finally { page.dom.window.close(); }
+});
+
 test('management pages expose workspace selection without changing header add destinations', () => {
   const page = browser();
   try {
