@@ -43,6 +43,10 @@ test('site loads from a project Pages path with working assets, anchors, and ins
   await expect(page.getByRole('link', { name: 'Install from Marketplace' })).toHaveCount(2);
   await expect(page.getByRole('link', { name: 'Install from Marketplace' }).first()).toHaveAttribute('href', 'https://marketplace.visualstudio.com/items?itemName=antao-almada.apm-package-manager');
   await expect(page.getByRole('link', { name: 'Get it on Open VSX' }).first()).toHaveAttribute('href', 'https://open-vsx.org/extension/antao-almada/apm-package-manager');
+  await expect(page.getByRole('link', { name: 'Download VSIX' })).toHaveCount(2);
+  for (const link of await page.getByRole('link', { name: 'Download VSIX' }).all()) {
+    await expect(link).toHaveAttribute('href', 'https://github.com/aalmada/agent-package-manager-extension/releases');
+  }
   expect(errors).toEqual([]);
 });
 
