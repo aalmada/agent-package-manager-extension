@@ -13,6 +13,7 @@ import { describeMarketplaces } from './config/marketplaceRows';
 import { catalogDiagnosis, catalogReport } from './apm/catalogDiagnostics';
 import { MarketplaceManager } from './marketplaceManager';
 import { McpManager } from './mcpManager';
+import { assertWorkspaceOpen } from './workspaceScope';
 import { declaredMcpRegistryReference, describeMcpServers } from './config/mcpServers';
 import { fetchMcpServer, mcpRegistryCommandEnvironment, needsMcpRegistryConfig, readConfiguredMcpRegistry, resolveMcpRegistry, type McpServerDetail } from './apm/mcpRegistry';
 import { webviewHtml } from './views/html';
@@ -333,8 +334,11 @@ class ApmExtension implements vscode.Disposable {
       })
     );
   }
+  private packageBrowserContext() {
+    return [...this.panels.values()].filter(entry => entry.gallery && entry.panel).at(-1);
+  }
   async openPackageBrowser(section?: GallerySection) {
-    const existing = [...this.panels.values()].filter(entry => entry.gallery && entry.panel).at(-1);
+    const existing = this.packageBrowserContext();
     if (existing?.panel) {
       existing.panel.reveal();
       if (section) void existing.webview?.postMessage({ type: 'showSection', section });
@@ -1532,9 +1536,7 @@ class ApmExtension implements vscode.Disposable {
     void vscode.window.showInformationMessage(`${title} completed.`);
   }
   private assertMutationScope(scope: Scope) {
-    if (scope.kind === 'workspace' && !vscode.workspace.workspaceFolders?.some(folder => folder.uri.scheme === 'file' && folder.uri.fsPath === scope.path)) {
-      throw new Error('The original project is no longer open. Reopen it and retry.');
-    }
+    assertWorkspaceOpen(scope, 'The original project is no longer open. Reopen it and retry.');
   }
   private assertManagementProject(key?: string) {
     if (key === undefined) return;
@@ -1832,7 +1834,7 @@ class ApmExtension implements vscode.Disposable {
     const mcpScope: McpScope = scope.kind === 'global' ? 'global' : 'project';
     const projectKey = scope.kind === 'workspace' ? scopeKey(scope) : undefined;
     this.assertManagementProject(projectKey);
-    const context = [...this.panels.values()].filter(entry => entry.gallery && entry.panel).at(-1);
+    const context = this.packageBrowserContext();
     if (context?.panel) {
       if (context.mode === 'details') this.showPackageList(context);
       context.panel.reveal();
