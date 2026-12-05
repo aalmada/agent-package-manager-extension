@@ -21,7 +21,7 @@ export interface McpHost {
   restore(scope: Scope): Promise<void>;
   showResult(title: string, text: string): Promise<void>;
   /** Explicit registry lookup (`apm mcp show`) opened as a read-only report. */
-  report(scope: Scope, name: string): Promise<void>;
+  report(scope: Scope, name: string, registry?: string): Promise<void>;
   /** Explicit registry list/search queries. */
   browse(): Promise<void>;
   serialize(operation: () => Promise<void>): Promise<void>;
@@ -58,7 +58,7 @@ export class McpManager {
       case 'install': await this.host.restore({ ...this.scope(scope) }); break;
       case 'remove': await this.remove(this.scope(scope), this.required(name)); break;
       case 'reveal': await this.reveal(this.scope(scope), this.required(name)); break;
-      case 'details': case 'refreshDetails': case 'report': await this.host.report(this.scope(scope), this.required(name)); break;
+      case 'details': case 'refreshDetails': case 'report': await this.host.report(this.scope(scope), this.required(name), registry); break;
       case 'browse': await this.host.browse(); break;
       case 'registry': await vscode.commands.executeCommand('workbench.action.openSettings', 'apm.config.mcpRegistryUrl'); break;
     }

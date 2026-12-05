@@ -21,7 +21,7 @@ interface Input { title: string; validateInput?: (value: string) => string | und
 function harness(project: Scope | undefined, global: Scope, options: { picks?: string[]; inputs?: string[]; confirm?: boolean; exitCode?: number; rejectWithResult?: boolean; supported?: boolean } = {}) {
   const picks = [...options.picks ?? []], inputs = [...options.inputs ?? []];
   const choices: string[][] = [], warnings: string[] = [], commands: { scope: Scope; args: string[] }[] = [], results: string[] = [], restored: Scope[] = [];
-  const probes: string[][] = [];
+  const probes: string[][] = [], reports: unknown[][] = [];
   let changed = 0;
   const vscode = {
     Uri: { file: (fsPath: string) => ({ scheme: 'file', fsPath }) },
@@ -76,7 +76,7 @@ function harness(project: Scope | undefined, global: Scope, options: { picks?: s
       return { stdout: 'APM output', stderr: '', exitCode: options.exitCode ?? 0 };
     },
     showResult: async (_title: string, content: string) => { results.push(content); },
-    report: async () => {}, browse: async () => {},
+    report: async (...args: unknown[]) => { reports.push(args); }, browse: async () => {},
     serialize: async <T>(operation: () => Promise<T>) => operation(),
     changed: () => { changed++; }
   };
@@ -88,7 +88,7 @@ function harness(project: Scope | undefined, global: Scope, options: { picks?: s
   const constructor = module.exports.McpManager;
   if (typeof constructor !== 'function') throw new Error('McpManager was not exported.');
   const manager = Reflect.construct(constructor, [host]) as McpManager;
-  return { manager, choices, warnings, commands, results, restored, probes, changes: () => changed };
+  return { manager, choices, warnings, commands, results, restored, probes, reports, changes: () => changed };
 }
 
 async function fixture(manifest = 'name: demo\n') {
@@ -175,6 +175,15 @@ test('adding a preset registry server asks only for the destination and version'
     assert.deepEqual(plain(preset.commands[0]), { scope: global, args: ['install', '--mcp', 'io.github.example/server', '--mcp-version', '2.0.0', '--registry', 'https://registry.example.com', '--global'] });
     assert.deepEqual(plain(preset.probes[0]), ['--mcp', '--mcp-version', '--registry', '--global']);
     await assert.rejects(harness(project, global).manager.run('add', undefined, 'a b'), /without whitespace/);
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+test('opening an MCP report carries the selected registry override', async () => {
+  const { root, project, global } = await fixture();
+  try {
+    const h = harness(project, global);
+    await h.manager.run('report', 'project', 'io.github.example/server', 'https://registry.example');
+    assert.deepEqual(plain(h.reports), [[project, 'io.github.example/server', 'https://registry.example']]);
   } finally { await rm(root, { recursive: true, force: true }); }
 });
 

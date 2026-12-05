@@ -14,7 +14,7 @@ import { catalogDiagnosis, catalogReport } from './apm/catalogDiagnostics';
 import { MarketplaceManager } from './marketplaceManager';
 import { McpManager } from './mcpManager';
 import { declaredMcpRegistryReference, describeMcpServers } from './config/mcpServers';
-import { fetchMcpServer, readConfiguredMcpRegistry, resolveMcpRegistry, type McpServerDetail } from './apm/mcpRegistry';
+import { fetchMcpServer, needsMcpRegistryConfig, readConfiguredMcpRegistry, resolveMcpRegistry, type McpServerDetail } from './apm/mcpRegistry';
 import { webviewHtml } from './views/html';
 import { filterTokens, withStatus, withToken, type Ordering } from './webview/filter';
 import { renderMarkdown } from './views/markdown';
@@ -128,6 +128,7 @@ class ApmExtension implements vscode.Disposable {
   /** Anonymous registry responses keyed by registry, name, and version; explicit refresh bypasses them. */
   private readonly mcpDetailCache = new Map<string, { at: number; server: McpServerDetail }>();
   private readonly mcpRegistryFetch: typeof fetch = (input, init) => fetch(input, init);
+  private readonly readMcpManifest = (path: string) => readProjectManifest(path);
   private resultId = 0;
   private refreshNotices = new Set<string>();
   private readonly readmeNotices = new Set<string>();
@@ -173,7 +174,8 @@ class ApmExtension implements vscode.Disposable {
       execute: (scope, title, args) => this.executeMutation(scope, title, args),
       restore: scope => this.restoreDependencies(false, scope),
       showResult: (title, content) => this.showTextResult(title, content),
-      report: (scope, name) => this.showInspectionReport(scope, `MCP server details: ${name} — ${scope.label}`, ['mcp', 'show', name], {
+      report: (scope, name, registry) => this.showInspectionReport(scope, `MCP server details: ${name} — ${scope.label}`, ['mcp', 'show', name], {
+        ...(registry ? { environment: { MCP_REGISTRY_URL: registry } } : {}),
         emptyMessage: 'APM returned an empty MCP registry report. Review APM Output.'
       }),
       browse: () => this.discoverMcpServers(),
@@ -272,13 +274,15 @@ class ApmExtension implements vscode.Disposable {
     return context?.scope ?? this.state.scopes.find(s => scopeKey(s) === this.state.scopeKey)!;
   }
   /** `pass` must be supplied only for read-only refresh commands. */
-  private client(scope = this.scope(), signal?: AbortSignal, pass?: AccessPass): ApmClient {
+  private client(scope = this.scope(), signal?: AbortSignal, pass?: AccessPass, environmentOverride?: Record<string, string>): ApmClient {
     const resource = scope.kind === 'workspace' ? vscode.Uri.file(scope.path) : undefined;
     return new ApmClient({
       executable: vscode.workspace.getConfiguration('apm', resource).get<string>('executablePath', 'apm'),
       cwd: scope.kind === 'global' ? homedir() : scope.path,
       signal,
-      environment: (args, cwd, cancellation) => this.commandEnvironment(args, cwd, cancellation, pass, scope),
+      environment: async (args, cwd, cancellation) => ({
+        ...await this.commandEnvironment(args, cwd, cancellation, pass, scope), ...environmentOverride
+      }),
       fetcher: (input, init) => this.authentication.fetch(input, { ...init,
         signal: signal && init?.signal ? AbortSignal.any([signal, init.signal]) : signal ?? init?.signal }),
       repositoryHosts: () => this.authentication.hosts(),
@@ -1201,8 +1205,9 @@ class ApmExtension implements vscode.Disposable {
   private async showInspectionReport(scope: Scope, title: string, args: string[], options: {
     emptyMessage: string;
     validate?: (output: string) => void;
+    environment?: Record<string, string>;
   }) {
-    const result = await this.executeInspection(scope, title, args);
+    const result = await this.executeInspection(scope, title, args, options.environment);
     if (!result) return;
     const output = inspectionOutput(result);
     if (result.exitCode === 0 && !output) throw new Error(options.emptyMessage);
@@ -1286,7 +1291,7 @@ class ApmExtension implements vscode.Disposable {
     if (!output) throw new Error('APM returned an empty policy report. Review APM Output.');
     await this.showTextResult(title, output);
   }
-  private async executeInspection(scope: Scope, title: string, args: string[]) {
+  private async executeInspection(scope: Scope, title: string, args: string[], environment?: Record<string, string>) {
     this.requireTrust();
     const capturedScope = { ...scope };
     const controller = new AbortController();
@@ -1299,7 +1304,7 @@ class ApmExtension implements vscode.Disposable {
       }, async (_progress, cancellation) => {
         const subscription = cancellation.onCancellationRequested(() => controller.abort());
         try {
-          return await this.client(capturedScope, controller.signal).execute(args, {
+          return await this.client(capturedScope, controller.signal, undefined, environment).execute(args, {
             signal: controller.signal, timeoutMs: 5 * 60_000
           });
         } finally { subscription.dispose(); }
@@ -1818,19 +1823,28 @@ class ApmExtension implements vscode.Disposable {
     this.requireTrust();
     const target = scope === 'global' ? this.globalScope() : this.marketplaceProject();
     if (!target) throw new Error('Open a local workspace folder to view project MCP servers.');
-    const manifest = await readProjectManifest(target.path);
-    const reference = manifest === undefined ? undefined : declaredMcpRegistryReference(manifest, name);
-    if (!reference) throw new Error(`${scope === 'global' ? 'Your user manifest' : `${target.label}/apm.yml`} no longer declares MCP server "${name}". Refresh and retry.`);
-    if (reference.registry === false) throw new Error(`MCP server "${name}" is self-defined (registry: false), so the registry has no details for it.`);
     this.invalidateDetails(context);
     const request = context.detailsRequest!, controller = context.detailsController = new AbortController();
-    const view: McpDetailView = { scope, ...(projectKey ? { projectKey } : {}), name, ...(reference.version ? { version: reference.version } : {}), loading: true };
+    let view: McpDetailView = { scope, ...(projectKey ? { projectKey } : {}), name, loading: true };
     context.extra = { ...context.extra, mcpDetail: view, readmeImagesBlocked: undefined };
     this.send(context);
     let result: McpDetailView = { ...view, loading: false };
+    const env = { ...process.env };
     try {
-      const apmHome = resolveApmHome(homedir(), target.path, process.env.APM_HOME, 'MCP registry details');
-      const registry = resolveMcpRegistry({ explicit: reference.registry, env: process.env, configValue: await readConfiguredMcpRegistry(apmHome) });
+      const manifest = await this.readMcpManifest(target.path);
+      if (request !== context.detailsRequest) return;
+      const reference = manifest === undefined ? undefined : declaredMcpRegistryReference(manifest, name);
+      if (!reference) throw new Error(`${scope === 'global' ? 'Your user manifest' : `${target.label}/apm.yml`} no longer declares MCP server "${name}". Refresh and retry.`);
+      if (reference.registry === false) throw new Error(`MCP server "${name}" is self-defined (registry: false), so the registry has no details for it.`);
+      view = { ...view, ...(reference.version ? { version: reference.version } : {}) };
+      result = { ...view, loading: false };
+      context.extra.mcpDetail = { ...view, loading: true };
+      this.send(context);
+      const configValue = needsMcpRegistryConfig(reference.registry, env)
+        ? await readConfiguredMcpRegistry(resolveApmHome(homedir(), scope === 'global' ? homedir() : target.path, env.APM_HOME, 'MCP registry details'))
+        : undefined;
+      if (request !== context.detailsRequest) return;
+      const registry = resolveMcpRegistry({ explicit: reference.registry, env, configValue });
       result = { ...result, registry };
       const key = JSON.stringify([registry.url, name, reference.version ?? '']);
       let cached = refresh ? undefined : this.mcpDetailCache.get(key);
@@ -1944,7 +1958,8 @@ class ApmExtension implements vscode.Disposable {
           break;
         }
         const detail = context.extra.mcpDetail;
-        const registry = message.action === 'add' && detail && detail.name === message.name && detail.registry?.source === 'explicit' ? detail.registry.url : undefined;
+        const registry = message.action === 'add' && detail && detail.name === message.name && detail.registry?.source === 'explicit' ? detail.registry.url
+          : message.action === 'report' && detail?.name === message.name ? detail?.registry?.url : undefined;
         await this.mcpManager.run(message.action, message.scope, message.name, registry);
         break;
       }

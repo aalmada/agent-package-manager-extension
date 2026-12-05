@@ -206,7 +206,7 @@ function harness(options: { failStart?: boolean; finishDuringStart?: boolean; fi
     module, exports: module.exports,
     require: (id: string) => id === 'vscode' ? vscode : id === 'node:os' && options.home
       ? { ...nodeRequire(id), homedir: () => options.home } : nodeRequire(id),
-    process, Buffer, console, setTimeout, clearTimeout, AbortController, AbortSignal, URL, URLSearchParams, Date
+    process, Buffer, console, setTimeout, clearTimeout, AbortController, AbortSignal, TextDecoder, URL, URLSearchParams, Date
   });
   const extension: Harness = Object.assign(Object.create(module.exports.ApmExtension.prototype), {
     context: { workspaceState: { get: (_key: string, fallback: unknown) => fallback, update: async (key: string, value: unknown) => { saved.set(key, value); } } },
@@ -1792,6 +1792,7 @@ test('MCP registry details load in place anonymously, reuse a cache, and ignore 
     const host = harness({ root, scope: { kind: 'workspace', label: 'project', path: root } });
     const requests: { url: string; init?: RequestInit }[] = [];
     Reflect.set(host.extension, 'mcpDetailCache', new Map());
+    Reflect.set(host.extension, 'readMcpManifest', async (path: string) => readFile(join(path, 'apm.yml'), 'utf8'));
     Reflect.set(host.extension, 'mcpRegistryFetch', async (url: string, init?: RequestInit) => {
       requests.push({ url, init });
       return new Response(JSON.stringify({ server: { name: 'io.github.example/server', description: 'Example', version: '1.0.0' },
@@ -1801,9 +1802,10 @@ test('MCP registry details load in place anonymously, reuse a cache, and ignore 
     Reflect.set(host.extension, 'send', (context: { extra: { mcpDetail?: unknown } }) => { sent.push(structuredClone(context.extra.mcpDetail)); });
     const context = { mode: 'gallery', gallery: true, extra: {} } as never;
     await host.extension.handle({ type: 'mcp', action: 'details', scope: 'project', name: 'io.github.example/server' }, context);
+    assert.ok(requests.length, JSON.stringify(sent));
     assert.equal(requests[0].url, 'https://api.mcp.github.com/v0.1/servers/io.github.example%2Fserver/versions/1.0.0');
     assert.equal(requests[0].init?.credentials, 'omit');
-    assert.deepEqual(sent.map(view => (view as { loading: boolean }).loading), [true, false]);
+    assert.deepEqual(sent.map(view => (view as { loading: boolean }).loading), [true, true, false]);
     const detail = sent.at(-1) as { server: { description: string }; registry: { source: string }; error?: string };
     assert.equal(detail.error, undefined);
     assert.equal(detail.server.description, 'Example');
@@ -1816,12 +1818,100 @@ test('MCP registry details load in place anonymously, reuse a cache, and ignore 
 
     await host.extension.handle({ type: 'back' }, context);
     assert.equal(sent.at(-1), undefined, 'Back closes the detail page');
-    await assert.rejects(host.extension.handle({ type: 'mcp', action: 'details', scope: 'project', name: 'local' }, context), /self-defined/);
+    await host.extension.handle({ type: 'mcp', action: 'details', scope: 'project', name: 'local' }, context);
+    assert.match((sent.at(-1) as { error: string }).error, /self-defined/);
     assert.equal(requests.length, 2);
   } finally {
     for (const [key, value] of Object.entries(env)) if (value === undefined) delete process.env[key]; else process.env[key] = value;
     await rm(root, { recursive: true, force: true });
   }
+});
+
+test('MCP details use global APM_HOME relative to the CLI working directory', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'apm-mcp-global-home-'));
+  const env = { MCP_REGISTRY_URL: process.env.MCP_REGISTRY_URL, PROXY_REGISTRY_ONLY: process.env.PROXY_REGISTRY_ONLY, APM_HOME: process.env.APM_HOME };
+  try {
+    delete process.env.MCP_REGISTRY_URL; delete process.env.PROXY_REGISTRY_ONLY; process.env.APM_HOME = 'custom';
+    const globalPath = join(root, '.apm');
+    await mkdir(globalPath, { recursive: true });
+    await writeFile(join(globalPath, 'apm.yml'), 'dependencies:\n  mcp:\n    - name: example\n    - name: explicit\n      registry: https://explicit.example\n');
+    await mkdir(join(root, 'custom'));
+    await writeFile(join(root, 'custom', 'config.json'), JSON.stringify({ mcp_registry_url: 'https://proxy.example' }));
+    await mkdir(join(globalPath, 'custom'));
+    await writeFile(join(globalPath, 'custom', 'config.json'), JSON.stringify({ mcp_registry_url: 'https://wrong.example' }));
+    const host = harness({ home: root });
+    const global = host.extension.state.scopes.find(scope => scope.kind === 'global')!;
+    global.path = globalPath;
+    const requests: string[] = [];
+    Reflect.set(host.extension, 'mcpDetailCache', new Map());
+    Reflect.set(host.extension, 'readMcpManifest', async (path: string) => readFile(join(path, 'apm.yml'), 'utf8'));
+    Reflect.set(host.extension, 'mcpRegistryFetch', async (url: string) => {
+      requests.push(url);
+      return new Response(JSON.stringify({ server: { name: 'example' } }));
+    });
+    const context = { mode: 'gallery', gallery: true, extra: {} } as never;
+    await host.extension.handle({ type: 'mcp', action: 'details', scope: 'global', name: 'example' }, context);
+    assert.ok(requests.length, JSON.stringify((context as { extra: unknown }).extra));
+    assert.match(requests[0], /^https:\/\/proxy\.example\//);
+
+    await writeFile(join(root, 'custom', 'config.json'), '{');
+    process.env.MCP_REGISTRY_URL = 'http://invalid-lower-priority.example';
+    await host.extension.handle({ type: 'mcp', action: 'details', scope: 'global', name: 'explicit' }, context);
+    assert.match(requests[1], /^https:\/\/explicit\.example\//);
+  } finally {
+    for (const [key, value] of Object.entries(env)) if (value === undefined) delete process.env[key]; else process.env[key] = value;
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test('MCP details ignore stale manifest reads and keep manifest failures in the detail view', async () => {
+  const host = harness();
+  const reads: ((text: string) => void)[] = [];
+  Reflect.set(host.extension, 'readMcpManifest', () => new Promise<string>(resolve => reads.push(resolve)));
+  Reflect.set(host.extension, 'mcpDetailCache', new Map());
+  let fetches = 0;
+  Reflect.set(host.extension, 'mcpRegistryFetch', async () => {
+    fetches++;
+    return new Response(JSON.stringify({ server: { name: 'second' } }));
+  });
+  const context = { mode: 'gallery', gallery: true, extra: {} } as never;
+  const first = host.extension.handle({ type: 'mcp', action: 'details', scope: 'project', name: 'first' }, context);
+  const second = host.extension.handle({ type: 'mcp', action: 'details', scope: 'project', name: 'second' }, context);
+  const manifest = 'dependencies:\n  mcp:\n    - name: first\n    - name: second\n';
+  reads[1](manifest);
+  await second;
+  reads[0](manifest);
+  await first;
+  assert.equal(fetches, 1);
+  assert.equal((context as { extra: { mcpDetail: { name: string } } }).extra.mcpDetail.name, 'second');
+
+  Reflect.set(host.extension, 'readMcpManifest', async () => { throw new Error('manifest read failed'); });
+  await host.extension.handle({ type: 'mcp', action: 'details', scope: 'project', name: 'first' }, context);
+  const detail = (context as { extra: { mcpDetail: { loading: boolean; error?: string } } }).extra.mcpDetail;
+  assert.equal(detail.loading, false);
+  assert.match(detail.error!, /manifest read failed/);
+});
+
+test('MCP APM reports retain the registry selected by the details page', async () => {
+  const host = harness();
+  const runs: unknown[][] = [];
+  Reflect.set(host.extension, 'mcpManager', { run: async (...args: unknown[]) => { runs.push(args); } });
+  const detail = { scope: 'project', name: 'server', registry: { url: 'https://custom.example', source: 'explicit' }, loading: false };
+  const context = { mode: 'gallery', gallery: true, extra: { mcpDetail: detail } } as never;
+  await host.extension.handle({ type: 'mcp', action: 'report', scope: 'project', name: 'server', projectKey: 'workspace:/project' }, context);
+  assert.deepEqual(runs, [['report', 'project', 'server', 'https://custom.example']]);
+
+  const environments: (Record<string, string> | undefined)[] = [];
+  Reflect.set(host.extension, 'client', (_scope: Scope, _signal: AbortSignal, _pass: unknown, environment?: Record<string, string>) => {
+    environments.push(environment);
+    return { execute: async () => ({ stdout: 'report', stderr: '', exitCode: 0 }) };
+  });
+  Reflect.set(host.extension, 'showTextResult', async () => {});
+  const scope = host.extension.state.scopes.find(item => item.kind === 'workspace')!;
+  await Reflect.get(host.extension, 'showInspectionReport').call(host.extension, scope, 'MCP report', ['mcp', 'show', 'server'], {
+    emptyMessage: 'empty', environment: { MCP_REGISTRY_URL: 'https://custom.example' }
+  });
+  assert.deepEqual(environments, [{ MCP_REGISTRY_URL: 'https://custom.example' }]);
 });
 
 test('management page actions reject stale projects and scoped initialization keeps its destination', async () => {

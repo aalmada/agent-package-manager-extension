@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { fetchMcpServer, normalizeMcpServer, readConfiguredMcpRegistry, resolveMcpRegistry } from '../../src/apm/mcpRegistry';
+import { fetchMcpServer, needsMcpRegistryConfig, normalizeMcpServer, readConfiguredMcpRegistry, resolveMcpRegistry } from '../../src/apm/mcpRegistry';
 
 test('registry resolution follows APM precedence and validation', () => {
   assert.deepEqual(resolveMcpRegistry({ env: {} }), { url: 'https://api.mcp.github.com', source: 'default' });
@@ -12,6 +12,8 @@ test('registry resolution follows APM precedence and validation', () => {
   assert.deepEqual(resolveMcpRegistry({ env: { MCP_REGISTRY_URL: 'https://env.example' }, configValue: 'https://config.example' }), { url: 'https://env.example', source: 'environment' });
   assert.deepEqual(resolveMcpRegistry({ explicit: 'https://user:secret@custom.example/', env: { MCP_REGISTRY_URL: 'https://env.example' } }),
     { url: 'https://custom.example', source: 'explicit' }, 'Explicit wins and embedded credentials are never sent');
+  assert.deepEqual(resolveMcpRegistry({ explicit: 'https://custom.example', env: { MCP_REGISTRY_URL: 'http://invalid-lower-priority.example' } }),
+    { url: 'https://custom.example', source: 'explicit' }, 'An unused environment override is not validated');
   assert.throws(() => resolveMcpRegistry({ explicit: 'http://custom.example', env: {} }), /http:\/\//);
   assert.equal(resolveMcpRegistry({ explicit: 'http://custom.example', env: { MCP_REGISTRY_ALLOW_HTTP: 'yes' } }).url, 'http://custom.example');
   assert.throws(() => resolveMcpRegistry({ explicit: 'https://custom.example/?x=1', env: {} }), /query string/);
@@ -23,6 +25,14 @@ test('proxy-only mode refuses registries other than the configured proxy', () =>
   assert.throws(() => resolveMcpRegistry({ explicit: 'https://other.example', env: { ARTIFACTORY_ONLY: 'true', MCP_REGISTRY_URL: 'https://proxy.example' } }), /refusing/);
   assert.equal(resolveMcpRegistry({ explicit: 'https://proxy.example/', env: { PROXY_REGISTRY_ONLY: 'yes' }, configValue: 'https://proxy.example' }).source, 'explicit');
   assert.equal(resolveMcpRegistry({ env: { PROXY_REGISTRY_ONLY: 'yes' }, configValue: 'https://proxy.example' }).url, 'https://proxy.example');
+});
+
+test('registry config is needed only when a fallback or proxy comparison requires it', () => {
+  assert.equal(needsMcpRegistryConfig(undefined, {}), true);
+  assert.equal(needsMcpRegistryConfig(undefined, { MCP_REGISTRY_URL: 'https://env.example' }), false);
+  assert.equal(needsMcpRegistryConfig('https://explicit.example', {}), false);
+  assert.equal(needsMcpRegistryConfig('https://explicit.example', { PROXY_REGISTRY_ONLY: '1' }), true);
+  assert.equal(needsMcpRegistryConfig('https://explicit.example', { PROXY_REGISTRY_ONLY: '1', MCP_REGISTRY_URL: 'https://proxy.example' }), false);
 });
 
 test('configured registry is read from APM config.json', async () => {
@@ -76,6 +86,7 @@ test('server lookups are anonymous v0.1 requests with clear failures', async () 
   assert.equal(detail.name, 'io.github.example/server');
   assert.equal(requests[0].url, 'https://registry.example/v0.1/servers/io.github.example%2Fserver/versions/latest');
   assert.equal(requests[0].init.credentials, 'omit');
+  assert.equal(requests[0].init.redirect, 'error');
   assert.deepEqual(requests[0].init.headers, { Accept: 'application/json' });
 
   await assert.rejects(fetchMcpServer('server', '1.0.0', registry, async () => new Response('', { status: 404 })), /no MCP server "server" at version 1\.0\.0.*v0\.1 API/);
@@ -83,4 +94,21 @@ test('server lookups are anonymous v0.1 requests with clear failures', async () 
   await assert.rejects(fetchMcpServer('server', undefined, registry, async () => new Response('not json')), /invalid JSON/);
   await assert.rejects(fetchMcpServer('bad name', undefined, registry, async () => { throw new Error('must not fetch'); }), /not a valid/);
   await assert.rejects(fetchMcpServer('server', '../1', registry, async () => { throw new Error('must not fetch'); }), /not a valid/);
+});
+
+test('oversized UTF-8 registry bodies are cancelled while streaming', async () => {
+  let cancelled = false;
+  const body = new ReadableStream<Uint8Array>({
+    start(controller) { controller.enqueue(new Uint8Array(2 * 1024 * 1024 + 1)); },
+    cancel() { cancelled = true; }
+  });
+  await assert.rejects(fetchMcpServer('server', undefined, { url: 'https://registry.example', source: 'default' },
+    async () => new Response(body)), /response is too large/);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(cancelled, true);
+
+  const utf8 = new TextEncoder().encode('é'.repeat(1_100_000));
+  assert.ok(utf8.byteLength > 2 * 1024 * 1024);
+  await assert.rejects(fetchMcpServer('server', undefined, { url: 'https://registry.example', source: 'default' },
+    async () => new Response(new ReadableStream({ start(controller) { controller.enqueue(utf8); } }))), /response is too large/);
 });

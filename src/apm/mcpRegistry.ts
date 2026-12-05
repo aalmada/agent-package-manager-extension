@@ -49,15 +49,33 @@ export function normalizeRegistryUrl(value: string, allowHttp: boolean): string 
 export function resolveMcpRegistry(options: { explicit?: string; env: Record<string, string | undefined>; configValue?: string }): McpRegistry {
   const allowHttp = truthy(options.env.MCP_REGISTRY_ALLOW_HTTP);
   const environment = options.env.MCP_REGISTRY_URL?.trim();
-  const config = options.configValue?.trim();
-  const configured: McpRegistry | undefined = environment ? { url: normalizeRegistryUrl(environment, allowHttp), source: 'environment' }
-    : config ? { url: normalizeRegistryUrl(config, true), source: 'config' } : undefined;
   const explicit = options.explicit?.trim();
-  const registry = explicit ? { url: normalizeRegistryUrl(explicit, allowHttp), source: 'explicit' as const } : configured ?? { url: defaultMcpRegistry, source: 'default' as const };
-  if ((truthy(options.env.PROXY_REGISTRY_ONLY) || truthy(options.env.ARTIFACTORY_ONLY)) && !(configured && configured.url === registry.url)) {
+  const proxyOnly = truthy(options.env.PROXY_REGISTRY_ONLY) || truthy(options.env.ARTIFACTORY_ONLY);
+  const config = options.configValue?.trim();
+  if (explicit) {
+    const registry = { url: normalizeRegistryUrl(explicit, allowHttp), source: 'explicit' as const };
+    if (proxyOnly) {
+      const configured = environment ? normalizeRegistryUrl(environment, allowHttp)
+        : config ? normalizeRegistryUrl(config, true) : undefined;
+      if (!configured || configured !== registry.url) {
+        throw new Error(`PROXY_REGISTRY_ONLY is set: refusing direct MCP registry lookup at ${registry.url}. Point MCP_REGISTRY_URL (or the APM: MCP Registry URL setting) at your proxied registry.`);
+      }
+    }
+    return registry;
+  }
+
+  const registry: McpRegistry = environment ? { url: normalizeRegistryUrl(environment, allowHttp), source: 'environment' }
+    : config ? { url: normalizeRegistryUrl(config, true), source: 'config' } : { url: defaultMcpRegistry, source: 'default' };
+  if (proxyOnly && registry.source === 'default') {
     throw new Error(`PROXY_REGISTRY_ONLY is set: refusing direct MCP registry lookup at ${registry.url}. Point MCP_REGISTRY_URL (or the APM: MCP Registry URL setting) at your proxied registry.`);
   }
   return registry;
+}
+
+/** Whether resolving the registry could consult `APM_HOME/config.json`. */
+export function needsMcpRegistryConfig(explicit: string | undefined, env: Record<string, string | undefined>): boolean {
+  const proxyOnly = truthy(env.PROXY_REGISTRY_ONLY) || truthy(env.ARTIFACTORY_ONLY);
+  return !env.MCP_REGISTRY_URL?.trim() && (!explicit?.trim() || proxyOnly);
 }
 
 /** Reads `mcp_registry_url` from `<APM_HOME>/config.json`; a missing file means unset. */
@@ -127,16 +145,38 @@ export async function fetchMcpServer(name: string, version: string | undefined, 
   if (version !== undefined && !serverVersion.test(version)) throw new Error(`"${version}" is not a valid MCP registry version.`);
   const url = `${registry.url}/v0.1/servers/${encodeURIComponent(name)}/versions/${encodeURIComponent(version ?? 'latest')}`;
   const timeout = AbortSignal.timeout(15_000);
-  const response = await fetcher(url, { headers: { Accept: 'application/json' }, credentials: 'omit', redirect: 'follow',
+  const response = await fetcher(url, { headers: { Accept: 'application/json' }, credentials: 'omit', redirect: 'error',
     signal: signal ? AbortSignal.any([signal, timeout]) : timeout });
   if (response.status === 404) {
     throw new Error(`${registry.url} has no MCP server "${name}"${version ? ` at version ${version}` : ''}. Self-hosted registries must implement the MCP Registry v0.1 API.`);
   }
   if (!response.ok) throw new Error(`The MCP registry at ${registry.url} returned HTTP ${response.status}.`);
   const length = Number(response.headers.get('content-length'));
-  if (length > maxResponseBytes) throw new Error('The MCP registry response is too large.');
-  const body = await response.text();
-  if (body.length > maxResponseBytes) throw new Error('The MCP registry response is too large.');
+  if (length > maxResponseBytes) {
+    void response.body?.cancel().catch(() => undefined);
+    throw new Error('The MCP registry response is too large.');
+  }
+  const reader = response.body?.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  if (reader) {
+    try {
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        total += value.byteLength;
+        if (total > maxResponseBytes) {
+          await reader.cancel().catch(() => undefined);
+          throw new Error('The MCP registry response is too large.');
+        }
+        chunks.push(value);
+      }
+    } finally { reader.releaseLock(); }
+  }
+  const bytes = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) { bytes.set(chunk, offset); offset += chunk.byteLength; }
+  const body = new TextDecoder().decode(bytes);
   let data: unknown;
   try { data = JSON.parse(body); } catch { throw new Error(`The MCP registry at ${registry.url} returned invalid JSON.`); }
   return normalizeMcpServer(data);
