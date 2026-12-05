@@ -658,6 +658,9 @@ for (const theme of ['dark', 'light', 'high-contrast']) {
     await expect(page.locator('.gallery-group-heading > span:first-child')).toHaveText(['copilot-plugins', 'team-skills']);
     await expect(page.locator('.gallery-main img')).toHaveCount(0);
     const cards = page.locator('.package-card');
+    const packageVersionStyle = await cards.first().locator('.version').evaluate(element => ({
+      color: getComputedStyle(element).color, fontSize: getComputedStyle(element).fontSize
+    }));
     const [first, second] = [(await cards.nth(0).boundingBox())!, (await cards.nth(1).boundingBox())!];
     expect(second.y).toBe(first.y);
     expect(second.x).toBeGreaterThan(first.x + first.width);
@@ -794,11 +797,23 @@ for (const theme of ['dark', 'light', 'high-contrast']) {
     await expect(page.getByRole('heading', { name: 'Results for "issues"' })).toBeVisible();
     await expect(page.getByRole('button', { name: 'Load more' })).toBeVisible();
     await page.setViewportSize({ width: 809, height: 640 });
+    const result = page.locator('.mcp-row').first(), version = result.locator('.version');
+    await expect(version).toHaveText('1.0.0');
+    await expect(version).toHaveCSS('color', packageVersionStyle.color);
+    await expect(version).toHaveCSS('font-size', packageVersionStyle.fontSize);
+    await expect(version).not.toHaveClass(/badge/);
+    const resultTitleBox = (await result.locator('.marketplace-title').boundingBox())!, versionBox = (await version.boundingBox())!;
+    expect(versionBox.x + versionBox.width).toBeCloseTo(resultTitleBox.x + resultTitleBox.width, 0);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
     await page.screenshot({ path: testInfo.outputPath(`mcp-registry-search-${theme}.png`) });
     await page.setViewportSize({ width: 320, height: 640 });
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
     expect(await page.locator('#gallery-main').evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
     await page.screenshot({ path: testInfo.outputPath(`mcp-registry-search-narrow-${theme}.png`) });
+    const longVersion = '1.' + '2'.repeat(254);
+    mcpSearch.mcpSearch!.results[1].version = longVersion;
+    await postMessage(page, { type: 'state', state: mcpSearch });
+    await expect(page.locator('.mcp-row').last().locator('.version')).toHaveText(longVersion);
+    expect(await page.locator('#gallery-main').evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
   });
 }

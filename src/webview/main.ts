@@ -772,11 +772,11 @@ function mcpRow(scope: McpScope, row: McpServerRow) {
   const [origin, originTip] = mcpOrigins[row.origin];
   tag(origin, originTip);
   if (row.transport) tag(row.transport, 'Transport');
-  if (row.version) tag(`version: ${row.version}`);
   if (row.dev) tag('Dev', 'Declared in devDependencies; excluded from packed plugins.');
   const declared = row.origin !== 'dependency' && row.origin !== 'stale';
   if (declared && row.configured === false) tag('Not installed', 'Not recorded by the last install. Choose Install declared servers to configure it for your agents.');
   if (declared && row.configured === null) tag('Status unknown', 'The lockfile could not be read, so the last installation state is unknown.');
+  if (row.version) title.append(el('span', 'version', row.version));
   info.append(title);
   if (row.detail) info.append(el('span', 'marketplace-source', row.detail));
   if (row.targets.length) info.append(el('span', 'marketplace-source', `Configured for: ${row.targets.join(', ')}`));
@@ -841,10 +841,10 @@ function mcpSearchRow(view: McpSearchView, server: McpServerSummary, blocked: st
   const node = el('li', 'marketplace-row mcp-row');
   const info = el('div', 'marketplace-info'), title = el('div', 'marketplace-title');
   title.append(el('span', 'marketplace-name', server.name));
-  if (server.version) title.append(badge(`version: ${server.version}`));
   if (server.status && server.status !== 'active') title.append(badge(server.status));
   for (const type of server.remotes) { const tag = badge(type); attachTooltip(tag, 'Remote transport'); title.append(tag); }
   for (const type of server.packages) { const tag = badge(type); attachTooltip(tag, 'Package registry'); title.append(tag); }
+  if (server.version) title.append(el('span', 'version', server.version));
   info.append(title);
   if (server.title && server.title !== server.name) info.append(el('span', 'marketplace-source', server.title));
   if (server.description) info.append(el('span', 'marketplace-source', server.description));

@@ -1156,7 +1156,10 @@ test('package browser manages project and global MCP servers without showing set
       ['Project MCP servers', 'Global MCP servers']);
     const row = (name: string) => document.getElementById(`mcp-project-${name}`)!;
     const actions = (name: string) => [...row(name).querySelectorAll<HTMLButtonElement>('.marketplace-actions button')];
-    assert.match(row('io.github.example/server').textContent!, /Registry.*version: 1\.2\.0.*Configured for: claude, copilot/);
+    assert.match(row('io.github.example/server').textContent!, /Registry.*1\.2\.0.*Configured for: claude, copilot/);
+    assert.equal(row('io.github.example/server').querySelector('.version')!.textContent, '1.2.0');
+    assert.equal(row('io.github.example/server').querySelector('.version.badge'), null);
+    assert.equal(row('fetch').querySelector('.version'), null, 'Servers without a version do not show one');
     assert.match(row('fetch').textContent!, /Self-defined.*stdio.*Dev.*Not installed.*npx -y server-fetch.*Settings: API_TOKEN/);
     assert.match(row('from-package').textContent!, /From a dependency.*Required by acme\/plugin/);
     assert.match(row('leftover').textContent!, /No longer declared/);
@@ -1350,7 +1353,11 @@ test('package browser searches the MCP registry in place and returns from detail
     const main = document.querySelector('#gallery-main')!;
     assert.match(main.textContent!, /Registry.*https:\/\/registry\.example — from APM config.*Retrieved/);
     assert.match(main.textContent!, /Results for "issues"\s*2/);
-    assert.match(document.getElementById('mcp-result-io.example/issues')!.closest('li')!.textContent!, /io\.example\/issues.*version: 1\.0\.0.*deprecated.*streamable-http.*npm.*Issues.*Tracks issues/);
+    const result = document.getElementById('mcp-result-io.example/issues')!.closest('li')!;
+    assert.match(result.textContent!, /io\.example\/issues.*deprecated.*streamable-http.*npm.*1\.0\.0.*Issues.*Tracks issues/);
+    assert.equal(result.querySelector('.version')!.textContent, '1.0.0');
+    assert.deepEqual([...result.querySelectorAll('.badge')].map(node => node.textContent), ['deprecated', 'streamable-http', 'npm']);
+    assert.equal(document.getElementById('mcp-result-io.example/other')!.closest('li')!.querySelector('.version'), null);
     document.querySelector<HTMLButtonElement>('#mcp-search-more')!.click();
     assert.equal(message(), JSON.stringify({ type: 'mcpSearch', action: 'more', projectKey: 'workspace:/project' }));
     document.querySelector<HTMLButtonElement>('#mcp-search-refresh')!.click();
