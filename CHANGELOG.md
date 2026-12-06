@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.12.1
+
+- Add a product website with screenshots and VSIX downloads, and link to it from the extension.
+- Clarify documentation on editor compatibility, installation, marketplace registration, and APM version requirements.
+
 ## 0.12.0
 
 - Add a **Get Started with APM** walkthrough covering CLI setup, projects, packages, MCP servers, private repositories, and compilation.
