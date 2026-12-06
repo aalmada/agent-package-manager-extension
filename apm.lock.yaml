@@ -1,6 +1,8 @@
-lockfile_version: '1'
-generated_at: '2026-11-13T10:03:41.409129+00:00'
-apm_version: 0.28.0
+lockfile_version: '4'
+generated_at: '2026-12-06T18:46:32.472129+00:00'
+apm_version: 0.39.2
+manifest_targets:
+- copilot
 dependencies:
 - repo_url: netfabric/intelligentium
   name: agent-authoring
@@ -178,38 +180,17 @@ dependencies:
     .agents/skills/toon/references/cli-and-libraries.md: sha256:62fddd27a4c77d3adef571d605064555ad3625035ed3cef6989a31f69c81bfa0
     .agents/skills/toon/references/format-spec.md: sha256:dada3b52077ed2991bf700bee6a0ed2f36c79aa93497fc6778eb438b451fac38
     .agents/skills/toon/references/llm-integration-patterns.md: sha256:cc5c20c4b740042cff6b90ad77fdfceb4ad008a02771adf1b809c078206e3c66
-  content_hash: sha256:af4a0e279c3b5cf6724192eb4238fd08c8d8c04857ac5c928b46fbe62277fc91
+  content_hash: sha256:8663e7a11bb3f2da8b7b25c28cadd0321353c85cab7ab98f468f4127342b0ec7
   discovered_via: intelligentium
   marketplace_plugin_name: agent-authoring
-  declared_license: MIT
-- repo_url: netfabric/intelligentium
-  name: vscode
-  host: github.com
-  resolved_commit: e1812dc34395e6826ed5bb52dd241643f6460c01
-  version: 0.1.1
-  virtual_path: plugins/vscode
-  is_virtual: true
-  package_type: apm_package
-  deployed_files:
-  - .agents/skills/vscode-extension
-  - .agents/skills/vscode-extension/SKILL.md
-  - .agents/skills/vscode-extension/references/authentication-and-accounts.md
-  - .agents/skills/vscode-extension/references/progress-and-cancellation.md
-  - .agents/skills/vscode-extension/references/project-analysis.md
-  - .agents/skills/vscode-extension/references/testing-ci-publishing.md
-  - .agents/skills/vscode-extension/references/ui-and-interaction.md
-  - .agents/skills/vscode-extension/references/webviews-and-security.md
-  deployed_file_hashes:
-    .agents/skills/vscode-extension/SKILL.md: sha256:8ec77434737cc2753991618d20f1b26f2e43345ba0a19272c0cd834973caf40d
-    .agents/skills/vscode-extension/references/authentication-and-accounts.md: sha256:e2508e8f08d8c485b790ba0bb528f38e310bb6056e790e5eab212421042b2c4b
-    .agents/skills/vscode-extension/references/progress-and-cancellation.md: sha256:99763bcb726da606c5e085748b5a2adf125987b5ebcf26fef3137a42c1253165
-    .agents/skills/vscode-extension/references/project-analysis.md: sha256:89ef1b143579caf50b5c23058f0f0da1505d3b82bfff4902f20fb572b4a6a8b5
-    .agents/skills/vscode-extension/references/testing-ci-publishing.md: sha256:82c6835dff8d9b8f5f72bd36754de3e33c131aac9caab0f6db2c88c06b6071b2
-    .agents/skills/vscode-extension/references/ui-and-interaction.md: sha256:95fcffb63c090943b225528299a872bbd92f8512d88fb84378750fbdf6f51c60
-    .agents/skills/vscode-extension/references/webviews-and-security.md: sha256:d24f820d20a6c66b0fdc381e0ae9d3f039d0bfe989c8eeaab4057781c331fcbf
-  content_hash: sha256:d233cd1ab6df1dd2d166218d532f01744867b1464dbf15ed2c8366a04db70e81
-  discovered_via: intelligentium
-  marketplace_plugin_name: vscode
+  package_targets:
+  - claude
+  - codex
+  - copilot
+  - cursor
+  - gemini
+  - kiro
+  - windsurf
   declared_license: MIT
 - repo_url: netfabric/intelligentium
   name: codebase-memory
@@ -239,9 +220,54 @@ dependencies:
     .agents/skills/codebase-memory/references/installation.md: sha256:2dde0bb2411b2bc2ba6a2951ae166c959d35ccd0e13a2afb6eb830df6ea66322
     .agents/skills/codebase-memory/references/integration-guide.md: sha256:90ac8df1efe310487cdd85c2801c2af7409fce6f6981b664201dd6313b18c04f
     .agents/skills/codebase-memory/references/tools.md: sha256:e6f756b47bcfe68e9703af227bf6e7dba26cdb11c7890a357f3b4537ec3a2194
-  content_hash: sha256:1cebfc8478c35cf48808623220a47a395ef261c9c8daa7c75d64dc3fa22aa598
+  content_hash: sha256:4fb42df05f911f2618129b20b47fa6189ee1abc5b64e203a1135a4d8dad48311
   discovered_via: intelligentium
   marketplace_plugin_name: codebase-memory
+  package_targets:
+  - claude
+  - codex
+  - copilot
+  - cursor
+  - gemini
+  - kiro
+  - windsurf
+  declared_license: MIT
+- repo_url: netfabric/intelligentium
+  name: vscode
+  host: github.com
+  resolved_commit: e1812dc34395e6826ed5bb52dd241643f6460c01
+  version: 0.1.1
+  virtual_path: plugins/vscode
+  is_virtual: true
+  package_type: apm_package
+  deployed_files:
+  - .agents/skills/vscode-extension
+  - .agents/skills/vscode-extension/SKILL.md
+  - .agents/skills/vscode-extension/references/authentication-and-accounts.md
+  - .agents/skills/vscode-extension/references/progress-and-cancellation.md
+  - .agents/skills/vscode-extension/references/project-analysis.md
+  - .agents/skills/vscode-extension/references/testing-ci-publishing.md
+  - .agents/skills/vscode-extension/references/ui-and-interaction.md
+  - .agents/skills/vscode-extension/references/webviews-and-security.md
+  deployed_file_hashes:
+    .agents/skills/vscode-extension/SKILL.md: sha256:8ec77434737cc2753991618d20f1b26f2e43345ba0a19272c0cd834973caf40d
+    .agents/skills/vscode-extension/references/authentication-and-accounts.md: sha256:e2508e8f08d8c485b790ba0bb528f38e310bb6056e790e5eab212421042b2c4b
+    .agents/skills/vscode-extension/references/progress-and-cancellation.md: sha256:99763bcb726da606c5e085748b5a2adf125987b5ebcf26fef3137a42c1253165
+    .agents/skills/vscode-extension/references/project-analysis.md: sha256:89ef1b143579caf50b5c23058f0f0da1505d3b82bfff4902f20fb572b4a6a8b5
+    .agents/skills/vscode-extension/references/testing-ci-publishing.md: sha256:82c6835dff8d9b8f5f72bd36754de3e33c131aac9caab0f6db2c88c06b6071b2
+    .agents/skills/vscode-extension/references/ui-and-interaction.md: sha256:95fcffb63c090943b225528299a872bbd92f8512d88fb84378750fbdf6f51c60
+    .agents/skills/vscode-extension/references/webviews-and-security.md: sha256:d24f820d20a6c66b0fdc381e0ae9d3f039d0bfe989c8eeaab4057781c331fcbf
+  content_hash: sha256:7dc61e39a7ea4b37cae9cb10c5fe0f47fc1cc4d646d2051006b8c1b5e8db5559
+  discovered_via: intelligentium
+  marketplace_plugin_name: vscode
+  package_targets:
+  - claude
+  - codex
+  - copilot
+  - cursor
+  - gemini
+  - kiro
+  - windsurf
   declared_license: MIT
 deployments:
 - kind: project-relative
@@ -478,6 +504,60 @@ deployments:
   - netfabric/intelligentium/plugins/agent-authoring
   active_owner: netfabric/intelligentium/plugins/agent-authoring
   content_hash: sha256:09b07b6876c0d97fd8d56b21cef3ccc677153f35b5d72e5938e281bbb90eaf86
+- kind: project-relative
+  target: copilot
+  value: .agents/skills/apm-extension-features
+  runtime: null
+  scope: project
+  owners:
+  - .
+  active_owner: .
+  content_hash: null
+- kind: project-relative
+  target: copilot
+  value: .agents/skills/apm-extension-features/SKILL.md
+  runtime: null
+  scope: project
+  owners:
+  - .
+  active_owner: .
+  content_hash: sha256:093da98626f35cc7510e123c00b0931b89341acc78708e8e90750a4c3bd22d6d
+- kind: project-relative
+  target: copilot
+  value: .agents/skills/apm-extension-features/references/marketplaces-and-mcp.md
+  runtime: null
+  scope: project
+  owners:
+  - .
+  active_owner: .
+  content_hash: sha256:8c3b597338176209fb9b713322c717b993a2a3881b243ea764adb1b3b42cbb93
+- kind: project-relative
+  target: copilot
+  value: .agents/skills/apm-extension-features/references/package-browser-and-navigation.md
+  runtime: null
+  scope: project
+  owners:
+  - .
+  active_owner: .
+  content_hash: sha256:efcff8d8d6e1893469c68eb4265f9e0d59ac74618e05898eb7b8d6e214af6c69
+- kind: project-relative
+  target: copilot
+  value: .agents/skills/apm-extension-features/references/reports-and-workflows.md
+  runtime: null
+  scope: project
+  owners:
+  - .
+  active_owner: .
+  content_hash: sha256:2e515fa3628eba9f5e40d808e1455d7107e5f593e6cd788ab747f7564e42a739
+- kind: project-relative
+  target: copilot
+  value: .agents/skills/apm-extension-features/references/trust-auth-and-caching.md
+  runtime: null
+  scope: project
+  owners:
+  - .
+  active_owner: .
+  content_hash: sha256:377b19564e95f59598720950d2224d603961df46213e85368e2d030e7241522c
 - kind: project-relative
   target: copilot
   value: .agents/skills/claude-code-custom-agents
@@ -1234,3 +1314,16 @@ deployments:
   - netfabric/intelligentium/plugins/vscode
   active_owner: netfabric/intelligentium/plugins/vscode
   content_hash: sha256:d24f820d20a6c66b0fdc381e0ae9d3f039d0bfe989c8eeaab4057781c331fcbf
+local_deployed_files:
+- .agents/skills/apm-extension-features
+- .agents/skills/apm-extension-features/SKILL.md
+- .agents/skills/apm-extension-features/references/marketplaces-and-mcp.md
+- .agents/skills/apm-extension-features/references/package-browser-and-navigation.md
+- .agents/skills/apm-extension-features/references/reports-and-workflows.md
+- .agents/skills/apm-extension-features/references/trust-auth-and-caching.md
+local_deployed_file_hashes:
+  .agents/skills/apm-extension-features/SKILL.md: sha256:093da98626f35cc7510e123c00b0931b89341acc78708e8e90750a4c3bd22d6d
+  .agents/skills/apm-extension-features/references/marketplaces-and-mcp.md: sha256:8c3b597338176209fb9b713322c717b993a2a3881b243ea764adb1b3b42cbb93
+  .agents/skills/apm-extension-features/references/package-browser-and-navigation.md: sha256:efcff8d8d6e1893469c68eb4265f9e0d59ac74618e05898eb7b8d6e214af6c69
+  .agents/skills/apm-extension-features/references/reports-and-workflows.md: sha256:2e515fa3628eba9f5e40d808e1455d7107e5f593e6cd788ab747f7564e42a739
+  .agents/skills/apm-extension-features/references/trust-auth-and-caching.md: sha256:377b19564e95f59598720950d2224d603961df46213e85368e2d030e7241522c
