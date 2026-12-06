@@ -27,7 +27,7 @@ function hasValue(value: unknown): boolean {
     (!Array.isArray(value) || value.length > 0) && (!record(value) || Object.keys(value).length > 0);
 }
 
-function externalLink(text: string, value: string): HTMLAnchorElement | undefined {
+export function externalLink(text: string, value: string): HTMLAnchorElement | undefined {
   try {
     const url = new URL(value);
     if (!['http:', 'https:', 'mailto:'].includes(url.protocol) || url.username || url.password) return undefined;

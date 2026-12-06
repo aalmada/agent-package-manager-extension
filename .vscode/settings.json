@@ -1,3 +1,4 @@
 {
-  "debug.javascript.enableNetworkView": false
+  "debug.javascript.enableNetworkView": false,
+  "npm.packageManager": "npm"
 }

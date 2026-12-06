@@ -1,3 +1,4 @@
+import DOMPurify from 'dompurify';
 import type { BrowserSection, MarketplaceAction, MarketplaceRow, MarketplaceScope, McpAction, McpDetailView, McpScope, McpSearchAction, McpSearchView, McpServerGroup, McpServerRow, State, Message } from '../protocol';
 import type { McpRegistrySource, McpServerInput, McpServerSummary } from '../apm/mcpRegistry';
 import type { PackageAction } from '../apm/actions';
@@ -5,7 +6,7 @@ import type { PackageItem, Scope } from '../apm/types';
 import { dependencyTreeItem, type DependencyTreeNode } from '../apm/dependencyTree';
 import { marketplaceLabel, samePackage } from '../apm/packageState';
 import { versionUpdateKind } from '../apm/versions';
-import { renderActionResult, renderDetailSections } from './details';
+import { externalLink, renderActionResult, renderDetailSections } from './details';
 import { countHeading, el, setRoleLabel } from './dom';
 import { filterPackages, filterTokens, sectionPackages, withStatus, withToken, type Filters } from './filter';
 import type { Workflow } from '../apm/workflows';
@@ -1041,8 +1042,12 @@ function mcpInputs(title: string, inputs: McpServerInput[]) {
   node.append(list);
   return node;
 }
-function mcpLink(text: string, url: string) {
-  const link = el('a', '', text); link.href = url; return link;
+function readme(html: string) {
+  const article = el('article', 'readme');
+  const fragment = DOMPurify.sanitize(html, { RETURN_DOM_FRAGMENT: true, USE_PROFILES: { html: true }, FORBID_ATTR: ['style'], ALLOW_DATA_ATTR: false });
+  if (!fragment) throw new Error('Cannot safely render README content.');
+  article.append(fragment);
+  return article;
 }
 function renderMcpDetail(content: HTMLElement, detail: McpDetailView) {
   const server = detail.server;
@@ -1087,8 +1092,14 @@ function renderMcpDetail(content: HTMLElement, detail: McpDetailView) {
   control('Remove', () => mcpSend('remove', detail.scope, detail.name));
   control('Open APM report', () => mcpSend('report', detail.scope, detail.name), 'secondary', 'Run apm mcp show and open its report in a read-only editor. Uses the network.', !row && !registryActions);
   control('Refresh details', () => mcpSend('refreshDetails', detail.scope, detail.name), 'secondary', 'Query the registry again. Uses the network.', !row && !registryActions);
-  if (server?.repositoryUrl) toolbar.append(mcpLink('Repository', server.repositoryUrl));
-  if (server?.websiteUrl) toolbar.append(mcpLink('Website', server.websiteUrl));
+  if (server?.repositoryUrl) {
+    const link = externalLink('Repository', server.repositoryUrl);
+    if (link) toolbar.append(link);
+  }
+  if (server?.websiteUrl) {
+    const link = externalLink('Website', server.websiteUrl);
+    if (link) toolbar.append(link);
+  }
   content.append(toolbar);
   if (detail.loading) { content.append(el('p', 'muted', 'Loading registry details…')); return; }
   if (detail.registryChanged) {
@@ -1133,7 +1144,7 @@ function renderMcpDetail(content: HTMLElement, detail: McpDetailView) {
     content.append(section);
   }
   if (detail.readmeHtml) {
-    const article = el('article', 'readme'); article.innerHTML = detail.readmeHtml; content.append(article);
+    content.append(readme(detail.readmeHtml));
   } else content.append(el('p', 'muted', 'This registry provides no README for this server.'));
 }
 function renderGalleryList(content: HTMLElement, section: PackageSection) {
@@ -1574,7 +1585,7 @@ function renderDetails(container: HTMLElement) {
   if (updateMessage) container.append(el('p', `notice${item.updateStale || updateKind === 'major' ? ' warning' : ''}`, updateMessage));
   container.append(renderDetailSections(item, state.details, state.busy, id => send({ type: 'navigate', id })));
   if (state.readmeHtml) {
-    const article = el('article', 'readme'); article.innerHTML = state.readmeHtml; container.append(article);
+    container.append(readme(state.readmeHtml));
   } else container.append(el('p', 'muted', state.busy ? 'Loading README...' : 'README is not available from this source.'));
 }
 function dependencyRelation(item: PackageItem) {

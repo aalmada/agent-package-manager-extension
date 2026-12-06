@@ -742,6 +742,29 @@ test('details present tags, contents and nested metadata without raw JSON', () =
     assert.equal(page.document.querySelectorAll('script').length, 0);
   } finally { page.dom.window.close(); }
 });
+test('package and MCP README rendering sanitizes HTML received by the webview', () => {
+  const page = browser();
+  try {
+    const unsafe = '<h1>Readme</h1><p onclick="alert(1)">Text <a href="javascript:alert(1)">bad</a> <a href="https://example.com">good</a></p>' +
+      '<img src="x" onerror="alert(1)"><script>alert(1)</script><svg onload="alert(1)"></svg>';
+    page.state.mode = 'details'; page.state.item = page.state.catalog[0]; page.state.readmeHtml = unsafe;
+    page.update();
+    const check = () => {
+      const article = page.document.querySelector('.readme')!;
+      assert.equal(article.querySelector('h1')?.textContent, 'Readme');
+      assert.equal(article.querySelector('a[href="https://example.com"]')?.textContent, 'good');
+      assert.equal(article.querySelector('script, svg, [onclick], [onerror], a[href^="javascript:"]'), null);
+    };
+    check();
+    Object.assign(page.state, { mode: 'gallery', gallery: true, mcpDetail: {
+      scope: 'project', name: 'example', loading: false,
+      server: { name: 'example', remotes: [], packages: [] }, readmeHtml: unsafe
+    } });
+    page.dom.window.dispatchEvent(new page.dom.window.MessageEvent('message', { data: { type: 'showSection', section: 'mcp' } }));
+    page.update();
+    check();
+  } finally { page.dom.window.close(); }
+});
 test('README images remain blocked without inline notification banners', () => {
   const source = '![chart](https://images.example.test/chart.png)';
   const blocked = renderMarkdown(source);
@@ -1294,6 +1317,13 @@ test('package browser shows MCP registry details in place without setting values
     }
     main.querySelector<HTMLAnchorElement>('.toolbar a')!.click();
     assert.equal(JSON.stringify(page.messages.at(-1)), JSON.stringify({ type: 'external', url: 'https://github.com/example/server' }));
+
+    page.state.mcpDetail.server = { ...page.state.mcpDetail.server!, repositoryUrl: 'javascript:alert(1)', websiteUrl: 'https://user:password@example.com' };
+    page.update();
+    assert.equal(document.querySelector('#gallery-main .toolbar a'), null);
+    page.state.mcpDetail.server = { ...page.state.mcpDetail.server, repositoryUrl: 'https://github.com/example/server', websiteUrl: 'https://example.com/' };
+    page.update();
+    assert.equal(document.querySelectorAll('#gallery-main .toolbar a').length, 2);
 
     page.state.mcpConfig = { ...page.state.mcpConfig!, project: { label: 'project', manifest: true, servers: [] } };
     page.update();
