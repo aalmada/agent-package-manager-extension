@@ -84,7 +84,7 @@ for (const [label, location, origin, provider] of [
       ['skills', [['Review', 'Review changes.']]], ['agents', [['planner', 'Make a plan.']]]
     ]);
     assert.deepEqual(details.notices, []);
-    assert.ok(!requests.some(url => url.includes('raw.githubusercontent.com') || url.includes('other/skills')));
+    assert.ok(!requests.some(url => new URL(url).hostname === 'raw.githubusercontent.com' || url.includes('other/skills')));
   });
 }
 

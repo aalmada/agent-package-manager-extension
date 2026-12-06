@@ -553,7 +553,7 @@ test('YAML completion replaces whole tokens and preserves colons, quotes and flo
     'compilation: { stra|tegy: single-file }\n',
     "compilation:\n  'stra|tegy': single-file\n"
   ]) {
-    const offset = marked.indexOf('|'), text = marked.replace('|', '');
+    const offset = marked.indexOf('|'), text = marked.slice(0, offset) + marked.slice(offset + 1);
     const context = yamlCompletion(text, offset, definition)!;
     assert.ok(context.field.fields?.strategy, marked);
     assert.equal(text.slice(context.start, context.end), 'strategy', marked);
@@ -569,14 +569,15 @@ test('YAML completion replaces whole tokens and preserves colons, quotes and flo
     ['dependencies:\n  mcp:\n  - name: test\n    transport: "st|dio"', 'stdio', 'stdio'],
     ['compilation:\n  resolve_links: fa|lse', 'false', undefined]
   ] as const) {
-    const offset = marked.indexOf('|'), text = marked.replace('|', '');
+    const offset = marked.indexOf('|'), text = marked.slice(0, offset) + marked.slice(offset + 1);
     const context = yamlCompletion(text, offset, definition)!;
     assert.equal(text.slice(context.start, context.end), token, marked);
     if (value) assert.ok(context.field.values?.includes(value), marked);
     else assert.ok(context.field.types?.includes('boolean'), marked);
   }
   for (const marked of ['compilation: { | }', 'compilation: { strategy: distributed, | }']) {
-    const context = yamlCompletion(marked.replace('|', ''), marked.indexOf('|'), definition);
+    const offset = marked.indexOf('|');
+    const context = yamlCompletion(marked.slice(0, offset) + marked.slice(offset + 1), offset, definition);
     assert.ok(context?.field.fields?.resolve_links, marked);
   }
 });

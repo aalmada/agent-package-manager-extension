@@ -153,17 +153,16 @@ const frontendDetails = {
   contents: [{ kind: 'skills', items: [{ name: 'frontend-design', description: 'Design and build accessible user interfaces.' }] }]
 };
 
-// Page-side code is passed as strings because tsx injects helpers that do not exist in the page.
-const post = (message: unknown) => `window.postMessage(${JSON.stringify(message)}, '*')`;
 async function render(page: Page, state: State, search?: string, saved?: object) {
   await page.setContent('<main id="app"></main>');
   await page.addStyleTag({ content: theme });
   await page.addStyleTag({ path: styles });
-  await page.addScriptTag({ content: `Object.defineProperty(window, 'acquireVsCodeApi', { value: () => ({ getState: () => (${JSON.stringify(saved ?? null)}) ?? undefined, setState: () => undefined, postMessage: () => undefined }) });` });
+  await page.evaluate(value => { Object.defineProperty(window, 'apmSavedState', { value }); }, saved ?? null);
+  await page.addScriptTag({ content: `Object.defineProperty(window, 'acquireVsCodeApi', { value: () => ({ getState: () => window.apmSavedState ?? undefined, setState: () => undefined, postMessage: () => undefined }) });` });
   await page.addScriptTag({ path: script });
-  await page.evaluate(post({ type: 'state', state }));
+  await page.evaluate(message => window.postMessage(message, '*'), { type: 'state', state });
   await page.waitForSelector(state.mode === 'browser' ? '#app.sidebar' : state.gallery ? '#app.gallery' : '#app.editor');
-  if (search !== undefined) await page.evaluate(post({ type: 'setSearch', search }));
+  if (search !== undefined) await page.evaluate(message => window.postMessage(message, '*'), { type: 'setSearch', search });
   await page.evaluate('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))');
 }
 
