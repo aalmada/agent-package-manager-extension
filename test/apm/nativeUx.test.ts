@@ -123,7 +123,7 @@ function harness(root: string, trusted = true, includeScripts = false) {
         assert.ok(actions.every(action => typeof action === 'string'));
         const warnings = (providers.warnings ??= []) as string[];
         warnings.push(message);
-        return providers.warningWait ? await providers.warningWait : providers.warningAnswer;
+        return providers.warningWait ? await (providers.warningWait as Promise<string>) : providers.warningAnswer;
       }
     },
     WorkspaceEdit: class { replace(uri: Uri, range: Range, text: string) { providers.edit = { uri, range, text }; } },
