@@ -46,6 +46,8 @@ type SharedStorage = {
   failSnapshotRename?: boolean;
   failMementoUpdate?: boolean;
   remoteName?: string;
+  fileLock?: typeof acquireFileLock;
+  now?: () => number;
 };
 
 function harness(shared?: SharedStorage) {
@@ -101,10 +103,15 @@ function harness(shared?: SharedStorage) {
     }
   };
   const module = { exports: {} };
+  const RuntimeDate = class extends Date {
+    static now(): number { return storage.now?.() ?? Date.now(); }
+  };
   runInNewContext(source, {
-    module, exports: module.exports, URL, Headers, Buffer, Date, AbortSignal,
+    module, exports: module.exports, URL, Headers, Buffer, Date: RuntimeDate, AbortSignal,
     process: { ...process, env: { ...process.env, GITHUB_HOST: 'github.com' } },
-    require: (id: string) => id === 'vscode' ? {
+    require: (id: string) => id === 'proper-lockfile' ? {
+      lock: storage.fileLock ?? nodeRequire(id).lock
+    } : id === 'vscode' ? {
       EventEmitter: class {
         listeners = new Set<() => void>();
         event = (listener: () => void) => { this.listeners.add(listener); return { dispose: () => this.listeners.delete(listener) }; };
@@ -701,6 +708,36 @@ test('binding snapshots isolate host namespaces in shared extension storage', as
   } finally { await rm(home, { recursive: true, force: true }); }
 });
 
+test('binding state lock retries beyond the stale-lock recovery window', async () => {
+  const home = await mkdtemp(join(tmpdir(), 'apm-auth-stale-lock-'));
+  try {
+    let now = 0;
+    let attempts = 0;
+    const shared: SharedStorage = {
+      initialValues: new Map(),
+      secrets: new Map(),
+      globalStorageUri: { fsPath: home },
+      secretListeners: new Set(),
+      now: () => now,
+      fileLock: async (_path, options) => {
+        attempts++;
+        assert.equal(options?.stale, 60_000);
+        if (now < 60_000) {
+          now += 30_000;
+          throw Object.assign(new Error('Lock file is already being held'), { code: 'ELOCKED' });
+        }
+        return async () => {};
+      }
+    };
+    const host = harness(shared);
+
+    assert.equal((await host.auth.knownRepositories()).length, 0);
+    assert.equal(attempts, 3);
+  } finally {
+    await rm(home, { recursive: true, force: true });
+  }
+});
+
 test('cancellation while waiting for binding state does not start cleanup', async () => {
   const home = await mkdtemp(join(tmpdir(), 'apm-auth-cancel-state-'));
   let releaseStateLock: (() => Promise<void>) | undefined;
@@ -732,10 +769,12 @@ test('cancellation while waiting for binding state does not start cleanup', asyn
     await acquired;
     await new Promise<void>(resolve => setImmediate(resolve));
     controller.abort();
-    const release = releaseStateLock;
-    releaseStateLock = undefined;
-    await release?.();
-    await assert.rejects(selection, /cancelled or changed/i);
+    const outcome = selection.then(() => 'completed', error => (error as Error).message);
+    const result = await Promise.race([
+      outcome,
+      new Promise<string>(resolve => setTimeout(() => resolve('timed out'), 1_000))
+    ]);
+    assert.match(result, /cancelled or changed/i);
     assert.equal(shared.secrets.get(secret), 'expired-token');
     const persisted = await readBindingSnapshot(join(home, bindingStateFile(authNamespace)));
     assert.equal(persisted.bindings[0]?.secret, secret);
