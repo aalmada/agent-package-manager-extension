@@ -18,6 +18,7 @@ const source = buildSync({
 const nodeRequire = createRequire(resolve('test/apm/repositoryAuthentication.test.ts'));
 type Api = typeof import('../../src/authentication');
 const repo = (name: string): Repository => ({ provider: 'github', origin: 'https://github.com', path: `org/${name}` });
+const authNamespace = `apm.authentication.test-remote.${hostname()}`;
 const cliEnvironment: typeof buildCliEnvironment = (auth, args, cwd, home, signal, pass, version = async () => '0.39.2') =>
   buildCliEnvironment(auth, args, cwd, home, signal, pass, version);
 
@@ -145,12 +146,14 @@ for (const kind of ['account', 'token'] as const) {
 test('saving and disconnecting reconciles legacy case-variant token bindings', async () => {
   const host = harness();
   const repository = repo('a');
-  host.values.set(`apm.authentication.test-remote.${hostname()}.bindings`, [
-    { repository, secret: 'legacy-lowercase' },
-    { repository: { ...repository, path: 'ORG/A' }, secret: 'legacy-uppercase' }
+  const lowerSecret = `${authNamespace}.token.legacy-lowercase`;
+  const upperSecret = `${authNamespace}.token.legacy-uppercase`;
+  host.values.set(`${authNamespace}.bindings`, [
+    { repository, secret: lowerSecret },
+    { repository: { ...repository, path: 'ORG/A' }, secret: upperSecret }
   ]);
-  host.secrets.set('legacy-lowercase', 'old-token-one');
-  host.secrets.set('legacy-uppercase', 'old-token-two');
+  host.secrets.set(lowerSecret, 'old-token-one');
+  host.secrets.set(upperSecret, 'old-token-two');
   host.state.respond = (_url, headers) => new Response('', {
     status: headers.get('Authorization') === 'Bearer selected-token' ? 200 : 404
   });
@@ -175,18 +178,71 @@ test('saving and disconnecting reconciles legacy case-variant token bindings', a
 test('disconnecting legacy case-variant bindings deletes every associated token', async () => {
   const host = harness();
   const repository = repo('a');
-  host.values.set(`apm.authentication.test-remote.${hostname()}.bindings`, [
-    { repository, secret: 'legacy-lowercase' },
-    { repository: { ...repository, path: 'ORG/A' }, secret: 'legacy-uppercase' }
+  const lowerSecret = `${authNamespace}.token.legacy-lowercase`;
+  const upperSecret = `${authNamespace}.token.legacy-uppercase`;
+  host.values.set(`${authNamespace}.bindings`, [
+    { repository, secret: lowerSecret },
+    { repository: { ...repository, path: 'ORG/A' }, secret: upperSecret }
   ]);
-  host.secrets.set('legacy-lowercase', 'old-token-one');
-  host.secrets.set('legacy-uppercase', 'old-token-two');
+  host.secrets.set(lowerSecret, 'old-token-one');
+  host.secrets.set(upperSecret, 'old-token-two');
   host.state.picks = ['Remove saved authentication'];
 
   await host.auth.manageMarketplace({ name: 'private', source: 'https://github.com/Org/A' });
 
   assert.equal(host.auth.knownRepositories().length, 0);
   assert.equal(host.secrets.size, 0);
+});
+
+test('automatic selection tries every legacy case-variant token before reconciling bindings', async () => {
+  const host = harness();
+  const repository = repo('a');
+  const expiredSecret = `${authNamespace}.token.legacy-expired`;
+  const validSecret = `${authNamespace}.token.legacy-valid`;
+  host.values.set(`${authNamespace}.bindings`, [
+    { repository, secret: expiredSecret },
+    { repository: { ...repository, path: 'ORG/A' }, secret: validSecret }
+  ]);
+  host.secrets.set(expiredSecret, 'expired-token');
+  host.secrets.set(validSecret, 'valid-token');
+  host.state.accounts = [];
+  host.state.respond = (_url, headers) => new Response('', {
+    status: headers.get('Authorization') === 'Bearer valid-token' ? 200 : 404
+  });
+  const generation = host.auth.generation;
+
+  const [credential] = await host.auth.credentials([repository]);
+
+  assert.equal(credential?.token, 'valid-token');
+  assert.equal(host.auth.generation, generation);
+  assert.deepEqual([...host.secrets.values()], ['valid-token']);
+  assert.equal(host.auth.knownRepositories().length, 1);
+  assert.deepEqual(host.requests.map(request => request.headers.get('Authorization')), [
+    'Bearer expired-token', 'Bearer valid-token'
+  ]);
+});
+
+test('automatic account fallback reconciles namespaced legacy tokens without invalidating selection', async () => {
+  const host = harness();
+  const repository = repo('a');
+  const expiredSecret = `${authNamespace}.token.legacy-expired`;
+  host.values.set(`${authNamespace}.bindings`, [
+    { repository, secret: expiredSecret },
+    { repository: { ...repository, path: 'ORG/A' }, account: 'one' }
+  ]);
+  host.secrets.set(expiredSecret, 'expired-token');
+  host.state.respond = (_url, headers) => new Response('', {
+    status: headers.get('Authorization') === 'Bearer token-one' ? 200 : 404
+  });
+  const generation = host.auth.generation;
+
+  const [credential] = await host.auth.credentials([repository]);
+
+  assert.equal(credential?.token, 'token-one');
+  assert.equal(host.auth.generation, generation);
+  assert.equal(host.secrets.size, 0);
+  const [knownRepository] = host.auth.knownRepositories();
+  assert.equal(knownRepository?.path, repository.path);
 });
 
 test('two repositories in one organization select different Accounts using repository-root probes', async () => {

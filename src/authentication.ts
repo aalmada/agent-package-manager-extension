@@ -87,13 +87,21 @@ export class RepositoryAuthentication implements vscode.Disposable {
   private readonly marketplaceChecks = new Map<string, NonNullable<MarketplaceRepositoryAuth['checked']>>();
   /** Repositories whose anonymous probe was definitively denied; never stores credentials. */
   private readonly nonPublic = new Map<string, number>();
+  private readonly internalSecretChanges = new Map<string, number>();
   private readonly changes = new vscode.EventEmitter<void>();
   readonly onDidChange = this.changes.event;
 
   constructor(private readonly context: Context, private readonly marketplaceSources: () => Promise<MarketplaceSources> =
     async () => ({ marketplaces: [] })) {
     this.listener = context.secrets.onDidChange?.(event => {
-      if (event.key.startsWith(this.namespace)) this.invalidate();
+      if (!event.key.startsWith(this.namespace)) return;
+      const pending = this.internalSecretChanges.get(event.key) ?? 0;
+      if (pending) {
+        if (pending === 1) this.internalSecretChanges.delete(event.key);
+        else this.internalSecretChanges.set(event.key, pending - 1);
+        return;
+      }
+      this.invalidate();
     });
   }
 
@@ -115,6 +123,16 @@ export class RepositoryAuthentication implements vscode.Disposable {
     trust();
     if (signal?.aborted || this.disposed || generation !== this.revision) throw new Error('Repository authentication cancelled or changed. Retry the operation.');
   }
+  private async deleteSecret(secret: string): Promise<void> {
+    this.internalSecretChanges.set(secret, (this.internalSecretChanges.get(secret) ?? 0) + 1);
+    try { await this.context.secrets.delete(secret); }
+    catch (error) {
+      const pending = this.internalSecretChanges.get(secret) ?? 0;
+      if (pending <= 1) this.internalSecretChanges.delete(secret);
+      else this.internalSecretChanges.set(secret, pending - 1);
+      throw error;
+    }
+  }
   private async save(binding: Binding): Promise<void> {
     const stored = this.storedBindings();
     const key = repositoryKey(binding.repository);
@@ -122,7 +140,7 @@ export class RepositoryAuthentication implements vscode.Disposable {
     const discardedSecrets = new Set(replaced
       .map(item => item.secret)
       .filter((secret): secret is string => !!secret && secret !== binding.secret));
-    for (const secret of discardedSecrets) await this.context.secrets.delete(secret);
+    for (const secret of discardedSecrets) await this.deleteSecret(secret);
     const bindings = stored.filter(item => repositoryKey(item.repository) !== key);
     await this.context.globalState.update(`${this.namespace}.bindings`, [...bindings, binding]);
   }
@@ -132,18 +150,20 @@ export class RepositoryAuthentication implements vscode.Disposable {
   }
   /** Yields candidates lazily so selection stops looking up sessions once one has access. */
   private async *candidates(repository: Repository, generation: number, signal?: AbortSignal): AsyncGenerator<Candidate> {
-    const binding = this.bindings().find(item => repositoryKey(item.repository) === repositoryKey(repository));
-    if (binding?.secret) {
-      const token = await this.context.secrets.get(binding.secret);
+    const bindings = this.bindings().filter(item => repositoryKey(item.repository) === repositoryKey(repository));
+    for (const secret of new Set(bindings.map(binding => binding.secret).filter((value): value is string => !!value))) {
+      const token = await this.context.secrets.get(secret);
       this.check(generation, signal);
       if (token) yield { repository, token, username: repository.provider === 'gitlab' ? 'oauth2' : repository.provider === 'github' ? 'x-access-token' : 'apm',
-        scheme: repository.provider === 'github' ? 'bearer' : 'basic', secret: binding.secret };
+        scheme: repository.provider === 'github' ? 'bearer' : 'basic', secret };
     }
     const provider = githubAccountProvider(repository);
     if (!provider) return;
+    const accountOrder = new Map<string, number>();
+    for (const [index, binding] of bindings.entries()) if (binding.account && !accountOrder.has(binding.account)) accountOrder.set(binding.account, index);
     const accounts = [...await vscode.authentication.getAccounts(provider)];
     this.check(generation, signal);
-    accounts.sort((a, b) => Number(b.id === binding?.account) - Number(a.id === binding?.account));
+    accounts.sort((a, b) => (accountOrder.get(a.id) ?? Number.MAX_SAFE_INTEGER) - (accountOrder.get(b.id) ?? Number.MAX_SAFE_INTEGER));
     for (const account of accounts.slice(0, 20)) {
       const session = await vscode.authentication.getSession(provider, scopes, { account, silent: true });
       this.check(generation, signal);
@@ -456,9 +476,7 @@ export class RepositoryAuthentication implements vscode.Disposable {
     const stored = this.storedBindings();
     const removed = stored.filter(item => repositoryKey(item.repository) === key);
     if (!removed.length) return;
-    for (const secret of new Set(removed.map(item => item.secret).filter((value): value is string => !!value))) {
-      await this.context.secrets.delete(secret);
-    }
+    for (const secret of new Set(removed.map(item => item.secret).filter((value): value is string => !!value))) await this.deleteSecret(secret);
     await this.context.globalState.update(`${this.namespace}.bindings`, stored.filter(item => repositoryKey(item.repository) !== key));
     this.invalidate();
   }
