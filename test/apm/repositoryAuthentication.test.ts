@@ -291,6 +291,50 @@ test('overlapping selections reject a token removed by a newer selection', async
   assert.deepEqual([...host.secrets.values()], ['token-b']);
 });
 
+test('overlapping account and token selections reject a stale account binding', async () => {
+  const host = harness();
+  const repository = repo('a');
+  const firstSecret = `${authNamespace}.token.legacy-first`;
+  const secondSecret = `${authNamespace}.token.legacy-second`;
+  host.values.set(`${authNamespace}.bindings`, [
+    { repository, secret: firstSecret },
+    { repository: { ...repository, path: 'ORG/A' }, secret: secondSecret }
+  ]);
+  host.secrets.set(firstSecret, 'token-a');
+  host.secrets.set(secondSecret, 'token-b');
+  let probeAccount!: () => void, resolveAccountProbe!: (response: Response) => void;
+  const accountProbeStarted = new Promise<void>(resolve => { probeAccount = resolve; });
+  const delayedAccountProbe = new Promise<Response>(resolve => { resolveAccountProbe = resolve; });
+  let tokenBRequests = 0;
+  host.state.respond = (_url, headers) => {
+    const authorization = headers.get('Authorization');
+    if (authorization === 'Bearer token-a') return new Response('', { status: 404 });
+    if (authorization === 'Bearer token-b') {
+      tokenBRequests++;
+      return new Response('', { status: tokenBRequests === 1 ? 404 : 200 });
+    }
+    if (authorization === 'Bearer token-one') {
+      probeAccount();
+      return delayedAccountProbe;
+    }
+    return new Response('', { status: 404 });
+  };
+  const firstSelection = host.auth.credentials([repository], new AbortController().signal).then(
+    value => ({ value }),
+    error => ({ error: error as Error })
+  );
+  await accountProbeStarted;
+
+  const [newerCredential] = await host.auth.credentials([repository], new AbortController().signal);
+  assert.equal(newerCredential?.token, 'token-b');
+  resolveAccountProbe(new Response('', { status: 200 }));
+  const staleSelection = await firstSelection;
+
+  assert.ok('error' in staleSelection);
+  if ('error' in staleSelection) assert.match(staleSelection.error.message, /authentication changed/i);
+  assert.deepEqual([...host.secrets.values()], ['token-b']);
+});
+
 test('automatic account fallback reconciles namespaced legacy tokens without invalidating selection', async () => {
   const host = harness();
   const repository = repo('a');

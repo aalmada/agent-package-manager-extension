@@ -115,6 +115,13 @@ export class RepositoryAuthentication implements vscode.Disposable {
     return repositoryHosts(this.context.globalState.get<RepositoryHost[]>(`${this.namespace}.hosts`, []));
   }
   private storedBindings(): Binding[] { return this.context.globalState.get<Binding[]>(`${this.namespace}.bindings`, []); }
+  private bindingSnapshot(repository: Repository): string {
+    const key = repositoryKey(repository);
+    return JSON.stringify(this.storedBindings()
+      .filter(binding => repositoryKey(binding.repository) === key)
+      .map(binding => [binding.account ?? null, binding.secret ?? null])
+      .sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b))));
+  }
   private bindings(): Binding[] {
     return this.storedBindings().filter(binding =>
       repositoryFromSource(`${binding.repository.origin}/${binding.repository.path}`, this.hosts())?.provider === binding.repository.provider);
@@ -154,13 +161,19 @@ export class RepositoryAuthentication implements vscode.Disposable {
       if (this.bindingMutations.get(key) === queued) this.bindingMutations.delete(key);
     }
   }
-  private async save(binding: Binding, selection?: { generation: number; signal?: AbortSignal }): Promise<void> {
+  private async save(binding: Binding, selection?: { generation: number; signal?: AbortSignal; bindingSnapshot: string }): Promise<void> {
     await this.withBindingMutation(binding.repository, async () => {
       if (selection) this.check(selection.generation, selection.signal);
       else trust();
       const key = repositoryKey(binding.repository);
       const replaced = this.storedBindings().filter(item => repositoryKey(item.repository) === key);
       if (selection && binding.secret && !replaced.some(item => item.secret === binding.secret)) {
+        throw new Error('Repository authentication changed. Retry the operation.');
+      }
+      if (selection && this.bindingSnapshot(binding.repository) !== selection.bindingSnapshot) {
+        const alreadySelected = replaced.length === 1 &&
+          replaced[0].account === binding.account && replaced[0].secret === binding.secret;
+        if (alreadySelected) return;
         throw new Error('Repository authentication changed. Retry the operation.');
       }
       const discardedSecrets = new Set(replaced
@@ -237,6 +250,7 @@ export class RepositoryAuthentication implements vscode.Disposable {
   }
   private async select(repository: Repository, generation: number, signal?: AbortSignal,
     options: { allowFallback?: boolean; reuseAccess?: boolean; anonymousLimit?: RepositoryRateLimitError; saveSelection?: boolean } = {}): Promise<Candidate | undefined> {
+    const bindingSnapshot = this.bindingSnapshot(repository);
     const bound = this.bindings().some(binding => repositoryKey(binding.repository) === repositoryKey(repository));
     let anonymousLimit = options.anonymousLimit;
     const key = repositoryKey(repository), deniedAt = this.nonPublic.get(key);
@@ -259,7 +273,7 @@ export class RepositoryAuthentication implements vscode.Disposable {
         // A rate-limited anonymous probe cannot establish that the repository is private.
         if (!anonymousLimit && options.saveSelection !== false) {
           await this.save({ repository, ...(candidate.account ? { account: candidate.account } : {}), ...(candidate.secret ? { secret: candidate.secret } : {}) },
-            { generation, signal });
+            { generation, signal, bindingSnapshot });
           this.check(generation, signal);
         }
         return candidate;
