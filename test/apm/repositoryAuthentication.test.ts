@@ -281,6 +281,7 @@ test('saving and disconnecting reconciles legacy case-variant token bindings', a
   await host.auth.manageMarketplace(marketplace);
 
   assert.equal((await host.auth.knownRepositories()).length, 1);
+  await waitFor(() => host.secrets.size === 1, 'legacy tokens should be cleaned up after replacement');
   assert.deepEqual([...host.secrets.values()], ['selected-token']);
   const start = host.requests.length;
   await host.auth.fetch('https://api.github.com/repos/Org/A/contents/README.md');
