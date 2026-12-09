@@ -24,6 +24,12 @@ const authNamespaceFor = (remoteName = 'test-remote') => `apm.authentication.${r
 const authNamespace = authNamespaceFor();
 const bindingStateFile = (namespace: string) =>
   `repository-authentication-bindings-${createHash('sha256').update(namespace).digest('hex')}.json`;
+type PersistedBinding = { repository: Repository; account?: string; secret?: string };
+async function readBindingSnapshot(path: string): Promise<{ bindings: PersistedBinding[]; pendingCleanup: string[] }> {
+  const stored: unknown = JSON.parse(await readFile(path, 'utf8'));
+  return Array.isArray(stored) ? { bindings: stored as PersistedBinding[], pendingCleanup: [] } :
+    stored as { bindings: PersistedBinding[]; pendingCleanup: string[] };
+}
 const cliEnvironment: typeof buildCliEnvironment = (auth, args, cwd, home, signal, pass, version = async () => '0.39.2') =>
   buildCliEnvironment(auth, args, cwd, home, signal, pass, version);
 const harnessStorageDirectories = new Set<string>();
@@ -524,11 +530,8 @@ test('binding writes merge authoritative state when extension windows have stale
       first.auth.manageMarketplace({ name: 'first', source: 'https://github.com/org/a' }),
       second.auth.manageMarketplace({ name: 'second', source: 'https://github.com/org/b' })
     ]);
-    const persisted = JSON.parse(await readFile(join(home, bindingStateFile(authNamespace)), 'utf8')) as {
-      repository: Repository;
-      secret?: string;
-    }[];
-    assert.deepEqual(persisted.map(binding => binding.repository.path).sort(), ['org/a', 'org/b']);
+    const persisted = await readBindingSnapshot(join(home, bindingStateFile(authNamespace)));
+    assert.deepEqual(persisted.bindings.map(binding => binding.repository.path).sort(), ['org/a', 'org/b']);
     assert.deepEqual([...shared.secrets.values()].sort(), ['token-a', 'token-b']);
     assert.notDeepEqual(first.values.get(`${authNamespace}.bindings`), second.values.get(`${authNamespace}.bindings`),
       'each window retains its own Memento cache until VS Code propagates updates');
@@ -599,15 +602,12 @@ test('binding snapshots isolate host namespaces in shared extension storage', as
 
     await newHost.auth.manageMarketplace({ name: 'private', source: 'https://github.com/ORG/A' });
 
-    const oldPersisted = JSON.parse(await readFile(join(home, bindingStateFile(oldNamespace)), 'utf8')) as typeof oldBinding[];
-    const newPersisted = JSON.parse(await readFile(join(home, bindingStateFile(newNamespace)), 'utf8')) as {
-      repository: Repository;
-      secret?: string;
-    }[];
-    assert.deepEqual(oldPersisted, [oldBinding]);
+    const oldPersisted = await readBindingSnapshot(join(home, bindingStateFile(oldNamespace)));
+    const newPersisted = await readBindingSnapshot(join(home, bindingStateFile(newNamespace)));
+    assert.deepEqual(oldPersisted.bindings, [oldBinding]);
     assert.equal(shared.secrets.get(oldBinding.secret), 'existing-token');
-    assert.equal(newPersisted.length, 1);
-    assert.equal(newPersisted[0].secret && shared.secrets.get(newPersisted[0].secret), 'replacement-token');
+    assert.equal(newPersisted.bindings.length, 1);
+    assert.equal(newPersisted.bindings[0].secret && shared.secrets.get(newPersisted.bindings[0].secret), 'replacement-token');
   } finally { await rm(home, { recursive: true, force: true }); }
 });
 
@@ -647,10 +647,8 @@ test('cancellation while waiting for binding state does not start cleanup', asyn
     await release?.();
     await assert.rejects(selection, /cancelled or changed/i);
     assert.equal(shared.secrets.get(secret), 'expired-token');
-    const persisted = JSON.parse(await readFile(join(home, bindingStateFile(authNamespace)), 'utf8')) as {
-      secret?: string;
-    }[];
-    assert.equal(persisted[0]?.secret, secret);
+    const persisted = await readBindingSnapshot(join(home, bindingStateFile(authNamespace)));
+    assert.equal(persisted.bindings[0]?.secret, secret);
   } finally {
     await releaseStateLock?.();
     await rm(home, { recursive: true, force: true });
@@ -720,11 +718,10 @@ test('partial cleanup failure rejects a queued cross-window selection with delay
     assert.ok('error' in selectionResult);
     if ('error' in selectionResult) assert.match(selectionResult.error.message, /authentication changed/i);
     assert.deepEqual([...shared.secrets.values()].sort(), ['remaining-token', 'replacement-token']);
-    const persisted = JSON.parse(await readFile(join(home, bindingStateFile(authNamespace)), 'utf8')) as {
-      secret?: string;
-    }[];
-    assert.equal(persisted.length, 1);
-    assert.equal(persisted[0]?.secret && shared.secrets.get(persisted[0].secret), 'replacement-token');
+    const persisted = await readBindingSnapshot(join(home, bindingStateFile(authNamespace)));
+    assert.equal(persisted.bindings.length, 1);
+    assert.equal(persisted.bindings[0]?.secret && shared.secrets.get(persisted.bindings[0].secret), 'replacement-token');
+    assert.deepEqual(persisted.pendingCleanup, [secrets[2]]);
     for (const event of shared.pendingSecretEvents ?? []) {
       for (const listener of shared.secretListeners) listener(event);
     }
@@ -750,8 +747,48 @@ test('failed initial binding snapshot write leaves the target intact for retry',
     await assert.rejects(host.auth.credentials([repo('a')]), /Injected initial snapshot write failure/);
     await assert.rejects(readFile(path), { code: 'ENOENT' });
     assert.equal((await host.auth.credentials([repo('a')])).length, 0);
-    assert.deepEqual(JSON.parse(await readFile(path, 'utf8')), []);
+    assert.deepEqual(await readBindingSnapshot(path), { bindings: [], pendingCleanup: [] });
   } finally { await rm(storagePath, { recursive: true, force: true }); }
+});
+
+test('disconnect retries persisted secret cleanup after a partial deletion failure', async () => {
+  const home = await mkdtemp(join(tmpdir(), 'apm-auth-cleanup-retry-'));
+  try {
+    const repository = repo('a');
+    const secrets = ['cleanup-first', 'cleanup-second'].map(name => `${authNamespace}.token.${name}`);
+    const bindings = secrets.map(secret => ({ repository, secret }));
+    const shared: SharedStorage = {
+      initialValues: new Map([[`${authNamespace}.bindings`, bindings]]),
+      secrets: new Map(secrets.map((secret, index) => [secret, `token-${index}`])),
+      globalStorageUri: { fsPath: home },
+      secretListeners: new Set()
+    };
+    await writeFile(join(home, bindingStateFile(authNamespace)), JSON.stringify(bindings));
+    const host = harness(shared);
+    host.state.picks = ['Remove saved authentication', 'Remove saved authentication'];
+    const deleteSecret = host.context.secrets.delete;
+    let failOnce = true;
+    host.context.secrets.delete = async key => {
+      if (key === secrets[1] && failOnce) {
+        failOnce = false;
+        throw new Error('Storage unavailable');
+      }
+      await deleteSecret(key);
+    };
+    const marketplace = { name: 'private', source: 'https://github.com/ORG/A' };
+
+    await assert.rejects(host.auth.manageMarketplace(marketplace), /Storage unavailable/);
+    const interrupted = await readBindingSnapshot(join(home, bindingStateFile(authNamespace)));
+    assert.deepEqual(interrupted.bindings, []);
+    assert.deepEqual(interrupted.pendingCleanup, [secrets[1]]);
+    assert.deepEqual([...shared.secrets.values()], ['token-1']);
+
+    await host.auth.manageMarketplace(marketplace);
+    const recovered = await readBindingSnapshot(join(home, bindingStateFile(authNamespace)));
+    assert.deepEqual(recovered.bindings, []);
+    assert.deepEqual(recovered.pendingCleanup, []);
+    assert.equal(shared.secrets.size, 0);
+  } finally { await rm(home, { recursive: true, force: true }); }
 });
 
 test('snapshot rename failure preserves the old token while rejecting a replacement', async () => {
@@ -850,10 +887,8 @@ for (const operation of ['save', 'disconnect', 'binding write'] as const) {
       operation === 'save' ? ['replacement-token', 'surviving-token'] : ['surviving-token'];
     assert.deepEqual([...host.secrets.values()].sort(), expectedSecrets);
     if (operation === 'binding write') {
-      const persisted = JSON.parse(await readFile(join(host.shared.globalStorageUri.fsPath, bindingStateFile(authNamespace)), 'utf8')) as {
-        secret?: string;
-      }[];
-      const [binding] = persisted;
+      const persisted = await readBindingSnapshot(join(host.shared.globalStorageUri.fsPath, bindingStateFile(authNamespace)));
+      const [binding] = persisted.bindings;
       assert.equal(binding?.secret && host.secrets.get(binding.secret), 'replacement-token');
     } else if (operation === 'disconnect') {
       assert.equal(host.auth.knownRepositories().length, 0);

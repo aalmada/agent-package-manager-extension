@@ -16,6 +16,7 @@ export { repositoryForRequest, repositoryFromSource, repositoryProbeUrl } from '
 const scopes = ['repo'];
 type Context = Pick<vscode.ExtensionContext, 'globalState' | 'secrets' | 'globalStorageUri'>;
 type Binding = { repository: Repository; account?: string; secret?: string };
+type BindingState = { bindings: Binding[]; pendingCleanup: string[] };
 export type RepositoryCredential = { repository: Repository; token: string; username: string; scheme: 'basic' | 'bearer' };
 type Candidate = RepositoryCredential & { account?: string; secret?: string };
 export type AccessPass = { readonly generation: number; readonly selections: Map<string, Promise<Candidate | undefined>> };
@@ -92,6 +93,8 @@ export class RepositoryAuthentication implements vscode.Disposable {
   private readonly nonPublic = new Map<string, number>();
   private readonly internalSecretChanges = new Map<string, number>();
   private readonly bindingMutations = new Map<string, Promise<void>>();
+  private pendingCleanupOperation?: Promise<void>;
+  private pendingCleanupRequested = false;
   private readonly changes = new vscode.EventEmitter<void>();
   readonly onDidChange = this.changes.event;
 
@@ -167,34 +170,87 @@ export class RepositoryAuthentication implements vscode.Disposable {
     const namespace = createHash('sha256').update(this.namespace).digest('hex');
     return `repository-authentication-bindings-${namespace}`;
   }
-  private async writeBindingSnapshot(bindings: Binding[]): Promise<void> {
+  private async writeBindingSnapshot(state: BindingState): Promise<void> {
     const path = this.bindingStatePath();
     const temporaryPath = `${path}.${randomUUID()}.tmp`;
-    await writeFile(temporaryPath, JSON.stringify(bindings), { mode: 0o600 });
+    await writeFile(temporaryPath, JSON.stringify(state), { mode: 0o600 });
     await rename(temporaryPath, path);
   }
-  private async readBindingState(): Promise<Binding[]> {
-    return this.withFileLock(this.bindingStateLockName(), async () => {
-      try {
-        const bindings: unknown = JSON.parse(await readFile(this.bindingStatePath(), 'utf8'));
-        if (!Array.isArray(bindings)) throw new Error('Stored repository authentication state is invalid.');
-        return bindings as Binding[];
-      } catch (error) {
-        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
-        const bindings = this.storedBindings();
-        await this.writeBindingSnapshot(bindings);
-        return bindings;
+  private async readBindingSnapshot(): Promise<BindingState> {
+    try {
+      const stored: unknown = JSON.parse(await readFile(this.bindingStatePath(), 'utf8'));
+      if (Array.isArray(stored)) return { bindings: stored as Binding[], pendingCleanup: [] };
+      if (!stored || typeof stored !== 'object') throw new Error('Stored repository authentication state is invalid.');
+      const state = stored as Partial<BindingState>;
+      if (!Array.isArray(state.bindings) || !Array.isArray(state.pendingCleanup) ||
+          !state.pendingCleanup.every(secret => typeof secret === 'string')) {
+        throw new Error('Stored repository authentication state is invalid.');
       }
+      return { bindings: state.bindings, pendingCleanup: state.pendingCleanup };
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+      const state = { bindings: this.storedBindings(), pendingCleanup: [] };
+      await this.writeBindingSnapshot(state);
+      return state;
+    }
+  }
+  private async readBindingState(): Promise<Binding[]> {
+    return this.withFileLock(this.bindingStateLockName(), async () =>
+      (await this.readBindingSnapshot()).bindings);
+  }
+  private async writeBindingState(key: string, binding: Binding | undefined, pendingCleanup: readonly string[]): Promise<void> {
+    await this.withFileLock(this.bindingStateLockName(), async () => {
+      const current = await this.readBindingSnapshot();
+      const bindings = current.bindings.filter(item => repositoryKey(item.repository) !== key);
+      if (binding) bindings.push(binding);
+      const stillBound = new Set(bindings.map(item => item.secret).filter((secret): secret is string => !!secret));
+      const state = {
+        bindings,
+        pendingCleanup: [...new Set([...current.pendingCleanup, ...pendingCleanup])]
+          .filter(secret => !stillBound.has(secret))
+      };
+      await this.writeBindingSnapshot(state);
+      await this.context.globalState.update(`${this.namespace}.bindings`, bindings);
     });
   }
-  private async writeBindingState(key: string, binding?: Binding): Promise<void> {
-    await this.withFileLock(this.bindingStateLockName(), async () => {
-      const current = await readFile(this.bindingStatePath(), 'utf8').then(value => JSON.parse(value) as Binding[]);
-      const updated = current.filter(item => repositoryKey(item.repository) !== key);
-      if (binding) updated.push(binding);
-      await this.writeBindingSnapshot(updated);
-      await this.context.globalState.update(`${this.namespace}.bindings`, updated);
+  private cleanupPendingSecrets(waitForExisting = true): Promise<void> {
+    if (this.pendingCleanupOperation) {
+      this.pendingCleanupRequested = true;
+      return waitForExisting ? this.pendingCleanupOperation : Promise.resolve();
+    }
+    const operation = (async () => {
+      do {
+        this.pendingCleanupRequested = false;
+        await this.drainPendingSecrets();
+      } while (this.pendingCleanupRequested);
+    })();
+    this.pendingCleanupOperation = operation;
+    return operation.finally(() => {
+      if (this.pendingCleanupOperation === operation) this.pendingCleanupOperation = undefined;
     });
+  }
+  private async drainPendingSecrets(): Promise<void> {
+    const pending = await this.withFileLock(this.bindingStateLockName(), async () => {
+      const state = await this.readBindingSnapshot();
+      const stillBound = new Set(state.bindings.map(item => item.secret).filter((secret): secret is string => !!secret));
+      const cleanup = state.pendingCleanup.filter(secret => !stillBound.has(secret));
+      if (cleanup.length !== state.pendingCleanup.length) {
+        await this.writeBindingSnapshot({ ...state, pendingCleanup: cleanup });
+      }
+      return cleanup;
+    });
+    for (const secret of pending) {
+      await this.deleteSecret(secret);
+      await this.withFileLock(this.bindingStateLockName(), async () => {
+        const state = await this.readBindingSnapshot();
+        if (state.pendingCleanup.includes(secret)) {
+          await this.writeBindingSnapshot({
+            ...state,
+            pendingCleanup: state.pendingCleanup.filter(item => item !== secret)
+          });
+        }
+      });
+    }
   }
   private async withBindingMutation<T>(repository: Repository, operation: () => Promise<T>): Promise<T> {
     const key = repositoryKey(repository);
@@ -217,9 +273,8 @@ export class RepositoryAuthentication implements vscode.Disposable {
       .map(item => item.secret)
       .filter((secret): secret is string => !!secret && secret !== binding?.secret));
     try {
-      await this.writeBindingState(key, binding);
-      // Once cleanup begins, finish reconciliation even if the caller is cancelled.
-      for (const secret of discardedSecrets) await this.deleteSecret(secret);
+      await this.writeBindingState(key, binding, [...discardedSecrets]);
+      await this.cleanupPendingSecrets(false);
     } catch (error) {
       this.invalidate();
       throw error;
@@ -459,6 +514,7 @@ export class RepositoryAuthentication implements vscode.Disposable {
   }
   async manage(preferred?: Repository, dependencyRoot?: string): Promise<void> {
     trust();
+    await this.cleanupPendingSecrets(false);
     const action = await vscode.window.showQuickPick([
       'Connect GitHub account', 'Add repository token', 'Approve repository host', 'Manage approved hosts', 'Remove repository authentication'
     ], { title: 'APM Repository Authentication' });
@@ -527,6 +583,7 @@ export class RepositoryAuthentication implements vscode.Disposable {
   /** Authentication choices for one marketplace's repository, or approval of its host. */
   async manageMarketplace(marketplace: Marketplace): Promise<void> {
     trust();
+    await this.cleanupPendingSecrets(false);
     const status = await this.marketplaceAuthentication(marketplace);
     if (!status) throw new Error(`APM reads marketplace "${marketplace.name}" without repository authentication.`);
     if (status.status === 'host') { await this.approveHost(status.host); return; }
@@ -590,7 +647,10 @@ export class RepositoryAuthentication implements vscode.Disposable {
       trust();
       const key = repositoryKey(repository);
       const removed = (await this.readBindingState()).filter(item => repositoryKey(item.repository) === key);
-      if (!removed.length) return;
+      if (!removed.length) {
+        await this.cleanupPendingSecrets();
+        return;
+      }
       await this.replaceBindings(key, removed);
       this.invalidate();
     });
