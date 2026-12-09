@@ -335,6 +335,61 @@ test('overlapping account and token selections reject a stale account binding', 
   assert.deepEqual([...host.secrets.values()], ['token-b']);
 });
 
+test('aborted cleanup commits its binding before a queued selection can delete its token', async () => {
+  const host = harness();
+  const repository = repo('a');
+  const firstSecret = `${authNamespace}.token.legacy-first`;
+  const secondSecret = `${authNamespace}.token.legacy-second`;
+  host.values.set(`${authNamespace}.bindings`, [
+    { repository, secret: firstSecret },
+    { repository: { ...repository, path: 'ORG/A' }, secret: secondSecret }
+  ]);
+  host.secrets.set(firstSecret, 'token-a');
+  host.secrets.set(secondSecret, 'token-b');
+  const deletion = pauseSecretDelete(host, secondSecret);
+  let tokenARequests = 0, tokenBProbe!: () => void;
+  const tokenBProbeStarted = new Promise<void>(resolve => { tokenBProbe = resolve; });
+  host.state.respond = (_url, headers) => {
+    const authorization = headers.get('Authorization');
+    if (authorization === 'Bearer token-a') {
+      tokenARequests++;
+      return new Response('', { status: tokenARequests === 2 ? 404 : 200 });
+    }
+    if (authorization === 'Bearer token-b') {
+      tokenBProbe();
+      return new Response('', { status: 200 });
+    }
+    return new Response('', { status: 404 });
+  };
+  const controller = new AbortController();
+  const firstSelection = host.auth.credentials([repository], controller.signal).then(
+    value => ({ value }),
+    error => ({ error: error as Error })
+  );
+  await deletion.deleting;
+
+  const secondSelection = host.auth.credentials([repository], new AbortController().signal).then(
+    value => ({ value }),
+    error => ({ error: error as Error })
+  );
+  try {
+    await tokenBProbeStarted;
+    await new Promise<void>(resolve => setImmediate(resolve));
+    controller.abort();
+  } finally {
+    deletion.release();
+  }
+  const [firstResult, secondResult] = await Promise.all([firstSelection, secondSelection]);
+
+  assert.ok('error' in firstResult);
+  if ('error' in firstResult) assert.match(firstResult.error.message, /cancelled or changed/i);
+  assert.ok('error' in secondResult);
+  if ('error' in secondResult) assert.match(secondResult.error.message, /authentication changed/i);
+  assert.deepEqual([...host.secrets.values()], ['token-a']);
+  const [credential] = await host.auth.credentials([repository], new AbortController().signal);
+  assert.equal(credential?.token, 'token-a');
+});
+
 test('automatic account fallback reconciles namespaced legacy tokens without invalidating selection', async () => {
   const host = harness();
   const repository = repo('a');

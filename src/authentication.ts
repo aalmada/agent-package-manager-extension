@@ -180,8 +180,8 @@ export class RepositoryAuthentication implements vscode.Disposable {
         .map(item => item.secret)
         .filter((secret): secret is string => !!secret && secret !== binding.secret));
       for (const secret of discardedSecrets) await this.deleteSecret(secret);
-      if (selection) this.check(selection.generation, selection.signal);
-      else trust();
+      if (!selection) trust();
+      // Automatic cleanup must finish reconciling bindings even if the caller is cancelled.
       const bindings = this.storedBindings().filter(item => repositoryKey(item.repository) !== key);
       await this.context.globalState.update(`${this.namespace}.bindings`, [...bindings, binding]);
       if (selection) this.check(selection.generation, selection.signal);
