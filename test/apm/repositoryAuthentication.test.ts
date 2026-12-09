@@ -1,7 +1,7 @@
 import { after, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { hostname, tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -26,7 +26,7 @@ const harnessStorageDirectories = new Set<string>();
 after(async () => Promise.all([...harnessStorageDirectories].map(path => rm(path, { recursive: true, force: true }))));
 
 type SharedStorage = {
-  values: Map<string, unknown>;
+  initialValues: Map<string, unknown>;
   secrets: Map<string, string>;
   globalStorageUri: { fsPath: string };
   secretListeners: Set<(event: { key: string }) => void>;
@@ -37,7 +37,7 @@ function harness(shared?: SharedStorage) {
     const globalStoragePath = join(tmpdir(), `apm-auth-${process.pid}-${randomUUID()}`);
     harnessStorageDirectories.add(globalStoragePath);
     return {
-      values: new Map<string, unknown>(),
+      initialValues: new Map<string, unknown>(),
       secrets: new Map<string, string>(),
       globalStorageUri: { fsPath: globalStoragePath },
       secretListeners: new Set<(event: { key: string }) => void>()
@@ -53,7 +53,8 @@ function harness(shared?: SharedStorage) {
   };
   const calls: { provider: string; options: { silent?: boolean; account?: { id: string }; createIfNone?: boolean } }[] = [];
   const requests: { url: string; headers: Headers; options: RequestInit }[] = [];
-  const { values, secrets } = storage;
+  const values = new Map(storage.initialValues);
+  const { secrets } = storage;
   const context = {
     globalStorageUri: storage.globalStorageUri,
     globalState: { get: <T>(key: string, fallback: T) => values.get(key) ?? fallback, update: async (key: string, value: unknown) => { values.set(key, value); } },
@@ -416,20 +417,20 @@ test('binding mutations serialize across authentication instances sharing global
   const home = await mkdtemp(join(tmpdir(), 'apm-auth-shared-'));
   const repository = repo('a');
   const shared: SharedStorage = {
-    values: new Map(),
+    initialValues: new Map(),
     secrets: new Map(),
     globalStorageUri: { fsPath: home },
     secretListeners: new Set()
   };
-  const first = harness(shared), second = harness(shared);
   const firstSecret = `${authNamespace}.token.legacy-first`;
   const secondSecret = `${authNamespace}.token.legacy-second`;
-  shared.values.set(`${authNamespace}.bindings`, [
+  shared.initialValues.set(`${authNamespace}.bindings`, [
     { repository, secret: firstSecret },
     { repository: { ...repository, path: 'ORG/A' }, secret: secondSecret }
   ]);
   shared.secrets.set(firstSecret, 'token-a');
   shared.secrets.set(secondSecret, 'token-b');
+  const first = harness(shared), second = harness(shared);
   first.state.respond = (_url, headers) => new Response('', {
     status: headers.get('Authorization') === 'Bearer token-a' ? 200 : 404
   });
@@ -462,6 +463,41 @@ test('binding mutations serialize across authentication instances sharing global
     deletion.release();
     await rm(home, { recursive: true, force: true });
   }
+});
+
+test('binding writes merge authoritative state when extension windows have stale Memento caches', async () => {
+  const home = await mkdtemp(join(tmpdir(), 'apm-auth-stale-cache-'));
+  try {
+    const shared: SharedStorage = {
+      initialValues: new Map(),
+      secrets: new Map(),
+      globalStorageUri: { fsPath: home },
+      secretListeners: new Set()
+    };
+    const first = harness(shared), second = harness(shared);
+    first.state.picks = ['Add repository token'];
+    first.state.inputs = ['token-a'];
+    second.state.picks = ['Add repository token'];
+    second.state.inputs = ['token-b'];
+    first.state.respond = (_url, headers) => new Response('', {
+      status: headers.get('Authorization') === 'Bearer token-a' ? 200 : 404
+    });
+    second.state.respond = (_url, headers) => new Response('', {
+      status: headers.get('Authorization') === 'Bearer token-b' ? 200 : 404
+    });
+    await Promise.all([
+      first.auth.manageMarketplace({ name: 'first', source: 'https://github.com/org/a' }),
+      second.auth.manageMarketplace({ name: 'second', source: 'https://github.com/org/b' })
+    ]);
+    const persisted = JSON.parse(await readFile(join(home, 'repository-authentication-bindings.json'), 'utf8')) as {
+      repository: Repository;
+      secret?: string;
+    }[];
+    assert.deepEqual(persisted.map(binding => binding.repository.path).sort(), ['org/a', 'org/b']);
+    assert.deepEqual([...shared.secrets.values()].sort(), ['token-a', 'token-b']);
+    assert.notDeepEqual(first.values.get(`${authNamespace}.bindings`), second.values.get(`${authNamespace}.bindings`),
+      'each window retains its own Memento cache until VS Code propagates updates');
+  } finally { await rm(home, { recursive: true, force: true }); }
 });
 
 for (const operation of ['save', 'disconnect', 'binding write'] as const) {

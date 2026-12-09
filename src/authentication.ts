@@ -1,6 +1,6 @@
 import * as vscode from 'vscode';
 import { createHash, randomUUID } from 'node:crypto';
-import { mkdir, open } from 'node:fs/promises';
+import { mkdir, open, readFile, rename, writeFile } from 'node:fs/promises';
 import { hostname, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { lock as acquireFileLock } from 'proper-lockfile';
@@ -118,13 +118,6 @@ export class RepositoryAuthentication implements vscode.Disposable {
     return repositoryHosts(this.context.globalState.get<RepositoryHost[]>(`${this.namespace}.hosts`, []));
   }
   private storedBindings(): Binding[] { return this.context.globalState.get<Binding[]>(`${this.namespace}.bindings`, []); }
-  private bindingSnapshot(repository: Repository): string {
-    const key = repositoryKey(repository);
-    return JSON.stringify(this.storedBindings()
-      .filter(binding => repositoryKey(binding.repository) === key)
-      .map(binding => [binding.account ?? null, binding.secret ?? null])
-      .sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b))));
-  }
   private bindings(): Binding[] {
     return this.storedBindings().filter(binding =>
       repositoryFromSource(`${binding.repository.origin}/${binding.repository.path}`, this.hosts())?.provider === binding.repository.provider);
@@ -166,6 +159,34 @@ export class RepositoryAuthentication implements vscode.Disposable {
     }
     finally { await release(); }
   }
+  private bindingStatePath(): string {
+    return join(this.context.globalStorageUri.fsPath, 'repository-authentication-bindings.json');
+  }
+  private async readBindingState(): Promise<Binding[]> {
+    return this.withFileLock('repository-authentication-bindings', async () => {
+      try {
+        const bindings: unknown = JSON.parse(await readFile(this.bindingStatePath(), 'utf8'));
+        if (!Array.isArray(bindings)) throw new Error('Stored repository authentication state is invalid.');
+        return bindings as Binding[];
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+        const bindings = this.storedBindings();
+        await writeFile(this.bindingStatePath(), JSON.stringify(bindings), { mode: 0o600 });
+        return bindings;
+      }
+    });
+  }
+  private async writeBindingState(key: string, binding?: Binding): Promise<void> {
+    await this.withFileLock('repository-authentication-bindings', async () => {
+      const current = await readFile(this.bindingStatePath(), 'utf8').then(value => JSON.parse(value) as Binding[]);
+      const updated = current.filter(item => repositoryKey(item.repository) !== key);
+      if (binding) updated.push(binding);
+      const temporaryPath = `${this.bindingStatePath()}.${randomUUID()}.tmp`;
+      await writeFile(temporaryPath, JSON.stringify(updated), { mode: 0o600 });
+      await rename(temporaryPath, this.bindingStatePath());
+      await this.context.globalState.update(`${this.namespace}.bindings`, updated);
+    });
+  }
   private async withBindingMutation<T>(repository: Repository, operation: () => Promise<T>): Promise<T> {
     const key = repositoryKey(repository);
     const previous = this.bindingMutations.get(key) ?? Promise.resolve();
@@ -189,11 +210,7 @@ export class RepositoryAuthentication implements vscode.Disposable {
     try {
       // Once cleanup begins, finish reconciliation even if the caller is cancelled.
       for (const secret of discardedSecrets) await this.deleteSecret(secret);
-      await this.withFileLock('repository-authentication-bindings', async () => {
-        const bindings = this.storedBindings().filter(item => repositoryKey(item.repository) !== key);
-        if (binding) bindings.push(binding);
-        await this.context.globalState.update(`${this.namespace}.bindings`, bindings);
-      });
+      await this.writeBindingState(key, binding);
     } catch (error) {
       // A failed deletion or write may leave bindings pointing to deleted secrets.
       this.invalidate();
@@ -205,11 +222,13 @@ export class RepositoryAuthentication implements vscode.Disposable {
       if (selection) this.check(selection.generation, selection.signal);
       else trust();
       const key = repositoryKey(binding.repository);
-      const replaced = this.storedBindings().filter(item => repositoryKey(item.repository) === key);
+      const stored = await this.readBindingState();
+      const replaced = stored.filter(item => repositoryKey(item.repository) === key);
       if (selection && binding.secret && !replaced.some(item => item.secret === binding.secret)) {
         throw new Error('Repository authentication changed. Retry the operation.');
       }
-      if (selection && this.bindingSnapshot(binding.repository) !== selection.bindingSnapshot) {
+      if (selection && JSON.stringify(replaced.map(item => [item.account ?? null, item.secret ?? null])
+        .sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b)))) !== selection.bindingSnapshot) {
         const alreadySelected = replaced.length === 1 &&
           replaced[0].account === binding.account && replaced[0].secret === binding.secret;
         if (alreadySelected) return;
@@ -225,8 +244,8 @@ export class RepositoryAuthentication implements vscode.Disposable {
     if (!parsed || repositoryKey(parsed) !== repositoryKey(repository)) throw new Error('Repository authentication requires an approved repository host and path.');
   }
   /** Yields candidates lazily so selection stops looking up sessions once one has access. */
-  private async *candidates(repository: Repository, generation: number, signal?: AbortSignal): AsyncGenerator<Candidate> {
-    const bindings = this.bindings().filter(item => repositoryKey(item.repository) === repositoryKey(repository));
+  private async *candidates(repository: Repository, generation: number, signal?: AbortSignal, storedBindings = this.bindings()): AsyncGenerator<Candidate> {
+    const bindings = storedBindings.filter(item => repositoryKey(item.repository) === repositoryKey(repository));
     for (const secret of new Set(bindings.map(binding => binding.secret).filter((value): value is string => !!value))) {
       const token = await this.context.secrets.get(secret);
       this.check(generation, signal);
@@ -282,8 +301,12 @@ export class RepositoryAuthentication implements vscode.Disposable {
   }
   private async select(repository: Repository, generation: number, signal?: AbortSignal,
     options: { allowFallback?: boolean; reuseAccess?: boolean; anonymousLimit?: RepositoryRateLimitError; saveSelection?: boolean } = {}): Promise<Candidate | undefined> {
-    const bindingSnapshot = this.bindingSnapshot(repository);
-    const bound = this.bindings().some(binding => repositoryKey(binding.repository) === repositoryKey(repository));
+    const storedBindings = await this.readBindingState();
+    const bindingSnapshot = JSON.stringify(storedBindings
+      .filter(binding => repositoryKey(binding.repository) === repositoryKey(repository))
+      .map(binding => [binding.account ?? null, binding.secret ?? null])
+      .sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b))));
+    const bound = storedBindings.some(binding => repositoryKey(binding.repository) === repositoryKey(repository));
     let anonymousLimit = options.anonymousLimit;
     const key = repositoryKey(repository), deniedAt = this.nonPublic.get(key);
     const skipped = !bound && !anonymousLimit && deniedAt !== undefined && Date.now() - deniedAt < 5 * 60_000;
@@ -298,7 +321,7 @@ export class RepositoryAuthentication implements vscode.Disposable {
       }
     }
     let tried = 0;
-    for await (const candidate of this.candidates(repository, generation, signal)) {
+    for await (const candidate of this.candidates(repository, generation, signal, storedBindings)) {
       tried++;
       if (await this.probe(repository, candidate, generation, signal, options.reuseAccess)) {
         this.check(generation, signal);
@@ -313,7 +336,7 @@ export class RepositoryAuthentication implements vscode.Disposable {
     }
     if (bound && await this.probe(repository, undefined, generation, signal, options.reuseAccess)) return undefined;
     if (anonymousLimit) throw anonymousLimit;
-    if (options.allowFallback && !tried && !this.bindings().some(binding => repositoryKey(binding.repository) === repositoryKey(repository))) return undefined;
+    if (options.allowFallback && !tried && !storedBindings.some(binding => repositoryKey(binding.repository) === repositoryKey(repository))) return undefined;
     // Recheck a skipped anonymous probe before failing, in case the repository became public.
     if (skipped) {
       if (await this.probe(repository, undefined, generation, signal, options.reuseAccess)) { this.nonPublic.delete(key); return undefined; }
@@ -553,7 +576,7 @@ export class RepositoryAuthentication implements vscode.Disposable {
     await this.withBindingMutation(repository, async () => {
       trust();
       const key = repositoryKey(repository);
-      const removed = this.storedBindings().filter(item => repositoryKey(item.repository) === key);
+      const removed = (await this.readBindingState()).filter(item => repositoryKey(item.repository) === key);
       if (!removed.length) return;
       await this.replaceBindings(key, removed);
       this.invalidate();
