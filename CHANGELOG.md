@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.12.2
+
+- Match GitHub repository credentials case-insensitively and reconcile legacy case-variant bindings safely.
+- Recover authentication binding state after extension-host crashes and serialize cross-window credential changes.
+- Preserve saved credentials during stale selections, partial cleanup failures, and concurrent reconnect or disconnect operations.
+
 ## 0.12.1
 
 - Add a product website with screenshots and VSIX downloads, and link to it from the extension.
