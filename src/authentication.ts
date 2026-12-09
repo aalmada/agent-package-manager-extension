@@ -169,6 +169,7 @@ export class RepositoryAuthentication implements vscode.Disposable {
       const bindings = this.storedBindings().filter(item => repositoryKey(item.repository) !== key);
       await this.context.globalState.update(`${this.namespace}.bindings`, [...bindings, binding]);
       if (selection) this.check(selection.generation, selection.signal);
+      else this.invalidate();
     });
   }
   private validate(repository: Repository): void {
@@ -543,7 +544,6 @@ export class RepositoryAuthentication implements vscode.Disposable {
   }
 
   private async saved(): Promise<void> {
-    this.invalidate();
     await vscode.window.showInformationMessage('Repository authentication saved. Credentials are never shared with the webview.');
   }
 }

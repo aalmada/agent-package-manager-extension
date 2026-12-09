@@ -353,6 +353,46 @@ test('reconnect is preserved when automatic selection is cleaning up an expired 
   assert.equal((await host.auth.marketplaceAuthentication({ name: 'private', source: 'https://github.com/ORG/A' }))?.status, 'token');
 });
 
+test('reconnect invalidates queued selections before releasing its mutation lock', async () => {
+  const host = harness();
+  const repository = repo('a');
+  const oldSecret = `${authNamespace}.token.legacy-current`;
+  host.values.set(`${authNamespace}.bindings`, [{ repository, secret: oldSecret }]);
+  host.secrets.set(oldSecret, 'old-token');
+  host.state.respond = (_url, headers) => new Response('', {
+    status: ['Bearer old-token', 'Bearer replacement-token'].includes(headers.get('Authorization') ?? '') ? 200 : 404
+  });
+  host.state.picks = ['Add repository token'];
+  host.state.inputs = ['replacement-token'];
+  const deletion = pauseSecretDelete(host, oldSecret);
+  const reconnect = host.auth.manageMarketplace({ name: 'private', source: 'https://github.com/ORG/A' });
+  await deletion.deleting;
+
+  let probeOldToken!: () => void;
+  const oldProbeSeen = new Promise<void>(resolve => { probeOldToken = resolve; });
+  host.state.respond = (_url, headers) => {
+    if (headers.get('Authorization') === 'Bearer old-token') probeOldToken();
+    return new Response('', {
+      status: ['Bearer old-token', 'Bearer replacement-token'].includes(headers.get('Authorization') ?? '') ? 200 : 404
+    });
+  };
+  const selection = host.auth.credentials([repository]).then(
+    value => ({ value }),
+    error => ({ error: error as Error })
+  );
+  await oldProbeSeen;
+  await new Promise<void>(resolve => setImmediate(resolve));
+  deletion.release();
+  await reconnect;
+  const selectionResult = await selection;
+
+  if ('error' in selectionResult) {
+    assert.match(selectionResult.error.message, /authentication cancelled or changed/i);
+  }
+  assert.deepEqual([...host.secrets.values()], ['replacement-token']);
+  assert.equal((await host.auth.marketplaceAuthentication({ name: 'private', source: 'https://github.com/ORG/A' }))?.status, 'token');
+});
+
 test('disconnect is not overwritten by automatic selection cleaning an expired token', async () => {
   const host = harness();
   const repository = repo('a');
