@@ -141,7 +141,7 @@ export class RepositoryAuthentication implements vscode.Disposable {
       .map(item => item.secret)
       .filter((secret): secret is string => !!secret && secret !== binding.secret));
     for (const secret of discardedSecrets) await this.deleteSecret(secret);
-    const bindings = stored.filter(item => repositoryKey(item.repository) !== key);
+    const bindings = this.storedBindings().filter(item => repositoryKey(item.repository) !== key);
     await this.context.globalState.update(`${this.namespace}.bindings`, [...bindings, binding]);
   }
   private validate(repository: Repository): void {
@@ -477,7 +477,8 @@ export class RepositoryAuthentication implements vscode.Disposable {
     const removed = stored.filter(item => repositoryKey(item.repository) === key);
     if (!removed.length) return;
     for (const secret of new Set(removed.map(item => item.secret).filter((value): value is string => !!value))) await this.deleteSecret(secret);
-    await this.context.globalState.update(`${this.namespace}.bindings`, stored.filter(item => repositoryKey(item.repository) !== key));
+    await this.context.globalState.update(`${this.namespace}.bindings`,
+      this.storedBindings().filter(item => repositoryKey(item.repository) !== key));
     this.invalidate();
   }
 

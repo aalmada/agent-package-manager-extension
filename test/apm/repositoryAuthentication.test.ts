@@ -92,6 +92,21 @@ function harness() {
   return { api, auth, state, calls, requests, values, secrets, context };
 }
 
+function pauseSecretDelete(host: ReturnType<typeof harness>, secret: string) {
+  let started!: () => void, release!: () => void;
+  const deleting = new Promise<void>(resolve => { started = resolve; });
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  const deleteSecret = host.context.secrets.delete;
+  host.context.secrets.delete = async key => {
+    if (key === secret) {
+      started();
+      await gate;
+    }
+    await deleteSecret(key);
+  };
+  return { deleting, release };
+}
+
 async function marketplaceFixture(pluginRepository: string, operation: (home: string) => Promise<void>) {
   const home = await mkdtemp(join(tmpdir(), 'apm-rate-limit-'));
   try {
@@ -243,6 +258,56 @@ test('automatic account fallback reconciles namespaced legacy tokens without inv
   assert.equal(host.secrets.size, 0);
   const [knownRepository] = host.auth.knownRepositories();
   assert.equal(knownRepository?.path, repository.path);
+});
+
+test('saving a credential preserves bindings written during asynchronous secret cleanup', async () => {
+  const host = harness();
+  const firstRepository = repo('a'), secondRepository = repo('b');
+  const expiredSecret = `${authNamespace}.token.legacy-expired`;
+  host.values.set(`${authNamespace}.bindings`, [{ repository: firstRepository, secret: expiredSecret }]);
+  host.secrets.set(expiredSecret, 'expired-token');
+  host.state.respond = (_url, headers) => new Response('', {
+    status: headers.get('Authorization') === 'Bearer token-two' ? 200 : 404
+  });
+  const deletion = pauseSecretDelete(host, expiredSecret);
+  const firstSelection = host.auth.credentials([firstRepository]);
+  await deletion.deleting;
+
+  try {
+    const [credential] = await host.auth.credentials([secondRepository]);
+    assert.equal(credential?.token, 'token-two');
+  } finally {
+    deletion.release();
+  }
+  const [credential] = await firstSelection;
+
+  assert.equal(credential?.token, 'token-two');
+  assert.equal(host.auth.knownRepositories().map(repository => repository.path).sort().join(','), 'org/a,org/b');
+});
+
+test('disconnect preserves bindings written during asynchronous secret cleanup', async () => {
+  const host = harness();
+  const firstRepository = repo('a'), secondRepository = repo('b');
+  const expiredSecret = `${authNamespace}.token.legacy-expired`;
+  host.values.set(`${authNamespace}.bindings`, [{ repository: firstRepository, secret: expiredSecret }]);
+  host.secrets.set(expiredSecret, 'expired-token');
+  host.state.respond = (_url, headers) => new Response('', {
+    status: headers.get('Authorization') === 'Bearer token-two' ? 200 : 404
+  });
+  host.state.picks = ['Remove saved authentication'];
+  const deletion = pauseSecretDelete(host, expiredSecret);
+  const disconnect = host.auth.manageMarketplace({ name: 'private', source: 'https://github.com/ORG/A' });
+  await deletion.deleting;
+
+  try {
+    const [credential] = await host.auth.credentials([secondRepository]);
+    assert.equal(credential?.token, 'token-two');
+  } finally {
+    deletion.release();
+  }
+  await disconnect;
+
+  assert.equal(host.auth.knownRepositories().map(repository => repository.path).join(','), 'org/b');
 });
 
 test('two repositories in one organization select different Accounts using repository-root probes', async () => {
