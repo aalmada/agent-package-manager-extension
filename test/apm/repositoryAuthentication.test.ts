@@ -106,6 +106,42 @@ async function marketplaceFixture(pluginRepository: string, operation: (home: st
   } finally { await rm(home, { recursive: true, force: true }); }
 }
 
+for (const kind of ['account', 'token'] as const) {
+  test(`saved GitHub ${kind} authentication survives marketplace repository casing differences`, async () => {
+    const host = harness();
+    host.state.respond = (_url, headers) => new Response('', {
+      status: headers.get('Authorization') === 'Bearer token-one' ? 200 : 404
+    });
+    host.state.picks = [kind === 'account' ? 'Connect GitHub account' : 'Add repository token'];
+    host.state.inputs = ['token-one'];
+    await host.auth.manage(repo('a'));
+    if (kind === 'token') host.state.accounts = [];
+    const marketplace = { name: 'private', source: 'https://github.com/ORG/A' };
+    await marketplaceFixture('Org/A', async home => {
+      await writeFile(join(home, 'apm.yml'), JSON.stringify({
+        marketplaces: [marketplace], dependencies: { apm: ['agent-authoring@private'] }
+      }));
+      for (const args of [
+        ['install', 'agent-authoring@private'], ['update'], ['outdated'],
+        ['view', 'ORG/A/plugins/agent-authoring', 'versions'],
+        ['marketplace', 'update', 'intelligentium']
+      ]) {
+        assert.deepEqual(await cliEnvironment(host.auth, args, home, home),
+          { APM_STRICT_HOST_CREDENTIALS: '1', GITHUB_APM_PAT: 'token-one' });
+        assert.equal(host.auth.knownRepositories().length, 1);
+      }
+      assert.equal((await host.auth.marketplaceAuthentication(marketplace))?.status, kind);
+      const start = host.requests.length;
+      await host.auth.fetch('https://api.github.com/repos/Org/A/contents/README.md');
+      assert.ok(host.requests.slice(start).every(request => request.headers.get('Authorization') === 'Bearer token-one'));
+      host.state.picks = ['Remove saved authentication'];
+      await host.auth.manageMarketplace(marketplace);
+      assert.equal(host.auth.knownRepositories().length, 0);
+      assert.equal(host.secrets.size, 0);
+    });
+  });
+}
+
 test('two repositories in one organization select different Accounts using repository-root probes', async () => {
   const host = harness();
   const generation = host.auth.generation;

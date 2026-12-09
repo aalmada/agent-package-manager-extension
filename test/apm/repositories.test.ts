@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { defaultGithubOrigin, repositoryForRequest, repositoryFromPackageSource, repositoryFromSource, repositoryProbeUrl } from '../../src/auth/repositories';
+import { defaultGithubOrigin, repositoryForRequest, repositoryFromPackageSource, repositoryFromSource, repositoryKey, repositoryProbeUrl } from '../../src/auth/repositories';
 
 test('repository sources normalize transport and preserve provider-specific paths', () => {
   for (const source of ['owner/repo', 'github.com/owner/repo', 'https://github.com/owner/repo.git#main', 'git@github.com:owner/repo.git', 'ssh://git@github.com/owner/repo']) {
@@ -27,6 +27,21 @@ test('repository parsing rejects credentials, traversal and unapproved origins',
     assert.equal(repositoryFromSource(source), undefined, source);
   }
   assert.equal(repositoryFromSource('https://enterprise.test/a/b', [{ origin: 'https://enterprise.test', provider: 'github' }])?.origin, 'https://enterprise.test');
+});
+
+test('GitHub credential identities ignore path casing without merging origins or other providers', () => {
+  for (const origin of ['https://github.com', 'https://enterprise.test']) {
+    const repository = { provider: 'github' as const, origin, path: 'Team/Private' };
+    assert.equal(repositoryKey(repository), repositoryKey({ ...repository, path: 'team/private' }));
+    assert.notEqual(repositoryKey(repository), repositoryKey({ ...repository, path: 'team/other' }));
+    assert.notEqual(repositoryKey(repository), repositoryKey({ ...repository, origin: `${origin}:8443` }));
+    assert.notEqual(repositoryKey(repository), repositoryKey({ ...repository, origin: 'https://other.test' }));
+    assert.notEqual(repositoryKey(repository), repositoryKey({ ...repository, provider: 'gitlab' }));
+  }
+  for (const provider of ['gitlab', 'azure'] as const) {
+    const repository = { provider, origin: 'https://example.test', path: 'Team/Private' };
+    assert.notEqual(repositoryKey(repository), repositoryKey({ ...repository, path: 'team/private' }));
+  }
 });
 
 test('direct GitHub package paths resolve to their validated repository root', () => {

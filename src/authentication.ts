@@ -293,7 +293,7 @@ export class RepositoryAuthentication implements vscode.Disposable {
     const add = (repository: Repository | undefined) => {
       if (!repository) return;
       const key = repositoryKey(repository);
-      repositories.set(repository.provider === 'github' ? key.toLowerCase() : key, repository);
+      repositories.set(key, repository);
     };
     for (const repository of this.knownRepositories()) add(repository);
     if (dependencyRoot) for (const repository of await dependencyRepositories(dependencyRoot, hosts)) add(repository);
