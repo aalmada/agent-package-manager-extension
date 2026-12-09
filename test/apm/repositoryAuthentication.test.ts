@@ -7,6 +7,7 @@ import { hostname, tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { runInNewContext } from 'node:vm';
 import { buildSync } from 'esbuild';
+import { lock as acquireFileLock } from 'proper-lockfile';
 import { ApmClient } from '../../src/apm/client';
 import { recoveryActions } from '../../src/apm/workflows';
 import { cliEnvironment as buildCliEnvironment } from '../../src/auth/cli';
@@ -33,6 +34,9 @@ type SharedStorage = {
   secrets: Map<string, string>;
   globalStorageUri: { fsPath: string };
   secretListeners: Set<(event: { key: string }) => void>;
+  pendingSecretEvents?: { key: string }[];
+  delaySecretNotifications?: boolean;
+  failInitialSnapshotWrite?: boolean;
   remoteName?: string;
 };
 
@@ -59,13 +63,20 @@ function harness(shared?: SharedStorage) {
   const requests: { url: string; headers: Headers; options: RequestInit }[] = [];
   const values = new Map(storage.initialValues);
   const { secrets } = storage;
+  const fireSecretChange = (key: string) => {
+    if (storage.delaySecretNotifications) {
+      (storage.pendingSecretEvents ??= []).push({ key });
+      return;
+    }
+    for (const listener of storage.secretListeners) listener({ key });
+  };
   const context = {
     globalStorageUri: storage.globalStorageUri,
     globalState: { get: <T>(key: string, fallback: T) => values.get(key) ?? fallback, update: async (key: string, value: unknown) => { values.set(key, value); } },
     secrets: {
       get: async (key: string) => secrets.get(key),
-      store: async (key: string, value: string) => { secrets.set(key, value); for (const listener of storage.secretListeners) listener({ key }); },
-      delete: async (key: string) => { secrets.delete(key); for (const listener of storage.secretListeners) listener({ key }); },
+      store: async (key: string, value: string) => { secrets.set(key, value); fireSecretChange(key); },
+      delete: async (key: string) => { secrets.delete(key); fireSecretChange(key); },
       onDidChange: (listener: (event: { key: string }) => void) => {
         storage.secretListeners.add(listener);
         return { dispose() { storage.secretListeners.delete(listener); } };
@@ -106,7 +117,21 @@ function harness(shared?: SharedStorage) {
         showInformationMessage: async () => undefined,
         showWarningMessage: async (message: string) => { state.warnings.push(message); return state.warningChoice; }
       }
-    } : nodeRequire(id),
+    } : id === 'node:fs/promises' ? (() => {
+      const fs = nodeRequire(id) as typeof import('node:fs/promises');
+      return {
+        ...fs,
+        writeFile: async (path: string, data: string | Uint8Array, options?: { mode?: number }) => {
+          const target = join(storage.globalStorageUri.fsPath, bindingStateFile(authNamespaceFor(storage.remoteName ?? 'test-remote')));
+          if (storage.failInitialSnapshotWrite && path.startsWith(`${target}.`) && path.endsWith('.tmp')) {
+            storage.failInitialSnapshotWrite = false;
+            await fs.writeFile(path, '{"partial":', options);
+            throw new Error('Injected initial snapshot write failure');
+          }
+          return fs.writeFile(path, data, options);
+        }
+      } as typeof import('node:fs/promises');
+    })() : nodeRequire(id),
     fetch: async (url: string, options: RequestInit) => {
       const headers = new Headers(options.headers);
       requests.push({ url, headers, options });
@@ -538,6 +563,141 @@ test('binding snapshots isolate host namespaces in shared extension storage', as
     assert.equal(newPersisted.length, 1);
     assert.equal(newPersisted[0].secret && shared.secrets.get(newPersisted[0].secret), 'replacement-token');
   } finally { await rm(home, { recursive: true, force: true }); }
+});
+
+test('cancellation while waiting for binding state does not start cleanup', async () => {
+  const home = await mkdtemp(join(tmpdir(), 'apm-auth-cancel-state-'));
+  let releaseStateLock: (() => Promise<void>) | undefined;
+  try {
+    const repository = repo('a');
+    const secret = `${authNamespace}.token.legacy`;
+    const shared: SharedStorage = {
+      initialValues: new Map([[`${authNamespace}.bindings`, [{ repository, secret }]]]),
+      secrets: new Map([[secret, 'expired-token']]),
+      globalStorageUri: { fsPath: home },
+      secretListeners: new Set()
+    };
+    const stateLockPath = join(home, bindingStateFile(authNamespace).replace(/\.json$/, ''));
+    await writeFile(stateLockPath, '');
+    const host = harness(shared);
+    let stateLockAcquired!: () => void;
+    const acquired = new Promise<void>(resolve => { stateLockAcquired = resolve; });
+    host.state.respond = async (_url, headers) => {
+      if (headers.get('Authorization') === 'Bearer expired-token') return new Response('', { status: 404 });
+      if (headers.get('Authorization') === 'Bearer token-one') {
+        releaseStateLock = await acquireFileLock(stateLockPath);
+        stateLockAcquired();
+        return new Response('', { status: 200 });
+      }
+      return new Response('', { status: 404 });
+    };
+    const controller = new AbortController();
+    const selection = host.auth.credentials([repository], controller.signal);
+    await acquired;
+    await new Promise<void>(resolve => setImmediate(resolve));
+    controller.abort();
+    const release = releaseStateLock;
+    releaseStateLock = undefined;
+    await release?.();
+    await assert.rejects(selection, /cancelled or changed/i);
+    assert.equal(shared.secrets.get(secret), 'expired-token');
+    const persisted = JSON.parse(await readFile(join(home, bindingStateFile(authNamespace)), 'utf8')) as {
+      secret?: string;
+    }[];
+    assert.equal(persisted[0]?.secret, secret);
+  } finally {
+    await releaseStateLock?.();
+    await rm(home, { recursive: true, force: true });
+  }
+});
+
+test('partial cleanup failure rejects a queued cross-window selection with delayed secret events', async () => {
+  const home = await mkdtemp(join(tmpdir(), 'apm-auth-delayed-events-'));
+  try {
+    const repository = repo('a');
+    const secrets = ['legacy-first', 'legacy-selected', 'legacy-last'].map(name => `${authNamespace}.token.${name}`);
+    const bindings = secrets.map(secret => ({ repository, secret }));
+    const shared: SharedStorage = {
+      initialValues: new Map([[`${authNamespace}.bindings`, bindings]]),
+      secrets: new Map(secrets.map((secret, index) => [secret, ['expired-token', 'selected-token', 'remaining-token'][index]])),
+      globalStorageUri: { fsPath: home },
+      secretListeners: new Set(),
+      delaySecretNotifications: true
+    };
+    await writeFile(join(home, bindingStateFile(authNamespace)), JSON.stringify(bindings));
+    const first = harness(shared), second = harness(shared);
+    first.state.picks = ['Add repository token'];
+    first.state.inputs = ['replacement-token'];
+    first.state.respond = (_url, headers) => new Response('', {
+      status: headers.get('Authorization') === 'Bearer replacement-token' ? 200 : 404
+    });
+    second.state.respond = (_url, headers) => new Response('', {
+      status: headers.get('Authorization') === 'Bearer selected-token' ? 200 : 404
+    });
+
+    let pauseDelete!: () => void, releaseDelete!: () => void, selectedProbe!: () => void;
+    const deleteStarted = new Promise<void>(resolve => { pauseDelete = resolve; });
+    const deletionGate = new Promise<void>(resolve => { releaseDelete = resolve; });
+    const selectedProbeStarted = new Promise<void>(resolve => { selectedProbe = resolve; });
+    const deleteSecret = first.context.secrets.delete;
+    first.context.secrets.delete = async key => {
+      if (key === secrets[1]) {
+        pauseDelete();
+        await deletionGate;
+      }
+      if (key === secrets[2]) throw new Error('Storage unavailable');
+      await deleteSecret(key);
+    };
+    const mutation = first.auth.manageMarketplace({ name: 'private', source: 'https://github.com/ORG/A' }).then(
+      () => ({ value: true }),
+      error => ({ error: error as Error })
+    );
+    await deleteStarted;
+    second.state.respond = (_url, headers) => {
+      if (headers.get('Authorization') === 'Bearer selected-token') selectedProbe();
+      return new Response('', { status: headers.get('Authorization') === 'Bearer selected-token' ? 200 : 404 });
+    };
+    const selection = second.auth.credentials([repository], new AbortController().signal).then(
+      value => ({ value }),
+      error => ({ error: error as Error })
+    );
+    await selectedProbeStarted;
+    await new Promise<void>(resolve => setImmediate(resolve));
+    releaseDelete();
+    const mutationResult = await mutation;
+    const selectionResult = await selection;
+
+    assert.ok('error' in mutationResult);
+    assert.ok('error' in selectionResult);
+    if ('error' in selectionResult) assert.match(selectionResult.error.message, /authentication changed/i);
+    assert.deepEqual([...shared.secrets.values()], ['remaining-token']);
+    const persisted = JSON.parse(await readFile(join(home, bindingStateFile(authNamespace)), 'utf8')) as {
+      secret?: string;
+    }[];
+    assert.deepEqual(persisted.map(binding => binding.secret), secrets);
+    for (const event of shared.pendingSecretEvents ?? []) {
+      for (const listener of shared.secretListeners) listener(event);
+    }
+  } finally { await rm(home, { recursive: true, force: true }); }
+});
+
+test('failed initial binding snapshot write leaves the target intact for retry', async () => {
+  const storagePath = join(tmpdir(), `apm-auth-init-${process.pid}-${randomUUID()}`);
+  const host = harness({
+    initialValues: new Map(),
+    secrets: new Map(),
+    globalStorageUri: { fsPath: storagePath },
+    secretListeners: new Set(),
+    failInitialSnapshotWrite: true
+  });
+  const path = join(host.shared.globalStorageUri.fsPath, bindingStateFile(authNamespace));
+  try {
+    host.state.respond = () => new Response('', { status: 200 });
+    await assert.rejects(host.auth.credentials([repo('a')]), /Injected initial snapshot write failure/);
+    await assert.rejects(readFile(path), { code: 'ENOENT' });
+    assert.equal((await host.auth.credentials([repo('a')])).length, 0);
+    assert.deepEqual(JSON.parse(await readFile(path, 'utf8')), []);
+  } finally { await rm(storagePath, { recursive: true, force: true }); }
 });
 
 for (const operation of ['save', 'disconnect', 'binding write'] as const) {

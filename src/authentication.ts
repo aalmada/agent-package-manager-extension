@@ -167,6 +167,12 @@ export class RepositoryAuthentication implements vscode.Disposable {
     const namespace = createHash('sha256').update(this.namespace).digest('hex');
     return `repository-authentication-bindings-${namespace}`;
   }
+  private async writeBindingSnapshot(bindings: Binding[]): Promise<void> {
+    const path = this.bindingStatePath();
+    const temporaryPath = `${path}.${randomUUID()}.tmp`;
+    await writeFile(temporaryPath, JSON.stringify(bindings), { mode: 0o600 });
+    await rename(temporaryPath, path);
+  }
   private async readBindingState(): Promise<Binding[]> {
     return this.withFileLock(this.bindingStateLockName(), async () => {
       try {
@@ -176,7 +182,7 @@ export class RepositoryAuthentication implements vscode.Disposable {
       } catch (error) {
         if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
         const bindings = this.storedBindings();
-        await writeFile(this.bindingStatePath(), JSON.stringify(bindings), { mode: 0o600 });
+        await this.writeBindingSnapshot(bindings);
         return bindings;
       }
     });
@@ -186,9 +192,7 @@ export class RepositoryAuthentication implements vscode.Disposable {
       const current = await readFile(this.bindingStatePath(), 'utf8').then(value => JSON.parse(value) as Binding[]);
       const updated = current.filter(item => repositoryKey(item.repository) !== key);
       if (binding) updated.push(binding);
-      const temporaryPath = `${this.bindingStatePath()}.${randomUUID()}.tmp`;
-      await writeFile(temporaryPath, JSON.stringify(updated), { mode: 0o600 });
-      await rename(temporaryPath, this.bindingStatePath());
+      await this.writeBindingSnapshot(updated);
       await this.context.globalState.update(`${this.namespace}.bindings`, updated);
     });
   }
@@ -228,9 +232,15 @@ export class RepositoryAuthentication implements vscode.Disposable {
       else trust();
       const key = repositoryKey(binding.repository);
       const stored = await this.readBindingState();
+      if (selection) this.check(selection.generation, selection.signal);
       const replaced = stored.filter(item => repositoryKey(item.repository) === key);
       if (selection && binding.secret && !replaced.some(item => item.secret === binding.secret)) {
         throw new Error('Repository authentication changed. Retry the operation.');
+      }
+      if (selection && binding.secret) {
+        const token = await this.context.secrets.get(binding.secret);
+        this.check(selection.generation, selection.signal);
+        if (!token) throw new Error('Repository authentication changed. Retry the operation.');
       }
       if (selection && JSON.stringify(replaced.map(item => [item.account ?? null, item.secret ?? null])
         .sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b)))) !== selection.bindingSnapshot) {
