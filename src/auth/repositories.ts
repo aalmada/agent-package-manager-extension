@@ -161,5 +161,6 @@ export function repositoryForRequest(url: URL, hosts: readonly RepositoryHost[] 
 }
 
 export function repositoryKey(repository: Repository): string {
-  return `${repository.provider}:${repository.origin}/${repository.path}`;
+  const path = repository.provider === 'github' ? repository.path.toLowerCase() : repository.path;
+  return `${repository.provider}:${repository.origin}/${path}`;
 }

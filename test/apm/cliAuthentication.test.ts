@@ -16,7 +16,7 @@ function authentication(entries: readonly CliCredential[] = [], bindings = entri
   const calls: Repository[][] = [];
   const auth: CliAuthentication = {
     hosts: () => [{ origin: 'https://git.example.test', provider: 'gitlab' }, ...hosts],
-    knownRepositories: () => bindings,
+    knownRepositories: async () => bindings,
     credentials: async repositories => {
       calls.push([...repositories]);
       return entries.filter(entry => repositories.some(repository => repository.origin === entry.repository.origin &&

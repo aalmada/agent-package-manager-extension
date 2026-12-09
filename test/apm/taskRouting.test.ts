@@ -16,7 +16,7 @@ import { withCatalogInfo } from '../../src/apm/packageState';
 
 const bundle = buildSync({
   stdin: { contents: `${readFileSync('src/extension.ts', 'utf8')}\nexport { ApmExtension, ApmError };`, resolveDir: resolve('src'), loader: 'ts' },
-  bundle: true, write: false, platform: 'node', format: 'cjs', external: ['vscode']
+  bundle: true, write: false, platform: 'node', format: 'cjs', external: ['vscode', 'proper-lockfile']
 }).outputFiles[0].text;
 const nodeRequire = createRequire(resolve('test/apm/taskRouting.test.ts'));
 class ProcessExecution {

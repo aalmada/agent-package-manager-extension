@@ -27,6 +27,8 @@ When connecting an account or token, choose a repository from the list or **Ente
 
 Direct GitHub package paths use the credentials of their parent repository. A marketplace can reference plugins in other repositories that need a different account.
 
+GitHub owner and repository names are matched case-insensitively. A saved account or token also applies when marketplace URLs or dependency entries use different capitalization; you do not need to reconnect it.
+
 ## GitHub accounts
 
 The extension uses VS Code Accounts for GitHub. For each repository, it silently tests accounts you have already authorized, starting with the remembered selection, and looks up other accounts only when access is denied.
