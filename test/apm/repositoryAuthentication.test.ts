@@ -1,5 +1,6 @@
-import { test } from 'node:test';
+import { after, test } from 'node:test';
 import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
 import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { hostname, tmpdir } from 'node:os';
@@ -13,7 +14,7 @@ import type { Repository } from '../../src/auth/repositories';
 import type { Marketplace } from '../../src/apm/types';
 
 const source = buildSync({
-  entryPoints: ['src/authentication.ts'], bundle: true, write: false, platform: 'node', format: 'cjs', external: ['vscode']
+  entryPoints: ['src/authentication.ts'], bundle: true, write: false, platform: 'node', format: 'cjs', external: ['vscode', 'proper-lockfile']
 }).outputFiles[0].text;
 const nodeRequire = createRequire(resolve('test/apm/repositoryAuthentication.test.ts'));
 type Api = typeof import('../../src/authentication');
@@ -21,8 +22,27 @@ const repo = (name: string): Repository => ({ provider: 'github', origin: 'https
 const authNamespace = `apm.authentication.test-remote.${hostname()}`;
 const cliEnvironment: typeof buildCliEnvironment = (auth, args, cwd, home, signal, pass, version = async () => '0.39.2') =>
   buildCliEnvironment(auth, args, cwd, home, signal, pass, version);
+const harnessStorageDirectories = new Set<string>();
+after(async () => Promise.all([...harnessStorageDirectories].map(path => rm(path, { recursive: true, force: true }))));
 
-function harness() {
+type SharedStorage = {
+  values: Map<string, unknown>;
+  secrets: Map<string, string>;
+  globalStorageUri: { fsPath: string };
+  secretListeners: Set<(event: { key: string }) => void>;
+};
+
+function harness(shared?: SharedStorage) {
+  const storage = shared ?? (() => {
+    const globalStoragePath = join(tmpdir(), `apm-auth-${process.pid}-${randomUUID()}`);
+    harnessStorageDirectories.add(globalStoragePath);
+    return {
+      values: new Map<string, unknown>(),
+      secrets: new Map<string, string>(),
+      globalStorageUri: { fsPath: globalStoragePath },
+      secretListeners: new Set<(event: { key: string }) => void>()
+    };
+  })();
   const state = {
     trusted: true, enterprise: '', accounts: [{ id: 'one', label: 'One' }, { id: 'two', label: 'Two' }],
     tokens: new Map([['one', 'token-one'], ['two', 'token-two']]), providerError: undefined as Error | undefined,
@@ -33,16 +53,18 @@ function harness() {
   };
   const calls: { provider: string; options: { silent?: boolean; account?: { id: string }; createIfNone?: boolean } }[] = [];
   const requests: { url: string; headers: Headers; options: RequestInit }[] = [];
-  const values = new Map<string, unknown>();
-  const secrets = new Map<string, string>();
-  let secretListener: ((event: { key: string }) => void) | undefined;
+  const { values, secrets } = storage;
   const context = {
+    globalStorageUri: storage.globalStorageUri,
     globalState: { get: <T>(key: string, fallback: T) => values.get(key) ?? fallback, update: async (key: string, value: unknown) => { values.set(key, value); } },
     secrets: {
       get: async (key: string) => secrets.get(key),
-      store: async (key: string, value: string) => { secrets.set(key, value); secretListener?.({ key }); },
-      delete: async (key: string) => { secrets.delete(key); secretListener?.({ key }); },
-      onDidChange: (listener: typeof secretListener) => { secretListener = listener; return { dispose() { secretListener = undefined; } }; }
+      store: async (key: string, value: string) => { secrets.set(key, value); for (const listener of storage.secretListeners) listener({ key }); },
+      delete: async (key: string) => { secrets.delete(key); for (const listener of storage.secretListeners) listener({ key }); },
+      onDidChange: (listener: (event: { key: string }) => void) => {
+        storage.secretListeners.add(listener);
+        return { dispose() { storage.secretListeners.delete(listener); } };
+      }
     }
   };
   const module = { exports: {} };
@@ -89,7 +111,7 @@ function harness() {
   const api = module.exports as Api;
   const auth = new api.RepositoryAuthentication(context as unknown as ConstructorParameters<Api['RepositoryAuthentication']>[0],
     async () => ({ marketplaces: state.registered }));
-  return { api, auth, state, calls, requests, values, secrets, context };
+  return { api, auth, state, calls, requests, values, secrets, context, shared: storage };
 }
 
 function pauseSecretDelete(host: ReturnType<typeof harness>, secret: string) {
@@ -388,6 +410,58 @@ test('aborted cleanup commits its binding before a queued selection can delete i
   assert.deepEqual([...host.secrets.values()], ['token-a']);
   const [credential] = await host.auth.credentials([repository], new AbortController().signal);
   assert.equal(credential?.token, 'token-a');
+});
+
+test('binding mutations serialize across authentication instances sharing global storage', async () => {
+  const home = await mkdtemp(join(tmpdir(), 'apm-auth-shared-'));
+  const repository = repo('a');
+  const shared: SharedStorage = {
+    values: new Map(),
+    secrets: new Map(),
+    globalStorageUri: { fsPath: home },
+    secretListeners: new Set()
+  };
+  const first = harness(shared), second = harness(shared);
+  const firstSecret = `${authNamespace}.token.legacy-first`;
+  const secondSecret = `${authNamespace}.token.legacy-second`;
+  shared.values.set(`${authNamespace}.bindings`, [
+    { repository, secret: firstSecret },
+    { repository: { ...repository, path: 'ORG/A' }, secret: secondSecret }
+  ]);
+  shared.secrets.set(firstSecret, 'token-a');
+  shared.secrets.set(secondSecret, 'token-b');
+  first.state.respond = (_url, headers) => new Response('', {
+    status: headers.get('Authorization') === 'Bearer token-a' ? 200 : 404
+  });
+  second.state.respond = (_url, headers) => new Response('', {
+    status: headers.get('Authorization') === 'Bearer replacement-token' ? 200 : 404
+  });
+  const deletion = pauseSecretDelete(first, secondSecret);
+  const selection = first.auth.credentials([repository], new AbortController().signal).then(
+    value => ({ value }),
+    error => ({ error: error as Error })
+  );
+  try {
+    await deletion.deleting;
+    second.state.picks = ['Add repository token'];
+    second.state.inputs = ['replacement-token'];
+    const tokenStored = waitForSecretStore(second, 'replacement-token');
+    const reconnect = second.auth.manageMarketplace({ name: 'private', source: 'https://github.com/ORG/A' });
+    await tokenStored;
+    await new Promise<void>(resolve => setImmediate(resolve));
+    deletion.release();
+    await reconnect;
+    const selectionResult = await selection;
+
+    assert.ok('error' in selectionResult);
+    if ('error' in selectionResult) assert.match(selectionResult.error.message, /cancelled or changed/i);
+    assert.deepEqual([...shared.secrets.values()], ['replacement-token']);
+    const [credential] = await second.auth.credentials([repository], new AbortController().signal);
+    assert.equal(credential?.token, 'replacement-token');
+  } finally {
+    deletion.release();
+    await rm(home, { recursive: true, force: true });
+  }
 });
 
 for (const operation of ['save', 'disconnect', 'binding write'] as const) {

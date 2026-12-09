@@ -1,6 +1,9 @@
 import * as vscode from 'vscode';
 import { createHash, randomUUID } from 'node:crypto';
-import { hostname } from 'node:os';
+import { mkdir, open } from 'node:fs/promises';
+import { hostname, tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { lock as acquireFileLock } from 'proper-lockfile';
 import { Repository, RepositoryHost, repositoryForRequest, repositoryFromSource, repositoryHosts, repositoryKey, repositoryProbeUrl, sourceOrigin, validOrigin } from './auth/repositories';
 import { marketplaceRepository } from './apm/remoteMetadata';
 import type { Marketplace } from './apm/types';
@@ -11,7 +14,7 @@ export type { Repository, RepositoryHost } from './auth/repositories';
 export { repositoryForRequest, repositoryFromSource, repositoryProbeUrl } from './auth/repositories';
 
 const scopes = ['repo'];
-type Context = Pick<vscode.ExtensionContext, 'globalState' | 'secrets'>;
+type Context = Pick<vscode.ExtensionContext, 'globalState' | 'secrets' | 'globalStorageUri'>;
 type Binding = { repository: Repository; account?: string; secret?: string };
 export type RepositoryCredential = { repository: Repository; token: string; username: string; scheme: 'basic' | 'bearer' };
 type Candidate = RepositoryCredential & { account?: string; secret?: string };
@@ -147,6 +150,22 @@ export class RepositoryAuthentication implements vscode.Disposable {
   private async storeSecret(secret: string, token: string): Promise<void> {
     await this.changeSecret(secret, () => this.context.secrets.store(secret, token));
   }
+  private async withFileLock<T>(name: string, operation: () => Promise<T>): Promise<T> {
+    const directory = this.context.globalStorageUri.fsPath;
+    const lockPath = join(directory, name);
+    await mkdir(directory, { recursive: true });
+    const file = await open(lockPath, 'a');
+    await file.close();
+    const release = await acquireFileLock(lockPath, {
+      stale: 60_000,
+      update: 20_000,
+      retries: { retries: 120, factor: 1.2, minTimeout: 25, maxTimeout: 250 }
+    });
+    try {
+      return await operation();
+    }
+    finally { await release(); }
+  }
   private async withBindingMutation<T>(repository: Repository, operation: () => Promise<T>): Promise<T> {
     const key = repositoryKey(repository);
     const previous = this.bindingMutations.get(key) ?? Promise.resolve();
@@ -155,8 +174,10 @@ export class RepositoryAuthentication implements vscode.Disposable {
     const queued = previous.then(() => current);
     this.bindingMutations.set(key, queued);
     await previous;
-    try { return await operation(); }
-    finally {
+    try {
+      const lockKey = createHash('sha256').update(`${this.namespace}:${key}`).digest('hex');
+      return await this.withFileLock(`repository-authentication-${lockKey}`, operation);
+    } finally {
       release();
       if (this.bindingMutations.get(key) === queued) this.bindingMutations.delete(key);
     }
@@ -168,9 +189,11 @@ export class RepositoryAuthentication implements vscode.Disposable {
     try {
       // Once cleanup begins, finish reconciliation even if the caller is cancelled.
       for (const secret of discardedSecrets) await this.deleteSecret(secret);
-      const bindings = this.storedBindings().filter(item => repositoryKey(item.repository) !== key);
-      if (binding) bindings.push(binding);
-      await this.context.globalState.update(`${this.namespace}.bindings`, bindings);
+      await this.withFileLock('repository-authentication-bindings', async () => {
+        const bindings = this.storedBindings().filter(item => repositoryKey(item.repository) !== key);
+        if (binding) bindings.push(binding);
+        await this.context.globalState.update(`${this.namespace}.bindings`, bindings);
+      });
     } catch (error) {
       // A failed deletion or write may leave bindings pointing to deleted secrets.
       this.invalidate();
@@ -588,7 +611,8 @@ export class RepositoryAuthentication implements vscode.Disposable {
 export const githubFetch: typeof fetch = (input, init) => {
   const auth = new RepositoryAuthentication({
     globalState: { get: (_key: string, fallback?: unknown) => fallback, update: async () => {}, keys: () => [], setKeysForSync: () => {} } as vscode.Memento & { setKeysForSync(keys: readonly string[]): void },
-    secrets: { get: async () => undefined, store: async () => {}, delete: async () => {} } as unknown as vscode.SecretStorage
+    secrets: { get: async () => undefined, store: async () => {}, delete: async () => {} } as unknown as vscode.SecretStorage,
+    globalStorageUri: vscode.Uri.file(join(tmpdir(), 'apm-package-manager-auth'))
   });
   return auth.fetch(input, init).finally(() => auth.dispose());
 };

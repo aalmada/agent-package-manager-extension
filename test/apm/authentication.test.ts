@@ -7,7 +7,7 @@ import { buildSync } from 'esbuild';
 import { ApmClient } from '../../src/apm/client';
 
 const source = buildSync({
-  entryPoints: ['src/authentication.ts'], bundle: true, write: false, platform: 'node', format: 'cjs', external: ['vscode']
+  entryPoints: ['src/authentication.ts'], bundle: true, write: false, platform: 'node', format: 'cjs', external: ['vscode', 'proper-lockfile']
 }).outputFiles[0].text;
 const nodeRequire = createRequire(resolve('test/apm/authentication.test.ts'));
 type Api = typeof import('../../src/authentication');
@@ -21,6 +21,7 @@ function harness() {
     module, exports: module.exports, URL, Headers,
     require: (id: string) => id === 'vscode' ? {
       EventEmitter: class { event = () => ({ dispose() {} }); fire() {} dispose() {} },
+      Uri: { file: (fsPath: string) => ({ fsPath }) },
       workspace: { get isTrusted() { return state.trusted; } },
       authentication: {
         getSession: async (provider: string, scopes: string[], options: { silent?: boolean; createIfNone?: boolean }) => {

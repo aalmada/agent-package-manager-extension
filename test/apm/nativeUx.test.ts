@@ -16,7 +16,7 @@ import { yamlCompletion, yamlDefinition, yamlHover, yamlIssues } from '../../src
 
 const source = buildSync({
   stdin: { contents: "export * from './navigation'; export * from './manifestAssistance'; export * from './taskProvider';", resolveDir: resolve('src'), loader: 'ts' },
-  bundle: true, write: false, platform: 'node', format: 'cjs', external: ['vscode']
+  bundle: true, write: false, platform: 'node', format: 'cjs', external: ['vscode', 'proper-lockfile']
 }).outputFiles[0].text;
 const nodeRequire = createRequire(resolve('test/apm/nativeUx.test.ts'));
 class Uri {
