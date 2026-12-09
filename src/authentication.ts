@@ -161,6 +161,22 @@ export class RepositoryAuthentication implements vscode.Disposable {
       if (this.bindingMutations.get(key) === queued) this.bindingMutations.delete(key);
     }
   }
+  private async replaceBindings(key: string, replaced: readonly Binding[], binding?: Binding): Promise<void> {
+    const discardedSecrets = new Set(replaced
+      .map(item => item.secret)
+      .filter((secret): secret is string => !!secret && secret !== binding?.secret));
+    try {
+      // Once cleanup begins, finish reconciliation even if the caller is cancelled.
+      for (const secret of discardedSecrets) await this.deleteSecret(secret);
+      const bindings = this.storedBindings().filter(item => repositoryKey(item.repository) !== key);
+      if (binding) bindings.push(binding);
+      await this.context.globalState.update(`${this.namespace}.bindings`, bindings);
+    } catch (error) {
+      // A failed deletion or write may leave bindings pointing to deleted secrets.
+      this.invalidate();
+      throw error;
+    }
+  }
   private async save(binding: Binding, selection?: { generation: number; signal?: AbortSignal; bindingSnapshot: string }): Promise<void> {
     await this.withBindingMutation(binding.repository, async () => {
       if (selection) this.check(selection.generation, selection.signal);
@@ -176,14 +192,7 @@ export class RepositoryAuthentication implements vscode.Disposable {
         if (alreadySelected) return;
         throw new Error('Repository authentication changed. Retry the operation.');
       }
-      const discardedSecrets = new Set(replaced
-        .map(item => item.secret)
-        .filter((secret): secret is string => !!secret && secret !== binding.secret));
-      for (const secret of discardedSecrets) await this.deleteSecret(secret);
-      if (!selection) trust();
-      // Automatic cleanup must finish reconciling bindings even if the caller is cancelled.
-      const bindings = this.storedBindings().filter(item => repositoryKey(item.repository) !== key);
-      await this.context.globalState.update(`${this.namespace}.bindings`, [...bindings, binding]);
+      await this.replaceBindings(key, replaced, binding);
       if (selection) this.check(selection.generation, selection.signal);
       else this.invalidate();
     });
@@ -519,12 +528,11 @@ export class RepositoryAuthentication implements vscode.Disposable {
   private async disconnect(repository: Repository): Promise<void> {
     trust();
     await this.withBindingMutation(repository, async () => {
+      trust();
       const key = repositoryKey(repository);
       const removed = this.storedBindings().filter(item => repositoryKey(item.repository) === key);
       if (!removed.length) return;
-      for (const secret of new Set(removed.map(item => item.secret).filter((value): value is string => !!value))) await this.deleteSecret(secret);
-      await this.context.globalState.update(`${this.namespace}.bindings`,
-        this.storedBindings().filter(item => repositoryKey(item.repository) !== key));
+      await this.replaceBindings(key, removed);
       this.invalidate();
     });
   }
@@ -556,7 +564,17 @@ export class RepositoryAuthentication implements vscode.Disposable {
     if (!await this.probe(repository, candidate, generation)) throw new Error('This token cannot access the selected repository.');
     const secret = `${this.namespace}.token.${randomUUID()}`;
     await this.storeSecret(secret, token);
-    await this.save({ repository, secret });
+    try { await this.save({ repository, secret }); }
+    catch (error) {
+      if (!this.storedBindings().some(binding => binding.secret === secret)) {
+        try { await this.deleteSecret(secret); }
+        catch (cleanupError) {
+          throw new AggregateError([error, cleanupError],
+            'Saving repository authentication failed, and the unsaved token could not be removed.', { cause: cleanupError });
+        }
+      }
+      throw error;
+    }
     await this.saved();
   }
 

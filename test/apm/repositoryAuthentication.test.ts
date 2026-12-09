@@ -390,6 +390,70 @@ test('aborted cleanup commits its binding before a queued selection can delete i
   assert.equal(credential?.token, 'token-a');
 });
 
+for (const operation of ['save', 'disconnect', 'binding write'] as const) {
+  test(`${operation} failure invalidates a lookup that already read a discarded token`, async () => {
+    const host = harness();
+    const repository = repo('a');
+    const bindingsKey = `${authNamespace}.bindings`;
+    const [staleSecret, survivingSecret] = ['stale', 'surviving'].map(name => `${authNamespace}.token.${name}`);
+    host.values.set(bindingsKey, [
+      { repository, secret: staleSecret },
+      { repository: { ...repository, path: 'ORG/A' }, secret: survivingSecret }
+    ]);
+    host.secrets.set(staleSecret, 'stale-token');
+    host.secrets.set(survivingSecret, 'surviving-token');
+    let startProbe!: () => void, finishProbe!: (response: Response) => void;
+    const probeStarted = new Promise<void>(resolve => { startProbe = resolve; });
+    const probe = new Promise<Response>(resolve => { finishProbe = resolve; });
+    host.state.respond = (_url, headers) => {
+      if (headers.get('Authorization') === 'Bearer stale-token') {
+        startProbe();
+        return probe;
+      }
+      return new Response('', { status: headers.has('Authorization') ? 200 : 404 });
+    };
+    const lookup = host.auth.credentials([repository]);
+    await probeStarted;
+
+    const deleteSecret = host.context.secrets.delete;
+    const updateState = host.context.globalState.update;
+    const failure = new Error('Storage unavailable');
+    let startFailure!: () => void, finishFailure!: () => void;
+    const failureStarted = new Promise<void>(resolve => { startFailure = resolve; });
+    const failMutation = new Promise<void>(resolve => { finishFailure = resolve; });
+    const rejectMutation = async () => {
+      startFailure();
+      await failMutation;
+      throw failure;
+    };
+    host.context.secrets.delete = async key => {
+      if (operation !== 'binding write' && key === survivingSecret) await rejectMutation();
+      await deleteSecret(key);
+    };
+    host.context.globalState.update = async (key, value) => {
+      if (operation === 'binding write' && key === bindingsKey) await rejectMutation();
+      await updateState(key, value);
+    };
+    host.state.picks = [operation === 'disconnect' ? 'Remove saved authentication' : 'Add repository token'];
+    host.state.inputs = ['replacement-token'];
+    const mutation = assert.rejects(host.auth.manageMarketplace({ name: 'private', source: 'https://github.com/ORG/A' }), failure);
+    await failureStarted;
+    finishProbe(new Response('', { status: 200 }));
+    await new Promise<void>(resolve => setImmediate(resolve));
+    host.context.secrets.delete = deleteSecret;
+    host.context.globalState.update = updateState;
+    finishFailure();
+    await Promise.all([mutation, assert.rejects(lookup, /authentication cancelled or changed/i)]);
+
+    assert.equal(host.secrets.has(staleSecret), false);
+    assert.deepEqual([...host.secrets.values()], operation === 'binding write' ? [] : ['surviving-token']);
+    if (operation !== 'binding write') {
+      const [credential] = await host.auth.credentials([repository]);
+      assert.equal(credential?.token, 'surviving-token');
+    }
+  });
+}
+
 test('automatic account fallback reconciles namespaced legacy tokens without invalidating selection', async () => {
   const host = harness();
   const repository = repo('a');
