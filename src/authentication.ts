@@ -217,11 +217,10 @@ export class RepositoryAuthentication implements vscode.Disposable {
       .map(item => item.secret)
       .filter((secret): secret is string => !!secret && secret !== binding?.secret));
     try {
+      await this.writeBindingState(key, binding);
       // Once cleanup begins, finish reconciliation even if the caller is cancelled.
       for (const secret of discardedSecrets) await this.deleteSecret(secret);
-      await this.writeBindingState(key, binding);
     } catch (error) {
-      // A failed deletion or write may leave bindings pointing to deleted secrets.
       this.invalidate();
       throw error;
     }
@@ -246,8 +245,7 @@ export class RepositoryAuthentication implements vscode.Disposable {
         .sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b)))) !== selection.bindingSnapshot) {
         const alreadySelected = replaced.length === 1 &&
           replaced[0].account === binding.account && replaced[0].secret === binding.secret;
-        if (alreadySelected) return;
-        throw new Error('Repository authentication changed. Retry the operation.');
+        if (!alreadySelected) throw new Error('Repository authentication changed. Retry the operation.');
       }
       await this.replaceBindings(key, replaced, binding);
       if (selection) this.check(selection.generation, selection.signal);

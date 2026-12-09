@@ -37,6 +37,7 @@ type SharedStorage = {
   pendingSecretEvents?: { key: string }[];
   delaySecretNotifications?: boolean;
   failInitialSnapshotWrite?: boolean;
+  failSnapshotRename?: boolean;
   remoteName?: string;
 };
 
@@ -119,16 +120,23 @@ function harness(shared?: SharedStorage) {
       }
     } : id === 'node:fs/promises' ? (() => {
       const fs = nodeRequire(id) as typeof import('node:fs/promises');
+      const target = join(storage.globalStorageUri.fsPath, bindingStateFile(authNamespaceFor(storage.remoteName ?? 'test-remote')));
       return {
         ...fs,
         writeFile: async (path: string, data: string | Uint8Array, options?: { mode?: number }) => {
-          const target = join(storage.globalStorageUri.fsPath, bindingStateFile(authNamespaceFor(storage.remoteName ?? 'test-remote')));
           if (storage.failInitialSnapshotWrite && path.startsWith(`${target}.`) && path.endsWith('.tmp')) {
             storage.failInitialSnapshotWrite = false;
             await fs.writeFile(path, '{"partial":', options);
             throw new Error('Injected initial snapshot write failure');
           }
           return fs.writeFile(path, data, options);
+        },
+        rename: async (source: string, destination: string) => {
+          if (storage.failSnapshotRename && destination === target) {
+            storage.failSnapshotRename = false;
+            throw new Error('Injected snapshot rename failure');
+          }
+          return fs.rename(source, destination);
         }
       } as typeof import('node:fs/promises');
     })() : nodeRequire(id),
@@ -399,8 +407,7 @@ test('aborted cleanup commits its binding before a queued selection can delete i
   host.secrets.set(firstSecret, 'token-a');
   host.secrets.set(secondSecret, 'token-b');
   const deletion = pauseSecretDelete(host, secondSecret);
-  let tokenARequests = 0, tokenBProbe!: () => void;
-  const tokenBProbeStarted = new Promise<void>(resolve => { tokenBProbe = resolve; });
+  let tokenARequests = 0, tokenBRequests = 0;
   host.state.respond = (_url, headers) => {
     const authorization = headers.get('Authorization');
     if (authorization === 'Bearer token-a') {
@@ -408,7 +415,7 @@ test('aborted cleanup commits its binding before a queued selection can delete i
       return new Response('', { status: tokenARequests === 2 ? 404 : 200 });
     }
     if (authorization === 'Bearer token-b') {
-      tokenBProbe();
+      tokenBRequests++;
       return new Response('', { status: 200 });
     }
     return new Response('', { status: 404 });
@@ -424,20 +431,19 @@ test('aborted cleanup commits its binding before a queued selection can delete i
     value => ({ value }),
     error => ({ error: error as Error })
   );
-  try {
-    await tokenBProbeStarted;
-    await new Promise<void>(resolve => setImmediate(resolve));
-    controller.abort();
-  } finally {
-    deletion.release();
-  }
-  const [firstResult, secondResult] = await Promise.all([firstSelection, secondSelection]);
+  const secondResult = await secondSelection;
+  assert.ok('error' in secondResult);
+  assert.equal(tokenBRequests, 0);
+  controller.abort();
+  deletion.release();
+  const firstResult = await firstSelection;
 
   assert.ok('error' in firstResult);
   if ('error' in firstResult) assert.match(firstResult.error.message, /cancelled or changed/i);
-  assert.ok('error' in secondResult);
-  if ('error' in secondResult) assert.match(secondResult.error.message, /authentication changed/i);
   assert.deepEqual([...host.secrets.values()], ['token-a']);
+  host.state.respond = (_url, headers) => new Response('', {
+    status: headers.get('Authorization') === 'Bearer token-a' ? 200 : 404
+  });
   const [credential] = await host.auth.credentials([repository], new AbortController().signal);
   assert.equal(credential?.token, 'token-a');
 });
@@ -529,6 +535,46 @@ test('binding writes merge authoritative state when extension windows have stale
   } finally { await rm(home, { recursive: true, force: true }); }
 });
 
+test('automatic selection refreshes stale Memento after an identical cross-window save', async () => {
+  const home = await mkdtemp(join(tmpdir(), 'apm-auth-identical-selection-'));
+  try {
+    const shared: SharedStorage = {
+      initialValues: new Map(),
+      secrets: new Map(),
+      globalStorageUri: { fsPath: home },
+      secretListeners: new Set()
+    };
+    const first = harness(shared), second = harness(shared);
+    const repositoryA = repo('a');
+    let pauseProbe!: () => void, releaseProbe!: () => void;
+    const probeStarted = new Promise<void>(resolve => { pauseProbe = resolve; });
+    const probeGate = new Promise<void>(resolve => { releaseProbe = resolve; });
+    first.state.respond = async (_url, headers) => {
+      if (headers.get('Authorization') === 'Bearer token-one') {
+        pauseProbe();
+        await probeGate;
+        return new Response('', { status: 200 });
+      }
+      return new Response('', { status: 404 });
+    };
+    second.state.respond = (_url, headers) => new Response('', {
+      status: headers.get('Authorization') === 'Bearer token-one' ? 200 : 404
+    });
+    second.state.picks = ['Connect GitHub account', 'Connect GitHub account'];
+
+    const selection = first.auth.credentials([repositoryA]);
+    await probeStarted;
+    try {
+      await second.auth.manageMarketplace({ name: 'first', source: 'https://github.com/org/a' });
+      await second.auth.manageMarketplace({ name: 'second', source: 'https://github.com/org/b' });
+    } finally { releaseProbe(); }
+    const [credential] = await selection;
+
+    assert.equal(credential?.token, 'token-one');
+    assert.equal(first.auth.knownRepositories().map(repository => repository.path).sort().join(','), 'org/a,org/b');
+  } finally { await rm(home, { recursive: true, force: true }); }
+});
+
 test('binding snapshots isolate host namespaces in shared extension storage', async () => {
   const home = await mkdtemp(join(tmpdir(), 'apm-auth-namespace-'));
   try {
@@ -613,6 +659,9 @@ test('cancellation while waiting for binding state does not start cleanup', asyn
 
 test('partial cleanup failure rejects a queued cross-window selection with delayed secret events', async () => {
   const home = await mkdtemp(join(tmpdir(), 'apm-auth-delayed-events-'));
+  let releaseDelete!: () => void, releaseSelectedProbe!: () => void;
+  const deletionGate = new Promise<void>(resolve => { releaseDelete = resolve; });
+  const selectedProbeGate = new Promise<void>(resolve => { releaseSelectedProbe = resolve; });
   try {
     const repository = repo('a');
     const secrets = ['legacy-first', 'legacy-selected', 'legacy-last'].map(name => `${authNamespace}.token.${name}`);
@@ -631,14 +680,10 @@ test('partial cleanup failure rejects a queued cross-window selection with delay
     first.state.respond = (_url, headers) => new Response('', {
       status: headers.get('Authorization') === 'Bearer replacement-token' ? 200 : 404
     });
-    second.state.respond = (_url, headers) => new Response('', {
-      status: headers.get('Authorization') === 'Bearer selected-token' ? 200 : 404
-    });
 
-    let pauseDelete!: () => void, releaseDelete!: () => void, selectedProbe!: () => void;
+    let pauseDelete!: () => void, pauseSelectedProbe!: () => void;
     const deleteStarted = new Promise<void>(resolve => { pauseDelete = resolve; });
-    const deletionGate = new Promise<void>(resolve => { releaseDelete = resolve; });
-    const selectedProbeStarted = new Promise<void>(resolve => { selectedProbe = resolve; });
+    const selectedProbeStarted = new Promise<void>(resolve => { pauseSelectedProbe = resolve; });
     const deleteSecret = first.context.secrets.delete;
     first.context.secrets.delete = async key => {
       if (key === secrets[1]) {
@@ -648,20 +693,24 @@ test('partial cleanup failure rejects a queued cross-window selection with delay
       if (key === secrets[2]) throw new Error('Storage unavailable');
       await deleteSecret(key);
     };
-    const mutation = first.auth.manageMarketplace({ name: 'private', source: 'https://github.com/ORG/A' }).then(
-      () => ({ value: true }),
-      error => ({ error: error as Error })
-    );
-    await deleteStarted;
     second.state.respond = (_url, headers) => {
-      if (headers.get('Authorization') === 'Bearer selected-token') selectedProbe();
-      return new Response('', { status: headers.get('Authorization') === 'Bearer selected-token' ? 200 : 404 });
+      if (headers.get('Authorization') === 'Bearer selected-token') {
+        pauseSelectedProbe();
+        return selectedProbeGate.then(() => new Response('', { status: 200 }));
+      }
+      return new Response('', { status: 404 });
     };
     const selection = second.auth.credentials([repository], new AbortController().signal).then(
       value => ({ value }),
       error => ({ error: error as Error })
     );
     await selectedProbeStarted;
+    const mutation = first.auth.manageMarketplace({ name: 'private', source: 'https://github.com/ORG/A' }).then(
+      () => ({ value: true }),
+      error => ({ error: error as Error })
+    );
+    await deleteStarted;
+    releaseSelectedProbe();
     await new Promise<void>(resolve => setImmediate(resolve));
     releaseDelete();
     const mutationResult = await mutation;
@@ -670,15 +719,20 @@ test('partial cleanup failure rejects a queued cross-window selection with delay
     assert.ok('error' in mutationResult);
     assert.ok('error' in selectionResult);
     if ('error' in selectionResult) assert.match(selectionResult.error.message, /authentication changed/i);
-    assert.deepEqual([...shared.secrets.values()], ['remaining-token']);
+    assert.deepEqual([...shared.secrets.values()].sort(), ['remaining-token', 'replacement-token']);
     const persisted = JSON.parse(await readFile(join(home, bindingStateFile(authNamespace)), 'utf8')) as {
       secret?: string;
     }[];
-    assert.deepEqual(persisted.map(binding => binding.secret), secrets);
+    assert.equal(persisted.length, 1);
+    assert.equal(persisted[0]?.secret && shared.secrets.get(persisted[0].secret), 'replacement-token');
     for (const event of shared.pendingSecretEvents ?? []) {
       for (const listener of shared.secretListeners) listener(event);
     }
-  } finally { await rm(home, { recursive: true, force: true }); }
+  } finally {
+    releaseDelete();
+    releaseSelectedProbe();
+    await rm(home, { recursive: true, force: true });
+  }
 });
 
 test('failed initial binding snapshot write leaves the target intact for retry', async () => {
@@ -698,6 +752,42 @@ test('failed initial binding snapshot write leaves the target intact for retry',
     assert.equal((await host.auth.credentials([repo('a')])).length, 0);
     assert.deepEqual(JSON.parse(await readFile(path, 'utf8')), []);
   } finally { await rm(storagePath, { recursive: true, force: true }); }
+});
+
+test('snapshot rename failure preserves the old token while rejecting a replacement', async () => {
+  const home = await mkdtemp(join(tmpdir(), 'apm-auth-precommit-failure-'));
+  try {
+    const repository = repo('a');
+    const secret = `${authNamespace}.token.legacy`;
+    const binding = { repository, secret };
+    const shared: SharedStorage = {
+      initialValues: new Map([[`${authNamespace}.bindings`, [binding]]]),
+      secrets: new Map([[secret, 'old-token']]),
+      globalStorageUri: { fsPath: home },
+      secretListeners: new Set(),
+      failSnapshotRename: true
+    };
+    await writeFile(join(home, bindingStateFile(authNamespace)), JSON.stringify([binding]));
+    const host = harness(shared);
+    host.state.picks = ['Add repository token'];
+    host.state.inputs = ['replacement-token'];
+    host.state.respond = (_url, headers) => new Response('', {
+      status: headers.get('Authorization') === 'Bearer replacement-token' ? 200 : 404
+    });
+
+    await assert.rejects(
+      host.auth.manageMarketplace({ name: 'private', source: 'https://github.com/ORG/A' }),
+      /Injected snapshot rename failure/
+    );
+
+    assert.deepEqual([...shared.secrets.values()], ['old-token']);
+    assert.deepEqual(JSON.parse(await readFile(join(home, bindingStateFile(authNamespace)), 'utf8')), [binding]);
+    host.state.respond = (_url, headers) => new Response('', {
+      status: headers.get('Authorization') === 'Bearer old-token' ? 200 : 404
+    });
+    const [credential] = await host.auth.credentials([repository]);
+    assert.equal(credential?.token, 'old-token');
+  } finally { await rm(home, { recursive: true, force: true }); }
 });
 
 for (const operation of ['save', 'disconnect', 'binding write'] as const) {
@@ -755,17 +845,21 @@ for (const operation of ['save', 'disconnect', 'binding write'] as const) {
     finishFailure();
     await Promise.all([mutation, assert.rejects(lookup, /authentication cancelled or changed/i)]);
 
-    assert.equal(host.secrets.has(staleSecret), false);
-    assert.deepEqual([...host.secrets.values()], operation === 'binding write' ? ['replacement-token'] : ['surviving-token']);
+    assert.equal(host.secrets.has(staleSecret), operation === 'binding write');
+    const expectedSecrets = operation === 'binding write' ? ['replacement-token', 'stale-token', 'surviving-token'] :
+      operation === 'save' ? ['replacement-token', 'surviving-token'] : ['surviving-token'];
+    assert.deepEqual([...host.secrets.values()].sort(), expectedSecrets);
     if (operation === 'binding write') {
       const persisted = JSON.parse(await readFile(join(host.shared.globalStorageUri.fsPath, bindingStateFile(authNamespace)), 'utf8')) as {
         secret?: string;
       }[];
       const [binding] = persisted;
       assert.equal(binding?.secret && host.secrets.get(binding.secret), 'replacement-token');
+    } else if (operation === 'disconnect') {
+      assert.equal(host.auth.knownRepositories().length, 0);
     } else {
       const [credential] = await host.auth.credentials([repository]);
-      assert.equal(credential?.token, 'surviving-token');
+      assert.equal(credential?.token, 'replacement-token');
     }
   });
 }
@@ -890,10 +984,11 @@ test('reconnect invalidates queued selections before releasing its mutation lock
   const reconnect = host.auth.manageMarketplace({ name: 'private', source: 'https://github.com/ORG/A' });
   await deletion.deleting;
 
-  let probeOldToken!: () => void;
-  const oldProbeSeen = new Promise<void>(resolve => { probeOldToken = resolve; });
+  let probeReplacementToken!: () => void, oldTokenProbes = 0;
+  const replacementProbeSeen = new Promise<void>(resolve => { probeReplacementToken = resolve; });
   host.state.respond = (_url, headers) => {
-    if (headers.get('Authorization') === 'Bearer old-token') probeOldToken();
+    if (headers.get('Authorization') === 'Bearer old-token') oldTokenProbes++;
+    if (headers.get('Authorization') === 'Bearer replacement-token') probeReplacementToken();
     return new Response('', {
       status: ['Bearer old-token', 'Bearer replacement-token'].includes(headers.get('Authorization') ?? '') ? 200 : 404
     });
@@ -902,7 +997,7 @@ test('reconnect invalidates queued selections before releasing its mutation lock
     value => ({ value }),
     error => ({ error: error as Error })
   );
-  await oldProbeSeen;
+  await replacementProbeSeen;
   await new Promise<void>(resolve => setImmediate(resolve));
   deletion.release();
   await reconnect;
@@ -911,6 +1006,7 @@ test('reconnect invalidates queued selections before releasing its mutation lock
   if ('error' in selectionResult) {
     assert.match(selectionResult.error.message, /authentication cancelled or changed/i);
   }
+  assert.equal(oldTokenProbes, 0);
   assert.deepEqual([...host.secrets.values()], ['replacement-token']);
   assert.equal((await host.auth.marketplaceAuthentication({ name: 'private', source: 'https://github.com/ORG/A' }))?.status, 'token');
 });
