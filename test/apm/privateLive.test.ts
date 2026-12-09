@@ -22,7 +22,7 @@ test('real private direct package install rejects expired credentials and recove
   let currentToken = 'expired-test-token';
   const auth: CliAuthentication = {
     hosts: () => [],
-    knownRepositories: () => [repository],
+    knownRepositories: async () => [repository],
     credentials: async repositories => {
       assert.equal(repositories.length, 1);
       const response = await fetch(repositoryProbeUrl(repository), {

@@ -121,11 +121,13 @@ export class RepositoryAuthentication implements vscode.Disposable {
     return repositoryHosts(this.context.globalState.get<RepositoryHost[]>(`${this.namespace}.hosts`, []));
   }
   private storedBindings(): Binding[] { return this.context.globalState.get<Binding[]>(`${this.namespace}.bindings`, []); }
-  private bindings(): Binding[] {
-    return this.storedBindings().filter(binding =>
+  private async bindings(): Promise<Binding[]> {
+    return (await this.readBindingState()).filter(binding =>
       repositoryFromSource(`${binding.repository.origin}/${binding.repository.path}`, this.hosts())?.provider === binding.repository.provider);
   }
-  knownRepositories(): readonly Repository[] { return this.bindings().map(binding => ({ ...binding.repository })); }
+  async knownRepositories(): Promise<readonly Repository[]> {
+    return (await this.bindings()).map(binding => ({ ...binding.repository }));
+  }
   private check(generation: number, signal?: AbortSignal): void {
     trust();
     if (signal?.aborted || this.disposed || generation !== this.revision) throw new Error('Repository authentication cancelled or changed. Retry the operation.');
@@ -312,7 +314,8 @@ export class RepositoryAuthentication implements vscode.Disposable {
     if (!parsed || repositoryKey(parsed) !== repositoryKey(repository)) throw new Error('Repository authentication requires an approved repository host and path.');
   }
   /** Yields candidates lazily so selection stops looking up sessions once one has access. */
-  private async *candidates(repository: Repository, generation: number, signal?: AbortSignal, storedBindings = this.bindings()): AsyncGenerator<Candidate> {
+  private async *candidates(repository: Repository, generation: number, signal: AbortSignal | undefined,
+    storedBindings: Binding[]): AsyncGenerator<Candidate> {
     const bindings = storedBindings.filter(item => repositoryKey(item.repository) === repositoryKey(repository));
     for (const secret of new Set(bindings.map(binding => binding.secret).filter((value): value is string => !!value))) {
       const token = await this.context.secrets.get(secret);
@@ -451,7 +454,7 @@ export class RepositoryAuthentication implements vscode.Disposable {
     const headers = new Headers(init?.headers ?? (typeof input === 'object' && 'headers' in input ? input.headers : undefined));
     headers.delete('Authorization'); headers.delete('Cookie'); headers.delete('Proxy-Authorization'); headers.delete('PRIVATE-TOKEN');
     const options = { ...init, headers, redirect: 'error' as const, credentials: 'omit' as const, signal };
-    const bound = this.bindings().some(binding => repositoryKey(binding.repository) === repositoryKey(repository));
+    const bound = (await this.bindings()).some(binding => repositoryKey(binding.repository) === repositoryKey(repository));
     let candidate = bound ? await this.select(repository, generation, signal, { reuseAccess: true }) : undefined;
     const authorize = (selection: Candidate) => {
       for (const [name, value] of Object.entries(this.authenticationHeaders(selection))) headers.set(name, value);
@@ -491,7 +494,7 @@ export class RepositoryAuthentication implements vscode.Disposable {
       const key = repositoryKey(repository);
       repositories.set(key, repository);
     };
-    for (const repository of this.knownRepositories()) add(repository);
+    for (const repository of await this.knownRepositories()) add(repository);
     if (dependencyRoot) for (const repository of await dependencyRepositories(dependencyRoot, hosts)) add(repository);
     trust();
     for (const marketplace of sources.marketplaces) {
@@ -526,7 +529,7 @@ export class RepositoryAuthentication implements vscode.Disposable {
     }
     if (action === 'Manage approved hosts') { await this.manageHosts(); return; }
     if (action === 'Remove repository authentication') {
-      const binding = await vscode.window.showQuickPick(this.bindings().map(item => ({ label: `${item.repository.origin}/${item.repository.path}`, binding: item })),
+      const binding = await vscode.window.showQuickPick((await this.bindings()).map(item => ({ label: `${item.repository.origin}/${item.repository.path}`, binding: item })),
         { title: 'Disconnect repository (does not sign out of VS Code Accounts)' });
       if (binding) await this.disconnect(binding.binding.repository);
       return;
@@ -549,7 +552,7 @@ export class RepositoryAuthentication implements vscode.Disposable {
     const label = `${repository.origin}/${repository.path}`, github = !!githubAccountProvider(repository);
     const checked = this.marketplaceChecks.get(repositoryKey(repository));
     const common = { repository: label, provider: repository.provider, ...(checked ? { checked } : {}) };
-    const binding = this.bindings().find(item => repositoryKey(item.repository) === repositoryKey(repository));
+    const binding = (await this.bindings()).find(item => repositoryKey(item.repository) === repositoryKey(repository));
     if (binding?.secret) return { status: 'token', ...common, github };
     const provider = githubAccountProvider(repository);
     if (!binding?.account || !provider) return { status: 'none', ...common, github };

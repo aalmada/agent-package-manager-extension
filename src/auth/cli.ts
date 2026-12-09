@@ -17,7 +17,7 @@ export interface CliCredential {
 
 export interface CliAuthentication {
   hosts(): readonly RepositoryHost[];
-  knownRepositories(): readonly Repository[];
+  knownRepositories(): Promise<readonly Repository[]>;
   credentials(repositories: readonly Repository[], signal?: AbortSignal, pass?: AccessPass): Promise<readonly CliCredential[]>;
 }
 
@@ -115,7 +115,8 @@ export async function cliEnvironment(authentication: CliAuthentication, args: re
   // Scoped marketplace operations have one concrete source. A resolver operation
   // can discover new repositories that the current CLI cannot credential-scope.
   if (args[0] !== 'marketplace') {
-    const bindings = authentication.knownRepositories();
+    const bindings = await authentication.knownRepositories();
+    signal?.throwIfAborted();
     const outside = bindings.filter(repository => !repositories.has(repositoryKey(repository)));
     if (outside.length) throw new Error(`${compatibilityError} Saved bindings outside this operation: ${describe(outside)}.`);
     const unsupported = selected.filter(credential => credential.repository.provider !== 'github' || credential.repository.origin !== 'https://github.com');

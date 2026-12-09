@@ -44,6 +44,7 @@ type SharedStorage = {
   delaySecretNotifications?: boolean;
   failInitialSnapshotWrite?: boolean;
   failSnapshotRename?: boolean;
+  failMementoUpdate?: boolean;
   remoteName?: string;
 };
 
@@ -79,7 +80,16 @@ function harness(shared?: SharedStorage) {
   };
   const context = {
     globalStorageUri: storage.globalStorageUri,
-    globalState: { get: <T>(key: string, fallback: T) => values.get(key) ?? fallback, update: async (key: string, value: unknown) => { values.set(key, value); } },
+    globalState: {
+      get: <T>(key: string, fallback: T) => values.get(key) ?? fallback,
+      update: async (key: string, value: unknown) => {
+        if (storage.failMementoUpdate) {
+          storage.failMementoUpdate = false;
+          throw new Error('Injected Memento update failure');
+        }
+        values.set(key, value);
+      }
+    },
     secrets: {
       get: async (key: string) => secrets.get(key),
       store: async (key: string, value: string) => { secrets.set(key, value); fireSecretChange(key); },
@@ -221,7 +231,7 @@ for (const kind of ['account', 'token'] as const) {
       ]) {
         assert.deepEqual(await cliEnvironment(host.auth, args, home, home),
           { APM_STRICT_HOST_CREDENTIALS: '1', GITHUB_APM_PAT: 'token-one' });
-        assert.equal(host.auth.knownRepositories().length, 1);
+        assert.equal((await host.auth.knownRepositories()).length, 1);
       }
       assert.equal((await host.auth.marketplaceAuthentication(marketplace))?.status, kind);
       const start = host.requests.length;
@@ -229,7 +239,7 @@ for (const kind of ['account', 'token'] as const) {
       assert.ok(host.requests.slice(start).every(request => request.headers.get('Authorization') === 'Bearer token-one'));
       host.state.picks = ['Remove saved authentication'];
       await host.auth.manageMarketplace(marketplace);
-      assert.equal(host.auth.knownRepositories().length, 0);
+      assert.equal((await host.auth.knownRepositories()).length, 0);
       assert.equal(host.secrets.size, 0);
     });
   });
@@ -255,7 +265,7 @@ test('saving and disconnecting reconciles legacy case-variant token bindings', a
   const marketplace = { name: 'private', source: 'https://github.com/Org/A' };
   await host.auth.manageMarketplace(marketplace);
 
-  assert.equal(host.auth.knownRepositories().length, 1);
+  assert.equal((await host.auth.knownRepositories()).length, 1);
   assert.deepEqual([...host.secrets.values()], ['selected-token']);
   const start = host.requests.length;
   await host.auth.fetch('https://api.github.com/repos/Org/A/contents/README.md');
@@ -263,7 +273,7 @@ test('saving and disconnecting reconciles legacy case-variant token bindings', a
 
   host.state.picks = ['Remove saved authentication'];
   await host.auth.manageMarketplace(marketplace);
-  assert.equal(host.auth.knownRepositories().length, 0);
+  assert.equal((await host.auth.knownRepositories()).length, 0);
   assert.equal(host.secrets.size, 0);
 });
 
@@ -282,7 +292,7 @@ test('disconnecting legacy case-variant bindings deletes every associated token'
 
   await host.auth.manageMarketplace({ name: 'private', source: 'https://github.com/Org/A' });
 
-  assert.equal(host.auth.knownRepositories().length, 0);
+  assert.equal((await host.auth.knownRepositories()).length, 0);
   assert.equal(host.secrets.size, 0);
 });
 
@@ -308,7 +318,7 @@ test('automatic selection tries every legacy case-variant token before reconcili
   assert.equal(credential?.token, 'valid-token');
   assert.equal(host.auth.generation, generation);
   assert.deepEqual([...host.secrets.values()], ['valid-token']);
-  assert.equal(host.auth.knownRepositories().length, 1);
+  assert.equal((await host.auth.knownRepositories()).length, 1);
   assert.deepEqual(host.requests.map(request => request.headers.get('Authorization')), [
     'Bearer expired-token', 'Bearer valid-token'
   ]);
@@ -538,6 +548,70 @@ test('binding writes merge authoritative state when extension windows have stale
   } finally { await rm(home, { recursive: true, force: true }); }
 });
 
+test('resolver credential guard reads bindings saved by another window', async () => {
+  const home = await mkdtemp(join(tmpdir(), 'apm-auth-cross-window-guard-'));
+  try {
+    const shared: SharedStorage = {
+      initialValues: new Map(),
+      secrets: new Map(),
+      globalStorageUri: { fsPath: home },
+      secretListeners: new Set()
+    };
+    const first = harness(shared), second = harness(shared);
+    first.state.respond = (_url, headers) => headers.has('Authorization')
+      ? new Response('', { status: 200 })
+      : new Response('', { status: 429 });
+    second.state.respond = (_url, headers) => new Response('', {
+      status: headers.get('Authorization') === 'Bearer token-b' ? 200 : 404
+    });
+    second.state.picks = ['Add repository token'];
+    second.state.inputs = ['token-b'];
+    await second.auth.manageMarketplace({ name: 'other', source: 'https://github.com/org/b' });
+    assert.equal(first.values.get(`${authNamespace}.bindings`), undefined,
+      'the first window has not received the second window Memento update');
+
+    await marketplaceFixture('Org/A', async project => {
+      await writeFile(join(project, 'apm.yml'), JSON.stringify({
+        marketplaces: [{ name: 'private', source: 'https://github.com/org/a' }],
+        dependencies: { apm: ['agent-authoring@private'] }
+      }));
+      await assert.rejects(cliEnvironment(first.auth, ['install'], project, project), /Saved bindings outside this operation/);
+    });
+  } finally { await rm(home, { recursive: true, force: true }); }
+});
+
+test('marketplace authentication status follows committed state after Memento update failures', async () => {
+  const host = harness();
+  const marketplace = { name: 'private', source: 'https://github.com/ORG/A' };
+  host.state.respond = (_url, headers) => new Response('', {
+    status: headers.get('Authorization') === 'Bearer saved-token' ? 200 : 404
+  });
+  host.state.picks = ['Add repository token'];
+  host.state.inputs = ['saved-token'];
+  host.shared.failMementoUpdate = true;
+
+  await assert.rejects(host.auth.manageMarketplace(marketplace), /Injected Memento update failure/);
+  assert.equal((await host.auth.marketplaceAuthentication(marketplace))?.status, 'token');
+  host.state.picks = [];
+  await host.auth.manageMarketplace(marketplace);
+  assert.ok(host.state.shownChoices.at(-1)?.includes('Remove saved authentication'));
+
+  const bindingsKey = `${authNamespace}.bindings`;
+  host.values.set(bindingsKey, (await readBindingSnapshot(join(
+    host.shared.globalStorageUri.fsPath, bindingStateFile(authNamespace)
+  ))).bindings);
+  host.state.picks = ['Remove saved authentication'];
+  host.shared.failMementoUpdate = true;
+  await assert.rejects(host.auth.manageMarketplace(marketplace), /Injected Memento update failure/);
+  assert.equal((host.values.get(bindingsKey) as PersistedBinding[]).length, 1,
+    'the local Memento still reflects the binding after the disconnect commit');
+  assert.equal((await host.auth.marketplaceAuthentication(marketplace))?.status, 'none');
+
+  host.state.picks = [];
+  await host.auth.manageMarketplace(marketplace);
+  assert.ok(!host.state.shownChoices.at(-1)?.includes('Remove saved authentication'));
+});
+
 test('automatic selection refreshes stale Memento after an identical cross-window save', async () => {
   const home = await mkdtemp(join(tmpdir(), 'apm-auth-identical-selection-'));
   try {
@@ -574,7 +648,7 @@ test('automatic selection refreshes stale Memento after an identical cross-windo
     const [credential] = await selection;
 
     assert.equal(credential?.token, 'token-one');
-    assert.equal(first.auth.knownRepositories().map(repository => repository.path).sort().join(','), 'org/a,org/b');
+    assert.equal((await first.auth.knownRepositories()).map(repository => repository.path).sort().join(','), 'org/a,org/b');
   } finally { await rm(home, { recursive: true, force: true }); }
 });
 
@@ -593,7 +667,7 @@ test('binding snapshots isolate host namespaces in shared extension storage', as
     };
     await writeFile(join(home, bindingStateFile(oldNamespace)), JSON.stringify([oldBinding]));
     const newHost = harness({ ...shared, remoteName: 'remote-two' });
-    assert.equal(newHost.auth.knownRepositories().length, 0);
+    assert.equal((await newHost.auth.knownRepositories()).length, 0);
     newHost.state.picks = ['Add repository token'];
     newHost.state.inputs = ['replacement-token'];
     newHost.state.respond = (_url, headers) => new Response('', {
@@ -891,7 +965,7 @@ for (const operation of ['save', 'disconnect', 'binding write'] as const) {
       const [binding] = persisted.bindings;
       assert.equal(binding?.secret && host.secrets.get(binding.secret), 'replacement-token');
     } else if (operation === 'disconnect') {
-      assert.equal(host.auth.knownRepositories().length, 0);
+      assert.equal((await host.auth.knownRepositories()).length, 0);
     } else {
       const [credential] = await host.auth.credentials([repository]);
       assert.equal(credential?.token, 'replacement-token');
@@ -918,7 +992,7 @@ test('automatic account fallback reconciles namespaced legacy tokens without inv
   assert.equal(credential?.token, 'token-one');
   assert.equal(host.auth.generation, generation);
   assert.equal(host.secrets.size, 0);
-  const [knownRepository] = host.auth.knownRepositories();
+  const [knownRepository] = await host.auth.knownRepositories();
   assert.equal(knownRepository?.path, repository.path);
 });
 
@@ -944,7 +1018,7 @@ test('saving a credential preserves bindings written during asynchronous secret 
   const [credential] = await firstSelection;
 
   assert.equal(credential?.token, 'token-two');
-  assert.equal(host.auth.knownRepositories().map(repository => repository.path).sort().join(','), 'org/a,org/b');
+  assert.equal((await host.auth.knownRepositories()).map(repository => repository.path).sort().join(','), 'org/a,org/b');
 });
 
 test('disconnect preserves bindings written during asynchronous secret cleanup', async () => {
@@ -969,7 +1043,7 @@ test('disconnect preserves bindings written during asynchronous secret cleanup',
   }
   await disconnect;
 
-  assert.equal(host.auth.knownRepositories().map(repository => repository.path).join(','), 'org/b');
+  assert.equal((await host.auth.knownRepositories()).map(repository => repository.path).join(','), 'org/b');
 });
 
 test('reconnect is preserved when automatic selection is cleaning up an expired token', async () => {
@@ -1073,7 +1147,7 @@ test('disconnect is not overwritten by automatic selection cleaning an expired t
   if ('error' in selectionResult) {
     assert.match(selectionResult.error.message, /authentication cancelled or changed/i);
   }
-  assert.equal(host.auth.knownRepositories().length, 0);
+  assert.equal((await host.auth.knownRepositories()).length, 0);
   assert.equal(host.secrets.size, 0);
 });
 
@@ -1113,7 +1187,7 @@ test('two repositories in one organization select different Accounts using repos
   };
   const credentials = await host.auth.credentials([repo('a'), repo('b'), repo('a')]);
   assert.deepEqual(Array.from(credentials, item => item.token), ['token-one', 'token-two']);
-  assert.equal(host.auth.knownRepositories().length, 2);
+  assert.equal((await host.auth.knownRepositories()).length, 2);
   assert.equal(host.auth.generation, generation);
   assert.equal(changes, 0);
   assert.ok(host.calls.every(call => call.options.silent === true && !call.options.createIfNone && call.options.account));
@@ -1298,7 +1372,7 @@ test('explicit marketplace access checks probe fresh access without prompting or
   assert.match(await host.auth.checkMarketplaceAccess(marketplace), /account: Two/);
   const checked = await host.auth.marketplaceAuthentication(marketplace);
   assert.ok(checked && checked.status === 'none' && checked.checked?.via === 'account: Two');
-  assert.equal(host.auth.knownRepositories().length, 0, 'Checking access must not save an account binding');
+  assert.equal((await host.auth.knownRepositories()).length, 0, 'Checking access must not save an account binding');
   assert.ok(host.calls.every(call => call.options.silent && !call.options.createIfNone));
   host.auth.invalidate();
   const invalidated = await host.auth.marketplaceAuthentication(marketplace);
@@ -1340,7 +1414,7 @@ test('marketplace authentication offers repository-specific actions and removes 
   await host.auth.manageMarketplace({ name: 'gitlab', source: 'https://gitlab.com/group/catalog' });
   assert.deepEqual(host.state.shownChoices.at(-1), ['Add repository token', 'Remove saved authentication']);
   assert.equal(host.secrets.size, 0);
-  same(host.auth.knownRepositories().map(item => `${item.origin}/${item.path}`), ['https://github.com/org/other']);
+  same((await host.auth.knownRepositories()).map(item => `${item.origin}/${item.path}`), ['https://github.com/org/other']);
   await assert.rejects(host.auth.manageMarketplace({ name: 'local', source: '/tmp/local-marketplace' }), /without repository authentication/);
 });
 
@@ -1495,7 +1569,7 @@ test('anonymous rate limits use a verified account without persisting an unconfi
     assert.equal(host.requests[0].headers.has('Authorization'), false);
     assert.equal(host.requests[1].headers.get('Authorization'), 'Bearer token-one');
     assert.ok(host.calls.every(call => call.options.silent && !call.options.createIfNone));
-    assert.equal(host.auth.knownRepositories().length, 0);
+    assert.equal((await host.auth.knownRepositories()).length, 0);
     await host.auth.credentials([repo('a')]);
     assert.equal(host.requests.length, 4, 'CLI credential selection always probes access freshly');
   }
@@ -1516,7 +1590,7 @@ test('anonymous rate limits use verified credentials for metadata without repeat
   assert.equal(host.requests[2].url, url);
   assert.equal(host.requests[2].headers.get('Authorization'), 'Bearer token-one');
   assert.ok(host.requests.every(request => request.options.redirect === 'error' && request.options.credentials === 'omit'));
-  assert.equal(host.auth.knownRepositories().length, 0);
+  assert.equal((await host.auth.knownRepositories()).length, 0);
   await host.auth.fetch('https://api.github.com/repos/org/a/contents/README.md');
   assert.equal(host.requests.length, 5, 'The authenticated read-only access probe is reused');
 });
@@ -1536,7 +1610,7 @@ test('anonymous rate limits remain explicit when no account can be verified', as
       return true;
     });
     assert.equal(host.requests.length, accounts.length + 1);
-    assert.equal(host.auth.knownRepositories().length, 0);
+    assert.equal((await host.auth.knownRepositories()).length, 0);
   }
   const host = harness();
   host.state.accounts = [];
@@ -1596,7 +1670,7 @@ test('marketplace installation selects a verified account when anonymous GitHub 
     assert.equal(environment.GITHUB_APM_PAT, 'token-one');
     assert.equal(host.requests.length, 2);
     assert.equal(host.requests[1].headers.get('Authorization'), 'Bearer token-one');
-    assert.equal(host.auth.knownRepositories().length, 0);
+    assert.equal((await host.auth.knownRepositories()).length, 0);
   });
 });
 
@@ -1795,5 +1869,5 @@ test('SecretStorage errors propagate rather than pretending a token was saved', 
   host.state.respond = () => new Response('');
   host.context.secrets.store = async () => { throw new Error('SecretStorage unavailable'); };
   await assert.rejects(host.auth.manage(), /SecretStorage unavailable/);
-  assert.equal(host.auth.knownRepositories().length, 0);
+  assert.equal((await host.auth.knownRepositories()).length, 0);
 });
