@@ -194,6 +194,13 @@ function waitForSecretStore(host: ReturnType<typeof harness>, token: string) {
   return completed;
 }
 
+async function waitFor(condition: () => boolean | Promise<boolean>, message: string): Promise<void> {
+  for (let attempt = 0; attempt < 100 && !await condition(); attempt++) {
+    await new Promise<void>(resolve => setTimeout(resolve, 10));
+  }
+  assert.ok(await condition(), message);
+}
+
 async function marketplaceFixture(pluginRepository: string, operation: (home: string) => Promise<void>) {
   const home = await mkdtemp(join(tmpdir(), 'apm-rate-limit-'));
   try {
@@ -239,6 +246,7 @@ for (const kind of ['account', 'token'] as const) {
       assert.ok(host.requests.slice(start).every(request => request.headers.get('Authorization') === 'Bearer token-one'));
       host.state.picks = ['Remove saved authentication'];
       await host.auth.manageMarketplace(marketplace);
+      await waitFor(() => host.secrets.size === 0, 'disconnected token should be cleaned up');
       assert.equal((await host.auth.knownRepositories()).length, 0);
       assert.equal(host.secrets.size, 0);
     });
@@ -273,6 +281,7 @@ test('saving and disconnecting reconciles legacy case-variant token bindings', a
 
   host.state.picks = ['Remove saved authentication'];
   await host.auth.manageMarketplace(marketplace);
+  await waitFor(() => host.secrets.size === 0, 'legacy tokens should be cleaned up');
   assert.equal((await host.auth.knownRepositories()).length, 0);
   assert.equal(host.secrets.size, 0);
 });
@@ -292,6 +301,7 @@ test('disconnecting legacy case-variant bindings deletes every associated token'
 
   await host.auth.manageMarketplace({ name: 'private', source: 'https://github.com/Org/A' });
 
+  await waitFor(() => host.secrets.size === 0, 'legacy tokens should be cleaned up');
   assert.equal((await host.auth.knownRepositories()).length, 0);
   assert.equal(host.secrets.size, 0);
 });
@@ -317,6 +327,7 @@ test('automatic selection tries every legacy case-variant token before reconcili
 
   assert.equal(credential?.token, 'valid-token');
   assert.equal(host.auth.generation, generation);
+  await waitFor(() => host.secrets.size === 1, 'discarded legacy token should be cleaned up');
   assert.deepEqual([...host.secrets.values()], ['valid-token']);
   assert.equal((await host.auth.knownRepositories()).length, 1);
   assert.deepEqual(host.requests.map(request => request.headers.get('Authorization')), [
@@ -411,7 +422,7 @@ test('overlapping account and token selections reject a stale account binding', 
   assert.deepEqual([...host.secrets.values()], ['token-b']);
 });
 
-test('aborted cleanup commits its binding before a queued selection can delete its token', async () => {
+test('cleanup of a discarded token follows the committed binding for later selections', async () => {
   const host = harness();
   const repository = repo('a');
   const firstSecret = `${authNamespace}.token.legacy-first`;
@@ -436,8 +447,7 @@ test('aborted cleanup commits its binding before a queued selection can delete i
     }
     return new Response('', { status: 404 });
   };
-  const controller = new AbortController();
-  const firstSelection = host.auth.credentials([repository], controller.signal).then(
+  const firstSelection = host.auth.credentials([repository]).then(
     value => ({ value }),
     error => ({ error: error as Error })
   );
@@ -450,12 +460,12 @@ test('aborted cleanup commits its binding before a queued selection can delete i
   const secondResult = await secondSelection;
   assert.ok('error' in secondResult);
   assert.equal(tokenBRequests, 0);
-  controller.abort();
   deletion.release();
   const firstResult = await firstSelection;
 
-  assert.ok('error' in firstResult);
-  if ('error' in firstResult) assert.match(firstResult.error.message, /cancelled or changed/i);
+  assert.ok('value' in firstResult);
+  if ('value' in firstResult) assert.equal(firstResult.value[0]?.token, 'token-a');
+  await waitFor(() => host.secrets.size === 1, 'discarded token should be deleted after the binding commit');
   assert.deepEqual([...host.secrets.values()], ['token-a']);
   host.state.respond = (_url, headers) => new Response('', {
     status: headers.get('Authorization') === 'Bearer token-a' ? 200 : 404
@@ -505,14 +515,20 @@ test('binding mutations serialize across authentication instances sharing global
     await reconnect;
     const selectionResult = await selection;
 
-    assert.ok('error' in selectionResult);
     if ('error' in selectionResult) assert.match(selectionResult.error.message, /cancelled or changed/i);
+    else assert.equal(selectionResult.value[0]?.token, 'token-a');
+    await waitFor(() => shared.secrets.size === 1, 'discarded token should be removed after reconnect');
+    await second.auth.knownRepositories();
     assert.deepEqual([...shared.secrets.values()], ['replacement-token']);
     const [credential] = await second.auth.credentials([repository], new AbortController().signal);
     assert.equal(credential?.token, 'replacement-token');
+    await waitFor(async () =>
+      (await readBindingSnapshot(join(home, bindingStateFile(authNamespace)))).pendingCleanup.length === 0,
+    'all pending cleanup state should be committed');
+    await second.auth.knownRepositories();
   } finally {
     deletion.release();
-    await rm(home, { recursive: true, force: true });
+    await rm(home, { recursive: true, force: true, maxRetries: 10, retryDelay: 10 });
   }
 });
 
@@ -729,7 +745,7 @@ test('cancellation while waiting for binding state does not start cleanup', asyn
   }
 });
 
-test('partial cleanup failure rejects a queued cross-window selection with delayed secret events', async () => {
+test('partial cleanup failure is reported without blocking a committed selection change', async () => {
   const home = await mkdtemp(join(tmpdir(), 'apm-auth-delayed-events-'));
   let releaseDelete!: () => void, releaseSelectedProbe!: () => void;
   const deletionGate = new Promise<void>(resolve => { releaseDelete = resolve; });
@@ -788,9 +804,11 @@ test('partial cleanup failure rejects a queued cross-window selection with delay
     const mutationResult = await mutation;
     const selectionResult = await selection;
 
-    assert.ok('error' in mutationResult);
+    assert.ok('value' in mutationResult);
     assert.ok('error' in selectionResult);
     if ('error' in selectionResult) assert.match(selectionResult.error.message, /authentication changed/i);
+    await waitFor(() => first.state.warnings.length > 0, 'cleanup failure should be reported separately');
+    assert.match(first.state.warnings[0] ?? '', /cleanup remains pending/i);
     assert.deepEqual([...shared.secrets.values()].sort(), ['remaining-token', 'replacement-token']);
     const persisted = await readBindingSnapshot(join(home, bindingStateFile(authNamespace)));
     assert.equal(persisted.bindings.length, 1);
@@ -851,18 +869,81 @@ test('disconnect retries persisted secret cleanup after a partial deletion failu
     };
     const marketplace = { name: 'private', source: 'https://github.com/ORG/A' };
 
-    await assert.rejects(host.auth.manageMarketplace(marketplace), /Storage unavailable/);
+    await host.auth.manageMarketplace(marketplace);
+    await waitFor(() => host.state.warnings.length > 0, 'cleanup failure should be reported');
     const interrupted = await readBindingSnapshot(join(home, bindingStateFile(authNamespace)));
     assert.deepEqual(interrupted.bindings, []);
     assert.deepEqual(interrupted.pendingCleanup, [secrets[1]]);
     assert.deepEqual([...shared.secrets.values()], ['token-1']);
 
     await host.auth.manageMarketplace(marketplace);
+    await waitFor(async () => shared.secrets.size === 0 &&
+      (await readBindingSnapshot(join(home, bindingStateFile(authNamespace)))).pendingCleanup.length === 0,
+    'retry should remove and clear the pending secret');
     const recovered = await readBindingSnapshot(join(home, bindingStateFile(authNamespace)));
     assert.deepEqual(recovered.bindings, []);
     assert.deepEqual(recovered.pendingCleanup, []);
     assert.equal(shared.secrets.size, 0);
   } finally { await rm(home, { recursive: true, force: true }); }
+});
+
+test('pending cleanup failures do not block unrelated authentication or management actions', async () => {
+  const home = await mkdtemp(join(tmpdir(), 'apm-auth-unrelated-cleanup-'));
+  let releaseDelete!: () => void;
+  const deleteGate = new Promise<void>(resolve => { releaseDelete = resolve; });
+  try {
+    const repository = repo('b');
+    const pendingSecret = `${authNamespace}.token.pending`;
+    const savedSecret = `${authNamespace}.token.saved`;
+    const binding = { repository, secret: savedSecret };
+    const shared: SharedStorage = {
+      initialValues: new Map([[`${authNamespace}.bindings`, [binding]]]),
+      secrets: new Map([[pendingSecret, 'obsolete-token'], [savedSecret, 'token-b']]),
+      globalStorageUri: { fsPath: home },
+      secretListeners: new Set()
+    };
+    await writeFile(join(home, bindingStateFile(authNamespace)), JSON.stringify({
+      bindings: [binding], pendingCleanup: [pendingSecret]
+    }));
+    const host = harness(shared);
+    const deleteSecret = host.context.secrets.delete;
+    let firstAttempt = true, deleteStarted!: () => void;
+    const started = new Promise<void>(resolve => { deleteStarted = resolve; });
+    host.context.secrets.delete = async key => {
+      if (key === pendingSecret && firstAttempt) {
+        firstAttempt = false;
+        deleteStarted();
+        await deleteGate;
+        throw new Error('Storage unavailable');
+      }
+      await deleteSecret(key);
+    };
+    host.state.respond = (_url, headers) => new Response('', {
+      status: headers.get('Authorization') === 'Bearer token-b' ? 200 : 404
+    });
+
+    const [credential] = await host.auth.credentials([repository]);
+    assert.equal(credential?.token, 'token-b');
+    await started;
+
+    host.state.picks = [];
+    await host.auth.manageMarketplace({ name: 'private', source: 'https://github.com/org/b' });
+    assert.ok(host.state.shownChoices.at(-1)?.includes('Remove saved authentication'));
+
+    host.state.picks = ['Approve repository host', 'github'];
+    host.state.inputs = ['https://new.example.test'];
+    await host.auth.manage();
+    assert.ok(host.state.shownChoices.some(choices => choices.includes('Approve repository host')));
+    assert.ok(host.auth.hosts().some(item => item.origin === 'https://new.example.test'));
+    releaseDelete();
+    await waitFor(() => host.state.warnings.length > 0, 'unrelated cleanup failure should be reported');
+    host.state.picks = [];
+    await host.auth.manageMarketplace({ name: 'private', source: 'https://github.com/org/b' });
+    await waitFor(() => !shared.secrets.has(pendingSecret), 'a later management action should retry cleanup');
+  } finally {
+    releaseDelete();
+    await rm(home, { recursive: true, force: true });
+  }
 });
 
 test('snapshot rename failure preserves the old token while rejecting a replacement', async () => {
@@ -924,6 +1005,7 @@ for (const operation of ['save', 'disconnect', 'binding write'] as const) {
       return new Response('', { status: headers.has('Authorization') ? 200 : 404 });
     };
     const lookup = host.auth.credentials([repository]);
+    const lookupRejected = assert.rejects(lookup, /authentication cancelled or changed/i);
     await probeStarted;
 
     const deleteSecret = host.context.secrets.delete;
@@ -947,18 +1029,28 @@ for (const operation of ['save', 'disconnect', 'binding write'] as const) {
     };
     host.state.picks = [operation === 'disconnect' ? 'Remove saved authentication' : 'Add repository token'];
     host.state.inputs = ['replacement-token'];
-    const mutation = assert.rejects(host.auth.manageMarketplace({ name: 'private', source: 'https://github.com/ORG/A' }), failure);
+    const mutation = host.auth.manageMarketplace({ name: 'private', source: 'https://github.com/ORG/A' }).then(
+      () => ({ value: true }),
+      error => ({ error: error as Error })
+    );
     await failureStarted;
     finishProbe(new Response('', { status: 200 }));
     await new Promise<void>(resolve => setImmediate(resolve));
     host.context.secrets.delete = deleteSecret;
     host.context.globalState.update = updateState;
     finishFailure();
-    await Promise.all([mutation, assert.rejects(lookup, /authentication cancelled or changed/i)]);
+    const [mutationResult] = await Promise.all([mutation, lookupRejected]);
+    assert.equal('error' in mutationResult, operation === 'binding write');
+    if (operation !== 'binding write') {
+      await waitFor(() => host.state.warnings.length > 0, 'cleanup failure should be reported separately');
+    }
 
     assert.equal(host.secrets.has(staleSecret), operation === 'binding write');
     const expectedSecrets = operation === 'binding write' ? ['replacement-token', 'stale-token', 'surviving-token'] :
       operation === 'save' ? ['replacement-token', 'surviving-token'] : ['surviving-token'];
+    if (operation !== 'binding write') {
+      await waitFor(() => host.secrets.size === expectedSecrets.length, 'cleanup attempt should finish');
+    }
     assert.deepEqual([...host.secrets.values()].sort(), expectedSecrets);
     if (operation === 'binding write') {
       const persisted = await readBindingSnapshot(join(host.shared.globalStorageUri.fsPath, bindingStateFile(authNamespace)));
@@ -991,6 +1083,7 @@ test('automatic account fallback reconciles namespaced legacy tokens without inv
 
   assert.equal(credential?.token, 'token-one');
   assert.equal(host.auth.generation, generation);
+  await waitFor(() => host.secrets.size === 0, 'expired legacy token should be cleaned up');
   assert.equal(host.secrets.size, 0);
   const [knownRepository] = await host.auth.knownRepositories();
   assert.equal(knownRepository?.path, repository.path);
@@ -1413,6 +1506,7 @@ test('marketplace authentication offers repository-specific actions and removes 
   host.state.picks.push('Remove saved authentication');
   await host.auth.manageMarketplace({ name: 'gitlab', source: 'https://gitlab.com/group/catalog' });
   assert.deepEqual(host.state.shownChoices.at(-1), ['Add repository token', 'Remove saved authentication']);
+  await waitFor(() => host.secrets.size === 0, 'removed marketplace token should be cleaned up');
   assert.equal(host.secrets.size, 0);
   same((await host.auth.knownRepositories()).map(item => `${item.origin}/${item.path}`), ['https://github.com/org/other']);
   await assert.rejects(host.auth.manageMarketplace({ name: 'local', source: '/tmp/local-marketplace' }), /without repository authentication/);

@@ -95,6 +95,7 @@ export class RepositoryAuthentication implements vscode.Disposable {
   private readonly bindingMutations = new Map<string, Promise<void>>();
   private pendingCleanupOperation?: Promise<void>;
   private pendingCleanupRequested = false;
+  private cleanupWarningShown = false;
   private readonly changes = new vscode.EventEmitter<void>();
   readonly onDidChange = this.changes.event;
 
@@ -200,8 +201,8 @@ export class RepositoryAuthentication implements vscode.Disposable {
     return this.withFileLock(this.bindingStateLockName(), async () =>
       (await this.readBindingSnapshot()).bindings);
   }
-  private async writeBindingState(key: string, binding: Binding | undefined, pendingCleanup: readonly string[]): Promise<void> {
-    await this.withFileLock(this.bindingStateLockName(), async () => {
+  private async writeBindingState(key: string, binding: Binding | undefined, pendingCleanup: readonly string[]): Promise<boolean> {
+    return this.withFileLock(this.bindingStateLockName(), async () => {
       const current = await this.readBindingSnapshot();
       const bindings = current.bindings.filter(item => repositoryKey(item.repository) !== key);
       if (binding) bindings.push(binding);
@@ -213,12 +214,13 @@ export class RepositoryAuthentication implements vscode.Disposable {
       };
       await this.writeBindingSnapshot(state);
       await this.context.globalState.update(`${this.namespace}.bindings`, bindings);
+      return state.pendingCleanup.length > 0;
     });
   }
-  private cleanupPendingSecrets(waitForExisting = true): Promise<void> {
+  private cleanupPendingSecrets(): Promise<void> {
     if (this.pendingCleanupOperation) {
       this.pendingCleanupRequested = true;
-      return waitForExisting ? this.pendingCleanupOperation : Promise.resolve();
+      return this.pendingCleanupOperation;
     }
     const operation = (async () => {
       do {
@@ -228,8 +230,23 @@ export class RepositoryAuthentication implements vscode.Disposable {
     })();
     this.pendingCleanupOperation = operation;
     return operation.finally(() => {
-      if (this.pendingCleanupOperation === operation) this.pendingCleanupOperation = undefined;
+      if (this.pendingCleanupOperation === operation) {
+        this.pendingCleanupOperation = undefined;
+        this.pendingCleanupRequested = false;
+      }
     });
+  }
+  private schedulePendingSecretCleanup(): void {
+    void this.cleanupPendingSecrets().then(
+      () => { this.cleanupWarningShown = false; },
+      () => {
+        if (this.cleanupWarningShown) return;
+        this.cleanupWarningShown = true;
+        void vscode.window.showWarningMessage(
+          'An obsolete repository credential could not be removed from SecretStorage. Cleanup remains pending and will be retried later.'
+        );
+      }
+    );
   }
   private async drainPendingSecrets(): Promise<void> {
     const pending = await this.withFileLock(this.bindingStateLockName(), async () => {
@@ -275,8 +292,7 @@ export class RepositoryAuthentication implements vscode.Disposable {
       .map(item => item.secret)
       .filter((secret): secret is string => !!secret && secret !== binding?.secret));
     try {
-      await this.writeBindingState(key, binding, [...discardedSecrets]);
-      await this.cleanupPendingSecrets(false);
+      if (await this.writeBindingState(key, binding, [...discardedSecrets])) this.schedulePendingSecretCleanup();
     } catch (error) {
       this.invalidate();
       throw error;
@@ -517,25 +533,30 @@ export class RepositoryAuthentication implements vscode.Disposable {
   }
   async manage(preferred?: Repository, dependencyRoot?: string): Promise<void> {
     trust();
-    await this.cleanupPendingSecrets(false);
     const action = await vscode.window.showQuickPick([
       'Connect GitHub account', 'Add repository token', 'Approve repository host', 'Manage approved hosts', 'Remove repository authentication'
     ], { title: 'APM Repository Authentication' });
-    if (!action) return;
+    if (!action) { this.schedulePendingSecretCleanup(); return; }
     if (action === 'Approve repository host') {
       const origin = await vscode.window.showInputBox({ prompt: 'Repository host HTTPS origin (no path)', ignoreFocusOut: true });
       if (origin) await this.approveHost(origin);
+      this.schedulePendingSecretCleanup();
       return;
     }
-    if (action === 'Manage approved hosts') { await this.manageHosts(); return; }
+    if (action === 'Manage approved hosts') {
+      await this.manageHosts();
+      this.schedulePendingSecretCleanup();
+      return;
+    }
     if (action === 'Remove repository authentication') {
       const binding = await vscode.window.showQuickPick((await this.bindings()).map(item => ({ label: `${item.repository.origin}/${item.repository.path}`, binding: item })),
         { title: 'Disconnect repository (does not sign out of VS Code Accounts)' });
       if (binding) await this.disconnect(binding.binding.repository);
+      else this.schedulePendingSecretCleanup();
       return;
     }
     const repository = preferred ?? await this.chooseRepository(dependencyRoot);
-    if (!repository) return;
+    if (!repository) { this.schedulePendingSecretCleanup(); return; }
     if (action === 'Connect GitHub account') await this.connectAccount(repository);
     else await this.addToken(repository);
   }
@@ -586,10 +607,13 @@ export class RepositoryAuthentication implements vscode.Disposable {
   /** Authentication choices for one marketplace's repository, or approval of its host. */
   async manageMarketplace(marketplace: Marketplace): Promise<void> {
     trust();
-    await this.cleanupPendingSecrets(false);
     const status = await this.marketplaceAuthentication(marketplace);
     if (!status) throw new Error(`APM reads marketplace "${marketplace.name}" without repository authentication.`);
-    if (status.status === 'host') { await this.approveHost(status.host); return; }
+    if (status.status === 'host') {
+      await this.approveHost(status.host);
+      this.schedulePendingSecretCleanup();
+      return;
+    }
     const repository = marketplaceRepository(marketplace, this.hosts());
     if (!repository) throw new Error('The marketplace repository changed. Refresh and retry.');
     const bound = status.status !== 'none';
@@ -600,7 +624,7 @@ export class RepositoryAuthentication implements vscode.Disposable {
       ...(bound ? [{ label: 'Remove saved authentication', description: 'Does not sign out of VS Code Accounts' }] : [])
     ];
     const choice = await vscode.window.showQuickPick(items, { title: `Authentication for ${status.repository}`, placeHolder: `Marketplace ${marketplace.name}` });
-    if (!choice) return;
+    if (!choice) { this.schedulePendingSecretCleanup(); return; }
     if (choice.label === 'Connect GitHub account') await this.connectAccount(repository);
     else if (choice.label === 'Add repository token') await this.addToken(repository);
     else await this.disconnect(repository);
@@ -651,7 +675,7 @@ export class RepositoryAuthentication implements vscode.Disposable {
       const key = repositoryKey(repository);
       const removed = (await this.readBindingState()).filter(item => repositoryKey(item.repository) === key);
       if (!removed.length) {
-        await this.cleanupPendingSecrets();
+        this.schedulePendingSecretCleanup();
         return;
       }
       await this.replaceBindings(key, removed);
@@ -679,7 +703,7 @@ export class RepositoryAuthentication implements vscode.Disposable {
     trust();
     this.validate(repository);
     const token = await vscode.window.showInputBox({ prompt: 'Repository-scoped personal access token (stored only in VS Code SecretStorage)', password: true, ignoreFocusOut: true });
-    if (!token) return;
+    if (!token) { this.schedulePendingSecretCleanup(); return; }
     const generation = this.revision;
     this.check(generation);
     const candidate: Candidate = { repository, token, username: repository.provider === 'gitlab' ? 'oauth2' : 'apm', scheme: repository.provider === 'github' ? 'bearer' : 'basic' };
