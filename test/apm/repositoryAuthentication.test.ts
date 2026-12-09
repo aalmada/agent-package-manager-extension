@@ -107,6 +107,17 @@ function pauseSecretDelete(host: ReturnType<typeof harness>, secret: string) {
   return { deleting, release };
 }
 
+function waitForSecretStore(host: ReturnType<typeof harness>, token: string) {
+  let stored!: () => void;
+  const completed = new Promise<void>(resolve => { stored = resolve; });
+  const storeSecret = host.context.secrets.store;
+  host.context.secrets.store = async (key, value) => {
+    await storeSecret(key, value);
+    if (value === token) stored();
+  };
+  return completed;
+}
+
 async function marketplaceFixture(pluginRepository: string, operation: (home: string) => Promise<void>) {
   const home = await mkdtemp(join(tmpdir(), 'apm-rate-limit-'));
   try {
@@ -308,6 +319,94 @@ test('disconnect preserves bindings written during asynchronous secret cleanup',
   await disconnect;
 
   assert.equal(host.auth.knownRepositories().map(repository => repository.path).join(','), 'org/b');
+});
+
+test('reconnect is preserved when automatic selection is cleaning up an expired token', async () => {
+  const host = harness();
+  const repository = repo('a');
+  const expiredSecret = `${authNamespace}.token.legacy-expired`;
+  host.values.set(`${authNamespace}.bindings`, [{ repository, secret: expiredSecret }]);
+  host.secrets.set(expiredSecret, 'expired-token');
+  host.state.respond = (_url, headers) => new Response('', {
+    status: ['Bearer token-two', 'Bearer replacement-token'].includes(headers.get('Authorization') ?? '') ? 200 : 404
+  });
+  const deletion = pauseSecretDelete(host, expiredSecret);
+  const selection = host.auth.credentials([repository]).then(
+    value => ({ value }),
+    error => ({ error: error as Error })
+  );
+  await deletion.deleting;
+
+  host.state.picks = ['Add repository token'];
+  host.state.inputs = ['replacement-token'];
+  const tokenStored = waitForSecretStore(host, 'replacement-token');
+  const reconnect = host.auth.manageMarketplace({ name: 'private', source: 'https://github.com/ORG/A' });
+  try { await tokenStored; }
+  finally { deletion.release(); }
+  const selectionResult = await selection;
+  await reconnect;
+
+  if ('error' in selectionResult) {
+    assert.match(selectionResult.error.message, /authentication cancelled or changed/i);
+  }
+  assert.deepEqual([...host.secrets.values()], ['replacement-token']);
+  assert.equal((await host.auth.marketplaceAuthentication({ name: 'private', source: 'https://github.com/ORG/A' }))?.status, 'token');
+});
+
+test('disconnect is not overwritten by automatic selection cleaning an expired token', async () => {
+  const host = harness();
+  const repository = repo('a');
+  const expiredSecret = `${authNamespace}.token.legacy-expired`;
+  host.values.set(`${authNamespace}.bindings`, [{ repository, secret: expiredSecret }]);
+  host.secrets.set(expiredSecret, 'expired-token');
+  host.state.respond = (_url, headers) => new Response('', {
+    status: headers.get('Authorization') === 'Bearer token-two' ? 200 : 404
+  });
+  host.state.picks = ['Remove saved authentication'];
+  const deletion = pauseSecretDelete(host, expiredSecret);
+  const selection = host.auth.credentials([repository]).then(
+    value => ({ value }),
+    error => ({ error: error as Error })
+  );
+  await deletion.deleting;
+
+  const disconnect = host.auth.manageMarketplace({ name: 'private', source: 'https://github.com/ORG/A' });
+  while (!host.state.shownChoices.length) await new Promise<void>(resolve => setImmediate(resolve));
+  await Promise.resolve();
+  deletion.release();
+  const selectionResult = await selection;
+  await disconnect;
+
+  if ('error' in selectionResult) {
+    assert.match(selectionResult.error.message, /authentication cancelled or changed/i);
+  }
+  assert.equal(host.auth.knownRepositories().length, 0);
+  assert.equal(host.secrets.size, 0);
+});
+
+test('reconnect survives a same-repository disconnect waiting for secret cleanup', async () => {
+  const host = harness();
+  const repository = repo('a');
+  const expiredSecret = `${authNamespace}.token.legacy-expired`;
+  host.values.set(`${authNamespace}.bindings`, [{ repository, secret: expiredSecret }]);
+  host.secrets.set(expiredSecret, 'expired-token');
+  host.state.respond = (_url, headers) => new Response('', {
+    status: headers.get('Authorization') === 'Bearer replacement-token' ? 200 : 404
+  });
+  host.state.picks = ['Remove saved authentication', 'Add repository token'];
+  const deletion = pauseSecretDelete(host, expiredSecret);
+  const disconnect = host.auth.manageMarketplace({ name: 'private', source: 'https://github.com/ORG/A' });
+  await deletion.deleting;
+
+  host.state.inputs = ['replacement-token'];
+  const tokenStored = waitForSecretStore(host, 'replacement-token');
+  const reconnect = host.auth.manageMarketplace({ name: 'private', source: 'https://github.com/ORG/A' });
+  try { await tokenStored; }
+  finally { deletion.release(); }
+  await Promise.all([disconnect, reconnect]);
+
+  assert.deepEqual([...host.secrets.values()], ['replacement-token']);
+  assert.equal((await host.auth.marketplaceAuthentication({ name: 'private', source: 'https://github.com/ORG/A' }))?.status, 'token');
 });
 
 test('two repositories in one organization select different Accounts using repository-root probes', async () => {
