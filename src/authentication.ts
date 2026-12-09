@@ -160,10 +160,15 @@ export class RepositoryAuthentication implements vscode.Disposable {
     finally { await release(); }
   }
   private bindingStatePath(): string {
-    return join(this.context.globalStorageUri.fsPath, 'repository-authentication-bindings.json');
+    const namespace = createHash('sha256').update(this.namespace).digest('hex');
+    return join(this.context.globalStorageUri.fsPath, `repository-authentication-bindings-${namespace}.json`);
+  }
+  private bindingStateLockName(): string {
+    const namespace = createHash('sha256').update(this.namespace).digest('hex');
+    return `repository-authentication-bindings-${namespace}`;
   }
   private async readBindingState(): Promise<Binding[]> {
-    return this.withFileLock('repository-authentication-bindings', async () => {
+    return this.withFileLock(this.bindingStateLockName(), async () => {
       try {
         const bindings: unknown = JSON.parse(await readFile(this.bindingStatePath(), 'utf8'));
         if (!Array.isArray(bindings)) throw new Error('Stored repository authentication state is invalid.');
@@ -177,7 +182,7 @@ export class RepositoryAuthentication implements vscode.Disposable {
     });
   }
   private async writeBindingState(key: string, binding?: Binding): Promise<void> {
-    await this.withFileLock('repository-authentication-bindings', async () => {
+    await this.withFileLock(this.bindingStateLockName(), async () => {
       const current = await readFile(this.bindingStatePath(), 'utf8').then(value => JSON.parse(value) as Binding[]);
       const updated = current.filter(item => repositoryKey(item.repository) !== key);
       if (binding) updated.push(binding);
@@ -612,7 +617,13 @@ export class RepositoryAuthentication implements vscode.Disposable {
     await this.storeSecret(secret, token);
     try { await this.save({ repository, secret }); }
     catch (error) {
-      if (!this.storedBindings().some(binding => binding.secret === secret)) {
+      let isBound: boolean;
+      try { isBound = (await this.readBindingState()).some(binding => binding.secret === secret); }
+      catch (stateError) {
+        throw new AggregateError([error, stateError],
+          'Saving repository authentication failed, and the token binding could not be verified.', { cause: stateError });
+      }
+      if (!isBound) {
         try { await this.deleteSecret(secret); }
         catch (cleanupError) {
           throw new AggregateError([error, cleanupError],

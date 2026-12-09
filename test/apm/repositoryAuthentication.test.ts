@@ -1,6 +1,6 @@
 import { after, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { hostname, tmpdir } from 'node:os';
@@ -19,7 +19,10 @@ const source = buildSync({
 const nodeRequire = createRequire(resolve('test/apm/repositoryAuthentication.test.ts'));
 type Api = typeof import('../../src/authentication');
 const repo = (name: string): Repository => ({ provider: 'github', origin: 'https://github.com', path: `org/${name}` });
-const authNamespace = `apm.authentication.test-remote.${hostname()}`;
+const authNamespaceFor = (remoteName = 'test-remote') => `apm.authentication.${remoteName}.${hostname()}`;
+const authNamespace = authNamespaceFor();
+const bindingStateFile = (namespace: string) =>
+  `repository-authentication-bindings-${createHash('sha256').update(namespace).digest('hex')}.json`;
 const cliEnvironment: typeof buildCliEnvironment = (auth, args, cwd, home, signal, pass, version = async () => '0.39.2') =>
   buildCliEnvironment(auth, args, cwd, home, signal, pass, version);
 const harnessStorageDirectories = new Set<string>();
@@ -30,10 +33,11 @@ type SharedStorage = {
   secrets: Map<string, string>;
   globalStorageUri: { fsPath: string };
   secretListeners: Set<(event: { key: string }) => void>;
+  remoteName?: string;
 };
 
 function harness(shared?: SharedStorage) {
-  const storage = shared ?? (() => {
+  const storage: SharedStorage = shared ?? (() => {
     const globalStoragePath = join(tmpdir(), `apm-auth-${process.pid}-${randomUUID()}`);
     harnessStorageDirectories.add(globalStoragePath);
     return {
@@ -79,7 +83,7 @@ function harness(shared?: SharedStorage) {
         fire() { for (const listener of this.listeners) listener(); }
         dispose() { this.listeners.clear(); }
       },
-      env: { remoteName: 'test-remote' },
+      env: { remoteName: storage.remoteName ?? 'test-remote' },
       workspace: { get isTrusted() { return state.trusted; }, getConfiguration: () => ({ get: () => state.enterprise }) },
       authentication: {
         getAccounts: async () => state.accounts,
@@ -489,7 +493,7 @@ test('binding writes merge authoritative state when extension windows have stale
       first.auth.manageMarketplace({ name: 'first', source: 'https://github.com/org/a' }),
       second.auth.manageMarketplace({ name: 'second', source: 'https://github.com/org/b' })
     ]);
-    const persisted = JSON.parse(await readFile(join(home, 'repository-authentication-bindings.json'), 'utf8')) as {
+    const persisted = JSON.parse(await readFile(join(home, bindingStateFile(authNamespace)), 'utf8')) as {
       repository: Repository;
       secret?: string;
     }[];
@@ -497,6 +501,42 @@ test('binding writes merge authoritative state when extension windows have stale
     assert.deepEqual([...shared.secrets.values()].sort(), ['token-a', 'token-b']);
     assert.notDeepEqual(first.values.get(`${authNamespace}.bindings`), second.values.get(`${authNamespace}.bindings`),
       'each window retains its own Memento cache until VS Code propagates updates');
+  } finally { await rm(home, { recursive: true, force: true }); }
+});
+
+test('binding snapshots isolate host namespaces in shared extension storage', async () => {
+  const home = await mkdtemp(join(tmpdir(), 'apm-auth-namespace-'));
+  try {
+    const oldNamespace = authNamespaceFor('remote-one');
+    const newNamespace = authNamespaceFor('remote-two');
+    const repository = repo('a');
+    const oldBinding = { repository, secret: `${oldNamespace}.token.existing` };
+    const shared: SharedStorage = {
+      initialValues: new Map([[`${oldNamespace}.bindings`, [oldBinding]]]),
+      secrets: new Map([[oldBinding.secret, 'existing-token']]),
+      globalStorageUri: { fsPath: home },
+      secretListeners: new Set()
+    };
+    await writeFile(join(home, bindingStateFile(oldNamespace)), JSON.stringify([oldBinding]));
+    const newHost = harness({ ...shared, remoteName: 'remote-two' });
+    assert.equal(newHost.auth.knownRepositories().length, 0);
+    newHost.state.picks = ['Add repository token'];
+    newHost.state.inputs = ['replacement-token'];
+    newHost.state.respond = (_url, headers) => new Response('', {
+      status: headers.get('Authorization') === 'Bearer replacement-token' ? 200 : 404
+    });
+
+    await newHost.auth.manageMarketplace({ name: 'private', source: 'https://github.com/ORG/A' });
+
+    const oldPersisted = JSON.parse(await readFile(join(home, bindingStateFile(oldNamespace)), 'utf8')) as typeof oldBinding[];
+    const newPersisted = JSON.parse(await readFile(join(home, bindingStateFile(newNamespace)), 'utf8')) as {
+      repository: Repository;
+      secret?: string;
+    }[];
+    assert.deepEqual(oldPersisted, [oldBinding]);
+    assert.equal(shared.secrets.get(oldBinding.secret), 'existing-token');
+    assert.equal(newPersisted.length, 1);
+    assert.equal(newPersisted[0].secret && shared.secrets.get(newPersisted[0].secret), 'replacement-token');
   } finally { await rm(home, { recursive: true, force: true }); }
 });
 
@@ -556,8 +596,14 @@ for (const operation of ['save', 'disconnect', 'binding write'] as const) {
     await Promise.all([mutation, assert.rejects(lookup, /authentication cancelled or changed/i)]);
 
     assert.equal(host.secrets.has(staleSecret), false);
-    assert.deepEqual([...host.secrets.values()], operation === 'binding write' ? [] : ['surviving-token']);
-    if (operation !== 'binding write') {
+    assert.deepEqual([...host.secrets.values()], operation === 'binding write' ? ['replacement-token'] : ['surviving-token']);
+    if (operation === 'binding write') {
+      const persisted = JSON.parse(await readFile(join(host.shared.globalStorageUri.fsPath, bindingStateFile(authNamespace)), 'utf8')) as {
+        secret?: string;
+      }[];
+      const [binding] = persisted;
+      assert.equal(binding?.secret && host.secrets.get(binding.secret), 'replacement-token');
+    } else {
       const [credential] = await host.auth.credentials([repository]);
       assert.equal(credential?.token, 'surviving-token');
     }
