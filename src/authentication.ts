@@ -160,6 +160,9 @@ export class RepositoryAuthentication implements vscode.Disposable {
       else trust();
       const key = repositoryKey(binding.repository);
       const replaced = this.storedBindings().filter(item => repositoryKey(item.repository) === key);
+      if (selection && binding.secret && !replaced.some(item => item.secret === binding.secret)) {
+        throw new Error('Repository authentication changed. Retry the operation.');
+      }
       const discardedSecrets = new Set(replaced
         .map(item => item.secret)
         .filter((secret): secret is string => !!secret && secret !== binding.secret));

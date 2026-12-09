@@ -26,7 +26,7 @@ function harness() {
   const state = {
     trusted: true, enterprise: '', accounts: [{ id: 'one', label: 'One' }, { id: 'two', label: 'Two' }],
     tokens: new Map([['one', 'token-one'], ['two', 'token-two']]), providerError: undefined as Error | undefined,
-    respond: (() => new Response('', { status: 404 })) as (url: string, headers: Headers) => Response,
+    respond: (() => new Response('', { status: 404 })) as (url: string, headers: Headers) => Response | Promise<Response>,
     picks: [] as (string | undefined)[], inputs: [] as string[], sessionWait: undefined as Promise<void> | undefined,
     registered: [] as Marketplace[],
     shownChoices: [] as string[][], warnings: [] as string[], warningChoice: undefined as string | undefined
@@ -246,6 +246,49 @@ test('automatic selection tries every legacy case-variant token before reconcili
   assert.deepEqual(host.requests.map(request => request.headers.get('Authorization')), [
     'Bearer expired-token', 'Bearer valid-token'
   ]);
+});
+
+test('overlapping selections reject a token removed by a newer selection', async () => {
+  const host = harness();
+  const repository = repo('a');
+  const firstSecret = `${authNamespace}.token.legacy-first`;
+  const secondSecret = `${authNamespace}.token.legacy-second`;
+  host.values.set(`${authNamespace}.bindings`, [
+    { repository, secret: firstSecret },
+    { repository: { ...repository, path: 'ORG/A' }, secret: secondSecret }
+  ]);
+  host.secrets.set(firstSecret, 'token-a');
+  host.secrets.set(secondSecret, 'token-b');
+  let probeFirstToken!: () => void, resolveFirstProbe!: (response: Response) => void;
+  const firstProbeStarted = new Promise<void>(resolve => { probeFirstToken = resolve; });
+  const delayedFirstProbe = new Promise<Response>(resolve => { resolveFirstProbe = resolve; });
+  let firstTokenRequests = 0;
+  host.state.respond = (_url, headers) => {
+    const authorization = headers.get('Authorization');
+    if (authorization === 'Bearer token-a') {
+      firstTokenRequests++;
+      if (firstTokenRequests === 1) {
+        probeFirstToken();
+        return delayedFirstProbe;
+      }
+      return new Response('', { status: 404 });
+    }
+    return new Response('', { status: authorization === 'Bearer token-b' ? 200 : 404 });
+  };
+  const firstSelection = host.auth.credentials([repository], new AbortController().signal).then(
+    value => ({ value }),
+    error => ({ error: error as Error })
+  );
+  await firstProbeStarted;
+
+  const [newerCredential] = await host.auth.credentials([repository], new AbortController().signal);
+  assert.equal(newerCredential?.token, 'token-b');
+  resolveFirstProbe(new Response('', { status: 200 }));
+  const staleSelection = await firstSelection;
+
+  assert.ok('error' in staleSelection);
+  if ('error' in staleSelection) assert.match(staleSelection.error.message, /authentication changed/i);
+  assert.deepEqual([...host.secrets.values()], ['token-b']);
 });
 
 test('automatic account fallback reconciles namespaced legacy tokens without invalidating selection', async () => {
