@@ -116,7 +116,14 @@ export class RepositoryAuthentication implements vscode.Disposable {
     if (signal?.aborted || this.disposed || generation !== this.revision) throw new Error('Repository authentication cancelled or changed. Retry the operation.');
   }
   private async save(binding: Binding): Promise<void> {
-    const bindings = this.storedBindings().filter(item => repositoryKey(item.repository) !== repositoryKey(binding.repository));
+    const stored = this.storedBindings();
+    const key = repositoryKey(binding.repository);
+    const replaced = stored.filter(item => repositoryKey(item.repository) === key);
+    const discardedSecrets = new Set(replaced
+      .map(item => item.secret)
+      .filter((secret): secret is string => !!secret && secret !== binding.secret));
+    for (const secret of discardedSecrets) await this.context.secrets.delete(secret);
+    const bindings = stored.filter(item => repositoryKey(item.repository) !== key);
     await this.context.globalState.update(`${this.namespace}.bindings`, [...bindings, binding]);
   }
   private validate(repository: Repository): void {
@@ -445,10 +452,14 @@ export class RepositoryAuthentication implements vscode.Disposable {
 
   private async disconnect(repository: Repository): Promise<void> {
     trust();
-    const binding = this.bindings().find(item => repositoryKey(item.repository) === repositoryKey(repository));
-    if (!binding) return;
-    if (binding.secret) await this.context.secrets.delete(binding.secret);
-    await this.context.globalState.update(`${this.namespace}.bindings`, this.storedBindings().filter(item => repositoryKey(item.repository) !== repositoryKey(repository)));
+    const key = repositoryKey(repository);
+    const stored = this.storedBindings();
+    const removed = stored.filter(item => repositoryKey(item.repository) === key);
+    if (!removed.length) return;
+    for (const secret of new Set(removed.map(item => item.secret).filter((value): value is string => !!value))) {
+      await this.context.secrets.delete(secret);
+    }
+    await this.context.globalState.update(`${this.namespace}.bindings`, stored.filter(item => repositoryKey(item.repository) !== key));
     this.invalidate();
   }
 
@@ -478,10 +489,8 @@ export class RepositoryAuthentication implements vscode.Disposable {
     const candidate: Candidate = { repository, token, username: repository.provider === 'gitlab' ? 'oauth2' : 'apm', scheme: repository.provider === 'github' ? 'bearer' : 'basic' };
     if (!await this.probe(repository, candidate, generation)) throw new Error('This token cannot access the selected repository.');
     const secret = `${this.namespace}.token.${randomUUID()}`;
-    const old = this.bindings().find(item => repositoryKey(item.repository) === repositoryKey(repository));
     await this.context.secrets.store(secret, token);
     await this.save({ repository, secret });
-    if (old?.secret) await this.context.secrets.delete(old.secret);
     await this.saved();
   }
 

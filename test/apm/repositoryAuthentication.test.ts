@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
-import { tmpdir } from 'node:os';
+import { hostname, tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { runInNewContext } from 'node:vm';
 import { buildSync } from 'esbuild';
@@ -141,6 +141,53 @@ for (const kind of ['account', 'token'] as const) {
     });
   });
 }
+
+test('saving and disconnecting reconciles legacy case-variant token bindings', async () => {
+  const host = harness();
+  const repository = repo('a');
+  host.values.set(`apm.authentication.test-remote.${hostname()}.bindings`, [
+    { repository, secret: 'legacy-lowercase' },
+    { repository: { ...repository, path: 'ORG/A' }, secret: 'legacy-uppercase' }
+  ]);
+  host.secrets.set('legacy-lowercase', 'old-token-one');
+  host.secrets.set('legacy-uppercase', 'old-token-two');
+  host.state.respond = (_url, headers) => new Response('', {
+    status: headers.get('Authorization') === 'Bearer selected-token' ? 200 : 404
+  });
+  host.state.inputs = ['selected-token'];
+  host.state.picks = ['Add repository token'];
+
+  const marketplace = { name: 'private', source: 'https://github.com/Org/A' };
+  await host.auth.manageMarketplace(marketplace);
+
+  assert.equal(host.auth.knownRepositories().length, 1);
+  assert.deepEqual([...host.secrets.values()], ['selected-token']);
+  const start = host.requests.length;
+  await host.auth.fetch('https://api.github.com/repos/Org/A/contents/README.md');
+  assert.ok(host.requests.slice(start).every(request => request.headers.get('Authorization') === 'Bearer selected-token'));
+
+  host.state.picks = ['Remove saved authentication'];
+  await host.auth.manageMarketplace(marketplace);
+  assert.equal(host.auth.knownRepositories().length, 0);
+  assert.equal(host.secrets.size, 0);
+});
+
+test('disconnecting legacy case-variant bindings deletes every associated token', async () => {
+  const host = harness();
+  const repository = repo('a');
+  host.values.set(`apm.authentication.test-remote.${hostname()}.bindings`, [
+    { repository, secret: 'legacy-lowercase' },
+    { repository: { ...repository, path: 'ORG/A' }, secret: 'legacy-uppercase' }
+  ]);
+  host.secrets.set('legacy-lowercase', 'old-token-one');
+  host.secrets.set('legacy-uppercase', 'old-token-two');
+  host.state.picks = ['Remove saved authentication'];
+
+  await host.auth.manageMarketplace({ name: 'private', source: 'https://github.com/Org/A' });
+
+  assert.equal(host.auth.knownRepositories().length, 0);
+  assert.equal(host.secrets.size, 0);
+});
 
 test('two repositories in one organization select different Accounts using repository-root probes', async () => {
   const host = harness();
