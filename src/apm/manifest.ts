@@ -232,7 +232,8 @@ async function cachedGitSha(root: string, shard: string, ref: string, project: b
   }
 }
 
-export async function marketplaceManifest(marketplace: Marketplace, home: string): Promise<{ manifest?: Record<string, unknown>; root?: string; gitDir?: string; ref?: string; notice?: string }> {
+export async function marketplaceManifest(marketplace: Marketplace, home: string,
+  apmHome = join(home, '.apm')): Promise<{ manifest?: Record<string, unknown>; root?: string; gitDir?: string; ref?: string; notice?: string }> {
   const source = marketplace.source;
   const paths = [...new Set([typeof marketplace.path === 'string' ? marketplace.path : 'marketplace.json', 'marketplace.json', '.github/plugin/marketplace.json', '.claude-plugin/marketplace.json'])];
   if (isAbsolute(source) || source.startsWith('file://')) {
@@ -262,7 +263,7 @@ export async function marketplaceManifest(marketplace: Marketplace, home: string
     for (const candidate of direct ? [''] : paths) {
       const identity = [kind, cacheSource, ref, candidate].join('\0');
       const key = `project__${hash(identity).slice(0, 16)}`;
-      const text = await readOptional(join(home, '.apm', 'cache', 'marketplace', `${key}.json`));
+      const text = await readOptional(join(apmHome, 'cache', 'marketplace', `${key}.json`));
       if (text !== undefined) return { manifest: parseManifest(text) };
     }
     projectGit = kind === 'git';
@@ -275,7 +276,7 @@ export async function marketplaceManifest(marketplace: Marketplace, home: string
       `url__${hash(source).slice(0, 16)}`
     ];
     for (const key of candidates) {
-      const text = await readOptional(join(home, '.apm', 'cache', 'marketplace', `${safeName(key)}.json`));
+      const text = await readOptional(join(apmHome, 'cache', 'marketplace', `${safeName(key)}.json`));
       if (text !== undefined) return { manifest: parseManifest(text) };
     }
   }

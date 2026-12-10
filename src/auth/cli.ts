@@ -29,7 +29,7 @@ interface CliEnvironmentOptions {
 function hostedJsonCatalog(source: string): boolean {
   try {
     const url = new URL(source);
-    return ['http:', 'https:'].includes(url.protocol) && /\.json$/i.test(url.pathname);
+    return url.protocol === 'https:' && /\/marketplace\.json$/i.test(url.pathname.replace(/\/+$/, ''));
   } catch { return false; }
 }
 
@@ -76,7 +76,7 @@ export async function cliEnvironment(authentication: CliAuthentication, args: re
       addRepository(repository, marketplace.source);
     }
     if (!pluginNames.length) return;
-    const snapshot = await marketplaceManifest(marketplace, home);
+    const snapshot = await marketplaceManifest(marketplace, home, apmHome);
     const plugins = snapshot.manifest?.plugins;
     if (Array.isArray(plugins)) {
       for (const pluginName of pluginNames) {

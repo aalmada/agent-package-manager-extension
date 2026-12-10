@@ -39,6 +39,7 @@ async function fixture(operation: (home: string) => Promise<void>) {
   const apmHome = process.env.APM_HOME;
   process.env.APM_CACHE_DIR = join(home, 'cache');
   delete process.env.GITHUB_HOST;
+  delete process.env.APM_HOME;
   try {
     await mkdir(join(home, '.apm'));
     await writeFile(join(home, '.apm', 'marketplaces.json'), JSON.stringify({ marketplaces: [
@@ -122,11 +123,11 @@ test('hosted JSON marketplace URLs do not resolve as repository credentials', as
       token: 'must-not-inject', username: 'apm', scheme: 'basic'
     }]);
     assert.deepEqual(await cliEnvironment(added.auth,
-      ['marketplace', 'add', 'https://dev.azure.com/org/project/marketplace.json', '--name', 'catalog'], home, home), {});
+      ['marketplace', 'add', 'https://dev.azure.com/org/project/marketplace.json/', '--name', 'catalog'], home, home), {});
     assert.deepEqual(added.calls, []);
 
     const catalogs = [
-      { name: 'azure-json', source: 'https://dev.azure.com/org/project/marketplace.json',
+      { name: 'azure-json', source: 'https://dev.azure.com/org/project/marketplace.json/',
         repository: repository('org/project/_git/marketplace.json', 'https://dev.azure.com', 'azure'), username: 'apm' },
       { name: 'gitlab-json', source: 'https://gitlab.com/group/project/marketplace.json',
         repository: repository('group/project/marketplace.json', 'https://gitlab.com', 'gitlab'), username: 'oauth2' }
@@ -145,6 +146,56 @@ test('hosted JSON marketplace URLs do not resolve as repository credentials', as
       assert.deepEqual(calls, [], `${catalog.name} must not be resolved as a Git repository`);
     }
   });
+});
+
+test('private JSON-named repositories retain managed marketplace credentials', async () => {
+  await fixture(async home => {
+    const source = 'https://github.com/acme/catalog.json';
+    const catalogRepository = repository('acme/catalog.json');
+    const entry = { repository: catalogRepository, token: 'private-catalog-token', username: 'token', scheme: 'basic' as const };
+    const added = authentication([entry]);
+    assert.deepEqual(await cliEnvironment(added.auth, ['marketplace', 'add', source, '--name', 'private'], home, home),
+      githubEnvironment('private-catalog-token'));
+    assert.deepEqual(added.calls, [[catalogRepository]]);
+
+    await writeFile(join(home, '.apm', 'marketplaces.json'), JSON.stringify({ marketplaces: [
+      { name: 'private', url: source }
+    ] }));
+    const registered = authentication([entry]);
+    for (const command of ['update', 'check']) {
+      assert.deepEqual(await cliEnvironment(registered.auth, ['marketplace', command, 'private'], home, home),
+        githubEnvironment('private-catalog-token'));
+    }
+    assert.deepEqual(registered.calls, [[catalogRepository], [catalogRepository]]);
+  });
+});
+
+test('registered marketplace snapshots follow the resolved APM_HOME', async () => {
+  const previous = process.env.APM_HOME;
+  process.env.APM_HOME = '/inherited-apm-home-that-must-not-be-used';
+  try {
+    await fixture(async home => {
+      assert.equal(process.env.APM_HOME, undefined, 'Fixtures clear inherited APM_HOME before using temporary state');
+      const apmHome = join(home, 'custom-apm-home');
+      const cache = join(apmHome, 'cache', 'marketplace');
+      await mkdir(cache, { recursive: true });
+      await writeFile(join(apmHome, 'marketplaces.json'), JSON.stringify({ marketplaces: [
+        { name: 'catalog', url: 'https://github.com/team/repo-a' }
+      ] }));
+      await writeFile(join(cache, 'catalog.json'), JSON.stringify({ plugins: [
+        { name: 'plugin', source: { source: 'gitlab', repo: 'group/private' } }
+      ] }));
+      process.env.APM_HOME = apmHome;
+      const { auth, calls } = authentication([credential('team/repo-a', 'github-token')]);
+      const notices: string[] = [];
+      assert.deepEqual(await buildCliEnvironment(auth, ['install', 'plugin@catalog'], home, home, undefined,
+        undefined, { reportFallback: message => notices.push(message) }), {});
+      assert.deepEqual(calls, [], 'The GitLab plugin in the custom-home snapshot routes through APM');
+      assert.ok(notices.some(message => /Using APM CLI authentication/.test(message)));
+    });
+  } finally {
+    if (previous === undefined) delete process.env.APM_HOME; else process.env.APM_HOME = previous;
+  }
 });
 
 test('separate marketplace refreshes select different credentials for the same organization', async () => {
@@ -202,6 +253,7 @@ test('non-GitHub resolver operations use APM authentication without reading mana
     const sources = ['gitlab.com/group/subgroup/repo', 'dev.azure.com/org/project/repo',
       'dev.azure.com/org/project/_git/repo/skills/example', 'https://git.example.test/group/repo',
       'https://bitbucket.org/team/repo.git', 'git@gitea.example.test:team/repo.git',
+      'deploy@git.example.test:team/repo.git',
       'ssh://deploy@git.example.test/team/repo.git'];
     for (const source of sources) {
       const { auth, calls } = authentication();

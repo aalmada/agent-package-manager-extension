@@ -62,7 +62,7 @@ function providerRepositoryPath(host: RepositoryHost, url: URL, path: string): s
 /** HTTPS origin of a remote Git source, whether or not its host is approved. */
 export function sourceOrigin(source: string): string | undefined {
   const value = source.trim();
-  const ssh = /^git@([^/:\s]+):/.exec(value) ?? /^ssh:\/\/git@([^/:\s]+)[/:]/.exec(value);
+  const ssh = /^[^/@:\s]+@([^/:\s]+):/.exec(value) ?? /^ssh:\/\/[^/@:\s]+@([^/:\s]+)[/:]/.exec(value);
   if (ssh) return `https://${ssh[1].toLowerCase()}`;
   if (/^https:\/\//i.test(value)) {
     try {
