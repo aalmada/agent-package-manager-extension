@@ -65,6 +65,12 @@ test('account authorization failures remain explicit and prevent process startup
   await assert.rejects(client.execute(['marketplace', 'add', 'owner/private']), /Account authorization denied/);
 });
 
+test('GitHub sign-in reports cancelled or account-unavailable sessions explicitly', async () => {
+  const host = harness();
+  await assert.rejects(host.api.signInToGithub(), /cancelled or no account was available/i);
+  assert.equal(host.calls.at(-1)?.options.createIfNone, true);
+});
+
 test('Accounts tokens reach only child environments and are masked in captured and streamed output', async () => {
   const host = harness();
   host.state.token = 'opaque-account-credential';
