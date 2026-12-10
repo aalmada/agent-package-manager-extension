@@ -461,7 +461,9 @@ class ApmExtension implements vscode.Disposable {
     const retry = context?.retry;
     const pageGeneration = context?.pageGeneration;
     const source = labels.includes('Authentication Help') && item && !item.marketplace ? packageIdentity(item, item.installed ? item : undefined, true) : undefined;
-    const repository = context?.authenticationRepository ?? (source ? repositoryFromPackageSource(source, this.authentication.hosts()) : undefined);
+    const repository = context?.authenticationRepository ??
+      this.marketplaceManager?.pendingRepository(this.authentication.hosts()) ??
+      (source ? repositoryFromPackageSource(source, this.authentication.hosts()) : undefined);
     if (labels.includes('Authentication Help')) {
       labels.unshift('Manage Repository Accounts');
       if (!repository || repository.provider === 'github') labels.unshift('Sign in to GitHub');

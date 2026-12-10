@@ -2,6 +2,7 @@ import * as vscode from 'vscode';
 import { summarizeOutput } from './apm/adapters';
 import type { ApmClient } from './apm/client';
 import { parseProjectMarketplaces, projectManifestPath, readProjectManifest } from './apm/manifest';
+import { marketplaceRepository } from './apm/remoteMetadata';
 import { copyBlocked } from './config/marketplaceRows';
 import { redact } from './apm/redact';
 import type { ExecutionResult, Marketplace, Scope } from './apm/types';
@@ -13,6 +14,7 @@ import {
 import type { MarketplaceAction, MarketplaceScope } from './protocol';
 import { recoveryActions } from './apm/workflows';
 import { assertWorkspaceOpen } from './workspaceScope';
+import type { Repository, RepositoryHost } from './auth/repositories';
 
 const ADD_TIMEOUT = 5 * 60_000;
 
@@ -55,6 +57,12 @@ export class MarketplaceManager {
     const pending = this.pendingUserRegistration;
     if (!pending) return;
     await this.register(pending.entry, pending.replace);
+  }
+
+  pendingRepository(hosts: readonly RepositoryHost[]): Repository | undefined {
+    const pending = this.pendingUserRegistration;
+    return pending ? marketplaceRepository(
+      { name: pending.entry.name ?? defaultName(pending.entry), source: pending.entry.source }, hosts) : undefined;
   }
 
   async run(action: MarketplaceAction, scope?: MarketplaceScope, name?: string) {

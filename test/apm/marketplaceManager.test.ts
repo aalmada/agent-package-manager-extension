@@ -249,6 +249,9 @@ test('successful sign-in retries a failed user marketplace registration', async 
       return true;
     });
     assert.equal(h.commands.length, 1);
+    assert.deepEqual(JSON.parse(JSON.stringify(h.manager.pendingRepository([]))), {
+      provider: 'github', origin: 'https://github.com', path: 'acme/private'
+    });
     h.state.failExecute = false;
     await h.manager.retryPendingUserRegistration();
     assert.equal(h.commands.length, 2);
