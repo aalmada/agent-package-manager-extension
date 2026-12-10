@@ -69,7 +69,7 @@ function harness(shared?: SharedStorage) {
     registered: [] as Marketplace[],
     shownChoices: [] as string[][], warnings: [] as string[], warningChoice: undefined as string | undefined
   };
-  const calls: { provider: string; options: { silent?: boolean; account?: { id: string }; createIfNone?: boolean } }[] = [];
+  const calls: { provider: string; options: { silent?: boolean; account?: { id: string }; createIfNone?: boolean; clearSessionPreference?: boolean } }[] = [];
   const requests: { url: string; headers: Headers; options: RequestInit }[] = [];
   const values = new Map(storage.initialValues);
   const { secrets } = storage;
@@ -122,7 +122,7 @@ function harness(shared?: SharedStorage) {
       workspace: { get isTrusted() { return state.trusted; }, getConfiguration: () => ({ get: () => state.enterprise }) },
       authentication: {
         getAccounts: async () => state.accounts,
-        getSession: async (provider: string, _scopes: string[], options: { silent?: boolean; account?: { id: string }; createIfNone?: boolean }) => {
+        getSession: async (provider: string, _scopes: string[], options: { silent?: boolean; account?: { id: string }; createIfNone?: boolean; clearSessionPreference?: boolean }) => {
           calls.push({ provider, options });
           await state.sessionWait;
           if (state.providerError) throw state.providerError;
@@ -1453,6 +1453,16 @@ test('contextual recovery selects the failed repository without another reposito
   assert.equal(host.state.shownChoices.length, 1);
   assert.equal(host.requests[0].url, 'https://api.github.com/repos/org/direct');
   assert.ok(host.calls[0].options.createIfNone);
+});
+
+test('notification sign-in connects and verifies the exact repository account', async () => {
+  const host = harness();
+  host.state.respond = (_url, headers) => new Response('', { status: headers.has('Authorization') ? 200 : 404 });
+  await host.auth.connect(repo('private'));
+  assert.equal(host.calls.at(-1)?.options.createIfNone, true);
+  assert.equal(host.calls.at(-1)?.options.clearSessionPreference, true);
+  assert.equal(host.requests[0].url, 'https://api.github.com/repos/org/private');
+  assert.equal((await host.auth.marketplaceAuthentication({ name: 'private', source: 'org/private' }))?.status, 'account');
 });
 
 test('repository picker supports tokens for registered non-GitHub marketplaces', async () => {

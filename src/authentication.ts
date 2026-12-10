@@ -82,7 +82,7 @@ export async function githubEnvironment(): Promise<Record<string, string>> {
 
 export async function signInToGithub(): Promise<void> {
   if (!vscode.workspace.isTrusted) throw new Error('Trust this workspace before signing in to GitHub for APM.');
-  const session = await vscode.authentication.getSession('github', scopes, { createIfNone: true });
+  const session = await vscode.authentication.getSession('github', scopes, { createIfNone: true, clearSessionPreference: true });
   if (!session) throw new Error('GitHub sign-in was cancelled or no account was available.');
 }
 
@@ -652,6 +652,10 @@ export class RepositoryAuthentication implements vscode.Disposable {
   }
 
   /** Authentication choices for one marketplace's repository, or approval of its host. */
+  async connect(repository: Repository): Promise<void> {
+    await this.connectAccount(repository);
+  }
+
   async manageMarketplace(marketplace: Marketplace): Promise<void> {
     trust();
     const status = await this.marketplaceAuthentication(marketplace);
