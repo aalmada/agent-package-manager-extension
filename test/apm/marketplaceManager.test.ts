@@ -30,7 +30,8 @@ function harness(projects: Scope[], registrations: Marketplace[] = []) {
     onRegistryRead: undefined as (() => void) | undefined,
     onApplyEdit: undefined as (() => void) | undefined,
     dropPath: false,
-    failExecute: false
+    failExecute: false,
+    failPreflight: false
   };
   const prompts: Input[] = [], warnings: string[] = [], commands: string[][] = [];
   const authenticated: Marketplace[] = [], checked: Marketplace[] = [];
@@ -108,7 +109,9 @@ function harness(projects: Scope[], registrations: Marketplace[] = []) {
     serialize: async (operation: () => Promise<void>) => operation(),
     log() {}, changed() {},
     authenticate: async (marketplace: Marketplace) => { authenticated.push(marketplace); },
-    checkAccess: async (marketplace: Marketplace) => { checked.push(marketplace); }, accounts: async () => {}
+    checkAccess: async (marketplace: Marketplace) => { checked.push(marketplace); },
+    preflight: async () => { if (state.failPreflight) throw new Error('No authorized account can access this repository.'); },
+    accounts: async () => {}
   };
   const module: { exports: Record<string, unknown> } = { exports: {} };
   runInNewContext(source, {
@@ -244,8 +247,28 @@ test('successful sign-in retries a failed user marketplace registration', async 
     });
     assert.equal(h.commands.length, 1);
     h.state.failExecute = false;
-    await h.manager.retryPendingUserRegistration();
+    await h.manager.retryPendingRegistration();
     assert.equal(h.commands.length, 2);
     assert.ok(h.state.registrations.some(entry => entry.name === 'private'));
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+test('project marketplace add preflights authentication and retries its declaration', async () => {
+  const { root, first } = await projects();
+  try {
+    const h = harness([first]);
+    h.state.failPreflight = true;
+    h.state.inputs = ['https://github.com/acme/private', 'private', ''];
+    await assert.rejects(h.manager.run('add', 'project'), error => {
+      const failure = error as MarketplaceRegistrationError;
+      assert.equal(failure.marketplace.source, 'https://github.com/acme/private');
+      assert.match(failure.message, /No authorized account/);
+      return true;
+    });
+    assert.equal(declaredMarketplaces(await readFile(join(first.path, 'apm.yml'), 'utf8'), root).length, 1);
+    h.state.failPreflight = false;
+    await h.manager.retryPendingRegistration();
+    const declarations = declaredMarketplaces(await readFile(join(first.path, 'apm.yml'), 'utf8'), root);
+    assert.deepEqual(declarations.map(entry => entry.name), ['team', 'private']);
   } finally { await rm(root, { recursive: true, force: true }); }
 });
