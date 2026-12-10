@@ -30,10 +30,9 @@ function harness(projects: Scope[], registrations: Marketplace[] = []) {
     onRegistryRead: undefined as (() => void) | undefined,
     onApplyEdit: undefined as (() => void) | undefined,
     dropPath: false,
-    failExecute: false,
-    failPreflight: false
+    failExecute: false
   };
-  const prompts: Input[] = [], warnings: string[] = [], commands: string[][] = [];
+  const prompts: Input[] = [], warnings: string[] = [], commands: string[][] = [], registryCommands: string[][] = [];
   const authenticated: Marketplace[] = [], checked: Marketplace[] = [];
   const documents = new Map<string, { setText(text: string): void }>();
   const vscode = {
@@ -81,6 +80,11 @@ function harness(projects: Scope[], registrations: Marketplace[] = []) {
   };
   const client = {
     getMarketplaces: async () => { state.onRegistryRead?.(); return state.registrations; },
+    getCommandMarketplaces: async (args: readonly string[]) => {
+      registryCommands.push([...args]);
+      state.onRegistryRead?.();
+      return state.registrations;
+    },
     supports: async () => true,
     execute: async (args: string[]) => {
       commands.push(args);
@@ -110,7 +114,6 @@ function harness(projects: Scope[], registrations: Marketplace[] = []) {
     log() {}, changed() {},
     authenticate: async (marketplace: Marketplace) => { authenticated.push(marketplace); },
     checkAccess: async (marketplace: Marketplace) => { checked.push(marketplace); },
-    preflight: async () => { if (state.failPreflight) throw new Error('No authorized account can access this repository.'); },
     accounts: async () => {}
   };
   const module: { exports: Record<string, unknown> } = { exports: {} };
@@ -121,7 +124,7 @@ function harness(projects: Scope[], registrations: Marketplace[] = []) {
   const constructor = module.exports.MarketplaceManager;
   if (typeof constructor !== 'function') throw new Error('MarketplaceManager was not exported.');
   const manager = Reflect.construct(constructor, [host]) as MarketplaceManager;
-  return { manager, state, prompts, warnings, commands, authenticated, checked };
+  return { manager, state, prompts, warnings, commands, registryCommands, authenticated, checked };
 }
 
 test('project authentication and access checks use the effective marketplace source', async () => {
@@ -247,28 +250,12 @@ test('successful sign-in retries a failed user marketplace registration', async 
     });
     assert.equal(h.commands.length, 1);
     h.state.failExecute = false;
-    await h.manager.retryPendingRegistration();
+    await h.manager.retryPendingUserRegistration();
     assert.equal(h.commands.length, 2);
+    assert.deepEqual(h.registryCommands, [
+      ['marketplace', 'list'], ['marketplace', 'add', 'https://github.com/acme/private', '--name', 'private'],
+      ['marketplace', 'add', 'https://github.com/acme/private', '--name', 'private']
+    ]);
     assert.ok(h.state.registrations.some(entry => entry.name === 'private'));
-  } finally { await rm(root, { recursive: true, force: true }); }
-});
-
-test('project marketplace add preflights authentication and retries its declaration', async () => {
-  const { root, first } = await projects();
-  try {
-    const h = harness([first]);
-    h.state.failPreflight = true;
-    h.state.inputs = ['https://github.com/acme/private', 'private', ''];
-    await assert.rejects(h.manager.run('add', 'project'), error => {
-      const failure = error as MarketplaceRegistrationError;
-      assert.equal(failure.marketplace.source, 'https://github.com/acme/private');
-      assert.match(failure.message, /No authorized account/);
-      return true;
-    });
-    assert.equal(declaredMarketplaces(await readFile(join(first.path, 'apm.yml'), 'utf8'), root).length, 1);
-    h.state.failPreflight = false;
-    await h.manager.retryPendingRegistration();
-    const declarations = declaredMarketplaces(await readFile(join(first.path, 'apm.yml'), 'utf8'), root);
-    assert.deepEqual(declarations.map(entry => entry.name), ['team', 'private']);
   } finally { await rm(root, { recursive: true, force: true }); }
 });
