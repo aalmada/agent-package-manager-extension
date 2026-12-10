@@ -482,8 +482,10 @@ class ApmExtension implements vscode.Disposable {
     });
   }
   async signIn(repository?: Repository) {
-    if (repository) await this.authentication.connect(repository);
-    else await signInToGithub();
+    if (repository) {
+      await this.authentication.connect(repository);
+      await this.marketplaceManager.retryPendingUserRegistration();
+    } else await signInToGithub();
     this.authentication.invalidate();
     await this.refreshAll();
     void vscode.window.showInformationMessage('Signed in to GitHub for APM.');

@@ -29,7 +29,8 @@ function harness(projects: Scope[], registrations: Marketplace[] = []) {
     onWarning: undefined as (() => void) | undefined,
     onRegistryRead: undefined as (() => void) | undefined,
     onApplyEdit: undefined as (() => void) | undefined,
-    dropPath: false
+    dropPath: false,
+    failExecute: false
   };
   const prompts: Input[] = [], warnings: string[] = [], commands: string[][] = [];
   const authenticated: Marketplace[] = [], checked: Marketplace[] = [];
@@ -82,9 +83,22 @@ function harness(projects: Scope[], registrations: Marketplace[] = []) {
     supports: async () => true,
     execute: async (args: string[]) => {
       commands.push(args);
+      if (state.failExecute) return { stdout: '', stderr: 'authentication required', exitCode: 1 };
       const option = (name: string) => args[args.indexOf(name) + 1];
+      if (args[0] === 'marketplace' && args[1] === 'add') {
+        const name = option('--name');
+        const source = args[2];
+        if (name && source) {
+          state.registrations = [...state.registrations.filter(entry => entry.name !== name),
+            { name, source, ref: args.includes('--ref') ? option('--ref') : 'main',
+              ...(args.includes('--path') ? { path: option('--path') } : {}) }];
+        }
+        if (!args.includes('--yes')) return { stdout: 'ok', stderr: '', exitCode: 0 };
+      }
       state.registrations = state.registrations.map(entry => ({
-        ...entry, ref: option('--ref'), path: state.dropPath ? 'marketplace.json' : option('--path')
+        ...entry,
+        ...(args.includes('--ref') ? { ref: option('--ref') } : {}),
+        ...(args.includes('--path') ? { path: state.dropPath ? 'marketplace.json' : option('--path') } : {})
       }));
       return { stdout: 'ok', stderr: '', exitCode: 0 };
     }
@@ -212,5 +226,20 @@ test('changing a user ref preserves and verifies its registered catalog path', a
         'marketplace', 'add', 'https://github.com/acme/catalog', '--name', 'team', '--ref', 'v2', '--path', 'catalogs/custom.json', '--yes'
       ]);
     }
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+test('successful sign-in retries a failed user marketplace registration', async () => {
+  const { root, first, second } = await projects();
+  try {
+    const h = harness([first, second]);
+    h.state.failExecute = true;
+    h.state.inputs = ['https://github.com/acme/private', 'private', ''];
+    await assert.rejects(h.manager.run('add', 'user'), /Could not register marketplace "private"/);
+    assert.equal(h.commands.length, 1);
+    h.state.failExecute = false;
+    await h.manager.retryPendingUserRegistration();
+    assert.equal(h.commands.length, 2);
+    assert.ok(h.state.registrations.some(entry => entry.name === 'private'));
   } finally { await rm(root, { recursive: true, force: true }); }
 });
