@@ -162,7 +162,8 @@ class ApmExtension implements vscode.Disposable {
     this.authentication = new RepositoryAuthentication(context, async () => {
       const client = this.client(this.globalScope()), project = this.marketplaceProject();
       const declared = project ? await readProjectMarketplaces(project.path, client.home).catch(() => []) : [];
-      return { marketplaces: [...await client.getMarketplaces(), ...declared] };
+      const registered = await (client.getCommandMarketplaces?.(['marketplace', 'list']) ?? client.getMarketplaces());
+      return { marketplaces: [...registered, ...declared] };
     });
     this.subscriptions.push(this.authentication);
     this.search = context.workspaceState.get<string>('browserSearch', '');
@@ -178,7 +179,6 @@ class ApmExtension implements vscode.Disposable {
       changed: () => this.scheduleRefresh(),
       authenticate: async marketplace => { await this.authentication.manageMarketplace(marketplace); await this.refreshAll(); },
       checkAccess: marketplace => this.checkMarketplaceAccess(marketplace),
-      preflight: async marketplace => { await this.authentication.checkMarketplaceAccess(marketplace); },
       accounts: () => this.manageAccounts()
     });
     this.mcpManager = new McpManager({
@@ -486,7 +486,7 @@ class ApmExtension implements vscode.Disposable {
   async signIn(repository?: Repository) {
     if (repository) await this.authentication.connect(repository);
     else await signInToGithub();
-    await this.marketplaceManager.retryPendingRegistration();
+    await this.marketplaceManager.retryPendingUserRegistration();
     this.authentication.invalidate();
     await this.refreshAll();
     void vscode.window.showInformationMessage('Signed in to GitHub for APM.');
@@ -494,7 +494,7 @@ class ApmExtension implements vscode.Disposable {
   async manageAccounts(repository?: Repository, scope = this.scope()) {
     this.requireTrust();
     await this.authentication.manage(repository, scope.path);
-    await this.marketplaceManager.retryPendingRegistration();
+    await this.marketplaceManager.retryPendingUserRegistration();
     await this.refreshAll();
   }
   private async checkMarketplaceAccess(marketplace: Marketplace) {
@@ -745,7 +745,7 @@ class ApmExtension implements vscode.Disposable {
       if (!current()) return;
       await this.serialize('apm-mutations', async () => {
         if (!current()) return;
-        const registered = await client.getMarketplaces();
+        const registered = await (client.getCommandMarketplaces?.(['marketplace', 'list']) ?? client.getMarketplaces());
         registeredMarketplaces = registered;
         if (!current()) return;
         this.state.marketplaceConfig = await describeMarketplaces(registered, workspace, client.home, marketplace => this.authentication.marketplaceAuthentication(marketplace));
@@ -1506,7 +1506,7 @@ class ApmExtension implements vscode.Disposable {
     };
     const client = this.client(scope);
     return this.serialize('apm-mutations', async () => {
-      const registered = await client.getMarketplaces();
+      const registered = await (client.getCommandMarketplaces?.(['marketplace', 'list']) ?? client.getMarketplaces());
       const marketplaces = scope.kind === 'global' ? registered :
         mergeProjectMarketplaces(registered, await readProjectMarketplaces(scope.path, client.home));
       const [catalog, scanned] = await Promise.all([
