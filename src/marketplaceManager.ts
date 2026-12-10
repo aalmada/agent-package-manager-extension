@@ -41,6 +41,13 @@ const isJsonUrl = (source: string) => /^https?:\/\//i.test(source) && /\.json(?:
 /** Adds, removes, retargets, and copies marketplaces in the APM registry (user) and the root apm.yml (project). */
 export class MarketplaceManager {
   constructor(private readonly host: MarketplaceHost) {}
+  private pendingUserRegistration?: { entry: MarketplaceEntry; replace: boolean };
+
+  async retryPendingUserRegistration(): Promise<void> {
+    if (!this.pendingUserRegistration) return;
+    const pending = this.pendingUserRegistration;
+    await this.register(pending.entry, pending.replace);
+  }
 
   async run(action: MarketplaceAction, scope?: MarketplaceScope, name?: string) {
     if (!vscode.workspace.isTrusted) throw new Error('Trust this workspace before changing marketplaces.');
@@ -232,12 +239,14 @@ export class MarketplaceManager {
     const args = [...addArguments(entry), ...(replace ? ['--yes'] : [])];
     if (replace && !await client.supports(['marketplace', 'add'], ['--yes'])) throw new Error('This APM CLI cannot replace a registered marketplace non-interactively. Upgrade APM.');
     if (entry.path && !await client.supports(['marketplace', 'add'], ['--path'])) throw new Error('This APM CLI cannot preserve the registered catalog path. Upgrade APM.');
+    this.pendingUserRegistration = { entry: { ...entry }, replace };
     await this.mutate(`Registering marketplace ${entry.name}`, async () => {
       const result = await this.execute(client, args, ADD_TIMEOUT);
       const registered = await this.registered();
       if (result.exitCode !== 0 || !registered.some(marketplace => matches(entry, marketplace))) {
         throw new Error(`Could not register marketplace "${entry.name}": ${summary(result)}`);
       }
+      this.pendingUserRegistration = undefined;
     });
     void vscode.window.showInformationMessage(`Registered marketplace "${entry.name}".`);
   }
