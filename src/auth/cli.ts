@@ -85,7 +85,7 @@ export async function cliEnvironment(authentication: CliAuthentication, args: re
         const plugin = plugins.find(candidate => record(candidate) && candidate.name === pluginName);
         if (record(plugin)) {
           const source = remoteSource(plugin.source, marketplace, authentication.hosts());
-          if (source) repositories.set(repositoryKey(source.repository), source.repository);
+          if (source) addRepository(source.repository, source.location);
           else if (record(plugin.source) && [plugin.source.url, plugin.source.repo, plugin.source.repository]
             .some(value => typeof value === 'string' && !!value.trim())) unresolvedMarketplaceSource = true;
         }

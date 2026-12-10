@@ -573,6 +573,35 @@ test('packed URL and inferred marketplace sources participate in mixed-account c
   });
 });
 
+test('cached marketplace plugin SSH ports use APM authentication', async () => {
+  await fixture(async home => {
+    const cache = join(home, '.apm', 'cache', 'marketplace');
+    await mkdir(cache, { recursive: true });
+    for (const source of [
+      { type: 'url', url: 'ssh://git@github.com:443/team/repo-b' },
+      { source: 'github', repo: 'ssh://git@github.com:443/team/repo-b', url: 'https://github.com/team/ignored' }
+    ]) {
+      await writeFile(join(cache, 'first.json'), JSON.stringify({ plugins: [{ name: 'plugin', source }] }));
+      const { auth, calls } = authentication([credential('team/repo-a', 'managed-token')]);
+      const notices: string[] = [];
+      for (const args of [['install', 'plugin@first'], ['view', 'plugin@first', 'versions']]) {
+        assert.deepEqual(await buildCliEnvironment(auth, args, home, home, undefined, undefined,
+          { reportFallback: message => notices.push(message) }), {});
+      }
+      assert.deepEqual(calls, []);
+      assert.equal(notices.length, 2);
+    }
+    await writeFile(join(cache, 'first.json'), JSON.stringify({ plugins: [{
+      name: 'plugin', source: { source: 'github', repo: 'ssh://git@github.com/team/repo-b',
+        url: 'ssh://git@github.com:443/team/ignored' }
+    }] }));
+    const managed = authentication([credential('team/repo-a', 'managed-token')], []);
+    assert.deepEqual(await cliEnvironment(managed.auth, ['install', 'plugin@first'], home, home),
+      githubEnvironment('managed-token'));
+    assert.deepEqual(managed.calls[0], [repository('team/repo-a'), repository('team/repo-b')]);
+  });
+});
+
 test('an unverified remote marketplace source never receives a managed resolver credential', async () => {
   await fixture(async home => {
     const cache = join(home, '.apm', 'cache', 'marketplace');

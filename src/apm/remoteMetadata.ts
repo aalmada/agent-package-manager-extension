@@ -2,7 +2,7 @@ import { defaultGithubOrigin, githubApiBase, repositoryFromSource, type Reposito
 import { hasControlCharacters, record } from './adapters';
 import type { Marketplace } from './types';
 
-export interface RemoteSource { repository: Repository; path: string; ref: string }
+export interface RemoteSource { repository: Repository; location: string; path: string; ref: string }
 export interface RemoteTree { paths: string[]; truncated: boolean }
 const maxTreeBytes = 5 * 1024 * 1024;
 const maxTreeEntries = 50_000;
@@ -56,7 +56,7 @@ export function remoteSource(source: unknown, marketplace: Marketplace, hosts?: 
   if (typeof source === 'string') {
     if (/^[A-Za-z][A-Za-z0-9+.-]*:/.test(source) || source.includes('@')) return undefined;
     const repository = parent;
-    return repository ? { repository, path: repositoryPath(source), ref: repositoryRef(marketplace.ref || fragmentRef(marketplace.source) || 'HEAD') } : undefined;
+    return repository ? { repository, location: marketplace.source, path: repositoryPath(source), ref: repositoryRef(marketplace.ref || fragmentRef(marketplace.source) || 'HEAD') } : undefined;
   }
   if (!record(source)) return undefined;
   const explicitKind = [source.type, source.source, source.kind]
@@ -92,7 +92,7 @@ export function remoteSource(source: unknown, marketplace: Marketplace, hosts?: 
     repositoryPath(typeof source.path === 'string' ? source.path : typeof source.subdir === 'string' ? source.subdir : '');
   const ref = typeof source.sha === 'string' && /^[a-f0-9]{40}$/i.test(source.sha) ? source.sha :
     typeof source.ref === 'string' && source.ref ? source.ref : fragmentRef(location) || 'HEAD';
-  return { repository, path, ref: repositoryRef(ref) };
+  return { repository, location: locationValue.trim(), path, ref: repositoryRef(ref) };
 }
 
 /** Refs select versions of a package; its repository and subdirectory identify the package itself. */
