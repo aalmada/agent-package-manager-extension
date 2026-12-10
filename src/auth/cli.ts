@@ -64,7 +64,7 @@ export async function cliEnvironment(authentication: CliAuthentication, args: re
     const sshPort = /^ssh:\/\/[^/]+:(\d+)(?:\/|$)/i.exec(source)?.[1];
     if (sshPort && Number(sshPort) !== 22) unmanagedRemoteSource = true;
     if (repository) repositories.set(repositoryKey(repository), repository);
-    else if (sourceOrigin(source) || /^(?:ssh|http):\/\//i.test(source)) unmanagedRemoteSource = true;
+    else if (sourceOrigin(source) || /^(?:ssh|http|git):\/\//i.test(source)) unmanagedRemoteSource = true;
   };
   const add = (source: unknown, origin: string, packageSource = false) => {
     if (typeof source !== 'string' || /^(?:file:|\/|\.\/|\.\.\/)/.test(source)) return;

@@ -360,6 +360,27 @@ test('HTTP and non-git SCP sources in mixed operations bypass managed credential
   });
 });
 
+test('git transport in a mixed-provider manifest bypasses managed credentials', async () => {
+  await fixture(async home => {
+    const { auth, calls } = authentication([
+      credential('team/repo-a', 'first-token'),
+      credential('team/repo-b', 'second-token')
+    ]);
+    const notices: string[] = [];
+    for (const source of ['git://gitlab.com/group/repo.git', 'GIT://github.com/team/repo.git']) {
+      await writeFile(join(home, 'apm.yml'),
+        `dependencies:\n  apm:\n    - team/repo-a\n    - team/repo-b\n    - ${source}\n`);
+      for (const command of ['install', 'update']) {
+        assert.deepEqual(await buildCliEnvironment(auth, [command], home, home, undefined, undefined,
+          { reportFallback: message => notices.push(message) }), {});
+      }
+    }
+    assert.deepEqual(calls, []);
+    assert.equal(notices.length, 4);
+    assert.ok(notices.every(message => /Using APM CLI authentication/.test(message)));
+  });
+});
+
 test('port-qualified remote sources in mixed operations bypass managed credentials', async () => {
   await fixture(async home => {
     for (const source of ['git.example.test:8443/team/repo', 'github.com:8443/team/repo',
