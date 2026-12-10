@@ -178,6 +178,7 @@ class ApmExtension implements vscode.Disposable {
       changed: () => this.scheduleRefresh(),
       authenticate: async marketplace => { await this.authentication.manageMarketplace(marketplace); await this.refreshAll(); },
       checkAccess: marketplace => this.checkMarketplaceAccess(marketplace),
+      preflight: async marketplace => { await this.authentication.checkMarketplaceAccess(marketplace); },
       accounts: () => this.manageAccounts()
     });
     this.mcpManager = new McpManager({
@@ -485,7 +486,7 @@ class ApmExtension implements vscode.Disposable {
   async signIn(repository?: Repository) {
     if (repository) await this.authentication.connect(repository);
     else await signInToGithub();
-    await this.marketplaceManager.retryPendingUserRegistration();
+    await this.marketplaceManager.retryPendingRegistration();
     this.authentication.invalidate();
     await this.refreshAll();
     void vscode.window.showInformationMessage('Signed in to GitHub for APM.');
@@ -493,7 +494,7 @@ class ApmExtension implements vscode.Disposable {
   async manageAccounts(repository?: Repository, scope = this.scope()) {
     this.requireTrust();
     await this.authentication.manage(repository, scope.path);
-    await this.marketplaceManager.retryPendingUserRegistration();
+    await this.marketplaceManager.retryPendingRegistration();
     await this.refreshAll();
   }
   private async checkMarketplaceAccess(marketplace: Marketplace) {

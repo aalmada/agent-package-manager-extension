@@ -28,6 +28,8 @@ export interface MarketplaceHost {
   authenticate(marketplace: Marketplace): Promise<void>;
   /** Explicit network check of a marketplace repository. */
   checkAccess(marketplace: Marketplace): Promise<void>;
+  /** Silent repository access preflight before writing a project marketplace declaration. */
+  preflight(marketplace: Marketplace): Promise<void>;
   /** The general repository accounts menu. */
   accounts(): Promise<void>;
 }
@@ -48,12 +50,15 @@ const isJsonUrl = (source: string) => /^https?:\/\//i.test(source) && /\.json(?:
 /** Adds, removes, retargets, and copies marketplaces in the APM registry (user) and the root apm.yml (project). */
 export class MarketplaceManager {
   constructor(private readonly host: MarketplaceHost) {}
-  private pendingUserRegistration?: { entry: MarketplaceEntry; replace: boolean };
+  private pendingRegistration?:
+    | { scope: 'user'; entry: MarketplaceEntry; replace: boolean }
+    | { scope: 'project'; project: Scope; entry: DeclaredMarketplace; done: string; marketplace: Marketplace };
 
-  async retryPendingUserRegistration(): Promise<void> {
-    if (!this.pendingUserRegistration) return;
-    const pending = this.pendingUserRegistration;
-    await this.register(pending.entry, pending.replace);
+  async retryPendingRegistration(): Promise<void> {
+    const pending = this.pendingRegistration;
+    if (!pending) return;
+    if (pending.scope === 'user') await this.register(pending.entry, pending.replace);
+    else await this.declareProject(pending.project, pending.entry, pending.done, pending.marketplace);
   }
 
   async run(action: MarketplaceAction, scope?: MarketplaceScope, name?: string) {
@@ -166,8 +171,11 @@ export class MarketplaceManager {
       ref = value.trim();
     }
     if (scope === 'user') await this.register({ ...entry!, name: name.trim(), ...(ref ? { ref } : {}) });
-    else await this.editProject(project!, text => addDeclaredMarketplace(text, { name: name.trim(), source: source.trim(), ...(ref ? { ref } : {}) }, this.host.home),
-      `Added marketplace "${name.trim()}" to ${where}.`);
+    else {
+      const declared = { name: name.trim(), source: source.trim(), ...(ref ? { ref } : {}) };
+      const marketplace = { ...declared, projectDeclared: true };
+      await this.declareProject(project!, declared, `Added marketplace "${name.trim()}" to ${where}.`, marketplace);
+    }
   }
 
   private async confirm(message: string, action: string) {
@@ -246,7 +254,7 @@ export class MarketplaceManager {
     const args = [...addArguments(entry), ...(replace ? ['--yes'] : [])];
     if (replace && !await client.supports(['marketplace', 'add'], ['--yes'])) throw new Error('This APM CLI cannot replace a registered marketplace non-interactively. Upgrade APM.');
     if (entry.path && !await client.supports(['marketplace', 'add'], ['--path'])) throw new Error('This APM CLI cannot preserve the registered catalog path. Upgrade APM.');
-    this.pendingUserRegistration = { entry: { ...entry }, replace };
+    this.pendingRegistration = { scope: 'user', entry: { ...entry }, replace };
     await this.mutate(`Registering marketplace ${entry.name}`, async () => {
       const result = await this.execute(client, args, ADD_TIMEOUT);
       const registered = await this.registered();
@@ -255,9 +263,23 @@ export class MarketplaceManager {
           { name: entry.name ?? defaultName(entry), source: entry.source, ...(entry.ref ? { ref: entry.ref } : {}),
             ...(entry.path ? { path: entry.path } : {}) });
       }
-      this.pendingUserRegistration = undefined;
+      this.pendingRegistration = undefined;
     });
     void vscode.window.showInformationMessage(`Registered marketplace "${entry.name}".`);
+  }
+
+  private async declareProject(project: Scope, entry: DeclaredMarketplace, done: string, marketplace: Marketplace) {
+    this.pendingRegistration = { scope: 'project', project, entry: { ...entry }, done, marketplace: { ...marketplace } };
+    try {
+      if (!isJsonUrl(entry.source) && !/^file:|^(?:\/|~|[A-Za-z]:[\\/]|\.{1,2}[\\/])/.test(entry.source)) {
+        await this.host.preflight(marketplace);
+      }
+    } catch (error) {
+      throw new MarketplaceRegistrationError(`Could not add marketplace "${entry.name}" to ${project.label}/apm.yml: ${
+        error instanceof Error ? error.message : String(error)}`, marketplace);
+    }
+    await this.editProject(project, text => addDeclaredMarketplace(text, entry, this.host.home), done);
+    this.pendingRegistration = undefined;
   }
 
   private execute(client: ApmClient, args: string[], timeoutMs?: number) {
