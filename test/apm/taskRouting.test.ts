@@ -311,6 +311,17 @@ test('global marketplace authentication failures retain the repository for sign-
   assert.deepEqual(selected, repository);
 });
 
+test('rate-limit recovery uses the pending global marketplace repository', async () => {
+  const h = harness({ errorChoice: 'Sign in to GitHub' });
+  const repository = { provider: 'github' as const, origin: 'https://github.com', path: 'org/private-marketplace' };
+  Reflect.set(h.extension, 'marketplaceManager', { pendingRepository: () => repository });
+  let selected: unknown;
+  Reflect.set(h.extension, 'signIn', async (repository: unknown) => { selected = repository; });
+  h.extension.report(new Error('Repository service rate limit reached for anonymous requests. Set up repository authentication.'));
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(selected, repository);
+});
+
 test('non-GitHub authentication errors do not offer GitHub sign-in', async () => {
   const h = harness({ errorChoice: 'Manage Repository Accounts' });
   const panel: Panel = {
