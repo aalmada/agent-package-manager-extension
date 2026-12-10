@@ -70,7 +70,7 @@ export function sourceOrigin(source: string): string | undefined {
       return url.username || url.password ? undefined : url.origin;
     } catch { return undefined; }
   }
-  const qualified = /^([a-z0-9-]+(?:\.[a-z0-9-]+)+)\/[^/\s]+\/[^\s]+$/i.exec(value);
+  const qualified = /^([a-z0-9_-]+(?:\.[a-z0-9_-]+)*\.(?:[a-z0-9_-]+\.?)?(?::\d{1,5})?)\/[^/\s]+\/[^\s]+$/i.exec(value);
   return qualified ? `https://${qualified[1].toLowerCase()}` : undefined;
 }
 

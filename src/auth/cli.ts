@@ -61,6 +61,8 @@ export async function cliEnvironment(authentication: CliAuthentication, args: re
   let unresolvedMarketplaceSource = false;
   let unmanagedRemoteSource = false;
   const addRepository = (repository: Repository | undefined, source: string) => {
+    const sshPort = /^ssh:\/\/[^/]+:(\d+)(?:\/|$)/i.exec(source)?.[1];
+    if (sshPort && Number(sshPort) !== 22) unmanagedRemoteSource = true;
     if (repository) repositories.set(repositoryKey(repository), repository);
     else if (sourceOrigin(source) || /^(?:ssh|http):\/\//i.test(source)) unmanagedRemoteSource = true;
   };

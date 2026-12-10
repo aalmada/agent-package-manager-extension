@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { defaultGithubOrigin, repositoryForRequest, repositoryFromPackageSource, repositoryFromSource, repositoryKey, repositoryProbeUrl } from '../../src/auth/repositories';
+import { defaultGithubOrigin, repositoryForRequest, repositoryFromPackageSource, repositoryFromSource, repositoryKey, repositoryProbeUrl, sourceOrigin } from '../../src/auth/repositories';
 
 test('repository sources normalize transport and preserve provider-specific paths', () => {
   for (const source of ['owner/repo', 'github.com/owner/repo', 'https://github.com/owner/repo.git#main', 'git@github.com:owner/repo.git', 'ssh://git@github.com/owner/repo']) {
@@ -41,6 +41,13 @@ test('repository parsing rejects credentials, traversal and unapproved origins',
     assert.equal(repositoryFromSource(source), undefined, source);
   }
   assert.equal(repositoryFromSource('https://enterprise.test/a/b', [{ origin: 'https://enterprise.test', provider: 'github' }])?.origin, 'https://enterprise.test');
+});
+
+test('source origins retain ports on host-qualified shorthand', () => {
+  assert.equal(sourceOrigin('git.example.test:8443/team/repo#main'), 'https://git.example.test:8443');
+  assert.equal(sourceOrigin('git.example.test/team/repo'), 'https://git.example.test');
+  assert.equal(sourceOrigin('git.example.test.:8443/team/repo'), 'https://git.example.test.:8443');
+  assert.equal(sourceOrigin('owner/repo'), undefined);
 });
 
 test('GitHub credential identities ignore path casing without merging origins or other providers', () => {

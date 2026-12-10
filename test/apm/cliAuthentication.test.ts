@@ -360,6 +360,29 @@ test('HTTP and non-git SCP sources in mixed operations bypass managed credential
   });
 });
 
+test('port-qualified remote sources in mixed operations bypass managed credentials', async () => {
+  await fixture(async home => {
+    for (const source of ['git.example.test:8443/team/repo', 'github.com:8443/team/repo',
+      'git.example.test.:8443/team/repo', 'ssh://git@github.com:443/team/repo']) {
+      const { auth, calls } = authentication([credential('team/repo-a', 'managed-github-token')],
+        [repository('team/repo-a'), repository('team/unrelated')]);
+      const notices: string[] = [];
+      await writeFile(join(home, 'apm.yml'), `dependencies:\n  apm:\n    - team/repo-a\n    - ${source}\n`);
+      assert.deepEqual(await buildCliEnvironment(auth, ['install'], home, home, undefined, undefined,
+        { reportFallback: message => notices.push(message) }), {}, source);
+      await writeFile(join(home, 'apm.yml'), 'dependencies:\n  apm:\n    - team/repo-a\n');
+      assert.deepEqual(await buildCliEnvironment(auth, ['install', source], home, home, undefined, undefined,
+        { reportFallback: message => notices.push(message) }), {}, source);
+      await writeFile(join(home, 'apm.lock.yaml'), `dependencies:\n  apm:\n    - ${source}\n`);
+      assert.deepEqual(await buildCliEnvironment(auth, ['update'], home, home, undefined, undefined,
+        { reportFallback: message => notices.push(message) }), {}, source);
+      await rm(join(home, 'apm.lock.yaml'));
+      assert.deepEqual(calls, []);
+      assert.equal(notices.length, 3);
+    }
+  });
+});
+
 test('non-GitHub installs preserve inherited CLI authentication through process startup', async () => {
   await fixture(async home => {
     const previous = process.env.GITLAB_APM_PAT;
