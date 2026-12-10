@@ -15,6 +15,11 @@ const hash = (value: string) => createHash('sha256').update(value).digest('hex')
 const exec = promisify(execFile);
 const safeName = (value: string) => value.replace(/[^a-zA-Z0-9._-]/g, '_').replace(/^[._]+|[._]+$/g, '') || 'unnamed';
 
+export function metadataPath(root: string, ...components: string[]): string {
+  if (!root) return join(...components);
+  return `${root}${root.endsWith(sep) ? '' : sep}${join(...components)}`;
+}
+
 export async function readOptional(path: string): Promise<string | undefined> {
   try {
     if ((await stat(path)).size > 10 * 1024 * 1024) throw new Error('APM metadata exceeds the 10 MB safety limit.');
@@ -33,7 +38,7 @@ function marketplaceData(text: string, arrayKey: string, error: string): { data:
 
 /** Reads APM's marketplace registry (current url and legacy owner/repo shapes) without writing it. */
 export async function readMarketplaces(home: string, apmHome = join(home, '.apm')): Promise<Marketplace[]> {
-  const registryPath = `${apmHome}${apmHome.endsWith(sep) ? '' : sep}marketplaces.json`;
+  const registryPath = metadataPath(apmHome, 'marketplaces.json');
   const text = await readOptional(registryPath);
   if (text === undefined) return [];
   const { entries } = marketplaceData(text, 'marketplaces', 'Invalid APM marketplace registry.');
@@ -49,7 +54,7 @@ export async function readMarketplaces(home: string, apmHome = join(home, '.apm'
 }
 
 export const projectManifestName = 'apm.yml';
-export function projectManifestPath(root: string): string { return join(root, projectManifestName); }
+export function projectManifestPath(root: string): string { return metadataPath(root, projectManifestName); }
 /** Reads the project manifest fresh from disk; cached presence state may be stale. */
 export function readProjectManifest(root: string): Promise<string | undefined> { return readOptional(projectManifestPath(root)); }
 export async function hasProjectManifest(root: string): Promise<boolean> { return await readProjectManifest(root) !== undefined; }
@@ -263,7 +268,7 @@ export async function marketplaceManifest(marketplace: Marketplace, home: string
     for (const candidate of direct ? [''] : paths) {
       const identity = [kind, cacheSource, ref, candidate].join('\0');
       const key = `project__${hash(identity).slice(0, 16)}`;
-      const text = await readOptional(join(apmHome, 'cache', 'marketplace', `${key}.json`));
+      const text = await readOptional(metadataPath(apmHome, 'cache', 'marketplace', `${key}.json`));
       if (text !== undefined) return { manifest: parseManifest(text) };
     }
     projectGit = kind === 'git';
@@ -276,7 +281,7 @@ export async function marketplaceManifest(marketplace: Marketplace, home: string
       `url__${hash(source).slice(0, 16)}`
     ];
     for (const key of candidates) {
-      const text = await readOptional(join(apmHome, 'cache', 'marketplace', `${safeName(key)}.json`));
+      const text = await readOptional(metadataPath(apmHome, 'cache', 'marketplace', `${safeName(key)}.json`));
       if (text !== undefined) return { manifest: parseManifest(text) };
     }
   }

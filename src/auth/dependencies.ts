@@ -1,7 +1,6 @@
-import { join } from 'node:path';
 import { parse as parseYaml } from 'yaml';
 import { record } from '../apm/adapters';
-import { readOptional } from '../apm/manifest';
+import { metadataPath, readOptional } from '../apm/manifest';
 import { defaultGithubOrigin, qualifyHostlessSource, repositoryFromPackageSource, type Repository, type RepositoryHost } from './repositories';
 
 function manifestDefaultOrigin(document: Record<string, unknown>, fallback: string): string {
@@ -16,7 +15,7 @@ function manifestDefaultOrigin(document: Record<string, unknown>, fallback: stri
 /** Reads only the manifest's shorthand host for a remote version lookup. */
 export async function dependencyDefaultOrigin(root: string): Promise<string> {
   const fallback = defaultGithubOrigin();
-  const text = await readOptional(join(root, 'apm.yml'));
+  const text = await readOptional(metadataPath(root, 'apm.yml'));
   if (text === undefined) return fallback;
   const document: unknown = parseYaml(text);
   if (!record(document)) throw new Error('Cannot read authentication context from apm.yml: expected an object.');
@@ -28,7 +27,7 @@ export async function dependencyContext(root: string): Promise<{ expressions: st
   const expressions: string[] = [];
   let defaultOrigin = defaultGithubOrigin();
   for (const name of ['apm.yml', 'apm.lock.yaml']) {
-    const text = await readOptional(join(root, name));
+    const text = await readOptional(metadataPath(root, name));
     if (text === undefined) continue;
     const document: unknown = parseYaml(text);
     if (!record(document)) throw new Error(`Cannot read authentication context from ${name}: expected an object.`);

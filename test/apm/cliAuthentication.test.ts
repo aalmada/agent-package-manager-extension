@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises';
+import { mkdtemp, mkdir, writeFile, rm, symlink } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { cliEnvironment as buildCliEnvironment, type CliAuthentication, type CliCredential } from '../../src/auth/cli';
@@ -198,6 +198,68 @@ test('registered marketplace snapshots follow the resolved APM_HOME', async () =
   } finally {
     if (previous === undefined) delete process.env.APM_HOME; else process.env.APM_HOME = previous;
   }
+});
+
+test('authentication context preserves symlink traversal in APM_HOME', { skip: process.platform === 'win32' }, async () => {
+  await fixture(async home => {
+    const cwd = join(home, 'project'), actual = join(home, 'actual', 'registry'), normalized = join(cwd, 'registry');
+    await mkdir(join(home, 'actual', 'child'), { recursive: true });
+    for (const root of [actual, normalized]) await mkdir(join(root, 'cache', 'marketplace'), { recursive: true });
+    await symlink(join(home, 'actual', 'child'), join(cwd, 'link'), 'dir');
+    for (const root of [actual, normalized]) {
+      await writeFile(join(root, 'marketplaces.json'), JSON.stringify({ marketplaces: [
+        { name: 'catalog', url: 'https://github.com/team/repo-a' }
+      ] }));
+    }
+    const gitlabPlugin = JSON.stringify({ plugins: [{ name: 'plugin', source: { source: 'gitlab', repo: 'group/private' } }] });
+    const githubPlugin = JSON.stringify({ plugins: [{ name: 'plugin', source: { source: 'github', repo: 'team/repo-a' } }] });
+    const projectKey = createHash('sha256').update('github\0https://github.com/team/repo-a\0main\0marketplace.json').digest('hex').slice(0, 16);
+    for (const [root, content] of [[actual, gitlabPlugin], [normalized, githubPlugin]]) {
+      await writeFile(join(root, 'cache', 'marketplace', 'catalog.json'), content);
+      await writeFile(join(root, 'cache', 'marketplace', `project__${projectKey}.json`), content);
+    }
+    for (const configured of ['link/../registry', '~/project/link/../registry']) {
+      process.env.APM_HOME = configured;
+      const { auth, calls } = authentication([credential('team/repo-a', 'must-not-inject')]);
+      const assertFallback = async (args: string[], root = cwd) => {
+        const notices: string[] = [];
+        assert.deepEqual(await buildCliEnvironment(auth, args, root, home, undefined, undefined,
+          { reportFallback: message => notices.push(message) }), {});
+        assert.ok(notices.some(message => /Using APM CLI authentication/.test(message)));
+        assert.deepEqual(calls, []);
+      };
+      for (const name of ['apm.yml', 'apm.lock.yaml']) {
+        await writeFile(join(actual, name), 'dependencies:\n  apm:\n    - gitlab.com/group/private\n');
+        await writeFile(join(normalized, name), 'dependencies:\n  apm:\n    - team/repo-a\n');
+        await assertFallback(['install', 'team/repo-a', '--global']);
+        await rm(join(actual, name));
+        await rm(join(normalized, name));
+      }
+      await writeFile(join(actual, 'apm.yml'), 'default_host: gitlab.com\n');
+      await writeFile(join(normalized, 'apm.yml'), 'default_host: github.com\n');
+      await assertFallback(['view', 'team/repo-a', 'versions', '--global']);
+      await rm(join(actual, 'apm.yml'));
+      await rm(join(normalized, 'apm.yml'));
+      await assertFallback(['install', 'plugin@catalog', '--global']);
+      await writeFile(join(cwd, 'apm.yml'), JSON.stringify({
+        marketplaces: [{ name: 'catalog', source: 'team/repo-a' }]
+      }));
+      await assertFallback(['install', 'plugin@catalog']);
+      await rm(join(cwd, 'apm.yml'));
+    }
+    process.env.APM_HOME = actual;
+    await writeFile(join(actual, 'apm.yml'), JSON.stringify({
+      marketplaces: [{ name: 'project-only', source: 'team/repo-a' }],
+      dependencies: { apm: ['team/repo-a'] }
+    }));
+    await writeFile(join(normalized, 'apm.yml'), 'dependencies:\n  apm:\n    - team/repo-a\n');
+    const { auth, calls } = authentication([credential('team/repo-a', 'must-not-inject')]);
+    const notices: string[] = [];
+    assert.deepEqual(await buildCliEnvironment(auth, ['install', 'plugin@project-only'], `${cwd}/link/../registry`, home,
+      undefined, undefined, { reportFallback: message => notices.push(message) }), {});
+    assert.deepEqual(calls, []);
+    assert.ok(notices.some(message => /Using APM CLI authentication/.test(message)));
+  });
 });
 
 test('separate marketplace refreshes select different credentials for the same organization', async () => {
