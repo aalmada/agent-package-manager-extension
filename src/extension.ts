@@ -2222,7 +2222,7 @@ class ApmExtension implements vscode.Disposable {
         catch (error) {
           if (error instanceof MarketplaceRegistrationError) {
             context.authenticationRepository = marketplaceRepository(error.marketplace, this.authentication.hosts());
-          }
+          } else if (error instanceof RepositoryAccessError) context.authenticationRepository = error.repository;
           throw error;
         }
         break;

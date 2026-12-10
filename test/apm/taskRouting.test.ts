@@ -15,7 +15,7 @@ import { parseMessage } from '../../src/protocol';
 import { withCatalogInfo } from '../../src/apm/packageState';
 
 const bundle = buildSync({
-  stdin: { contents: `${readFileSync('src/extension.ts', 'utf8')}\nexport { ApmExtension, ApmError };`, resolveDir: resolve('src'), loader: 'ts' },
+  stdin: { contents: `${readFileSync('src/extension.ts', 'utf8')}\nexport { ApmExtension, ApmError, RepositoryAccessError };`, resolveDir: resolve('src'), loader: 'ts' },
   bundle: true, write: false, platform: 'node', format: 'cjs', external: ['vscode', 'proper-lockfile']
 }).outputFiles[0].text;
 const nodeRequire = createRequire(resolve('test/apm/taskRouting.test.ts'));
@@ -260,6 +260,7 @@ function harness(options: { failStart?: boolean; finishDuringStart?: boolean; fi
     extension.runCommand({ type: 'command', id, args: {}, options: commandOptions }, panel);
   return {
     extension, panel, run, finish, executions, argv, executionInputs, executionScopes, capabilityChecks, registryCommands, choices, messages, confirmations, confirmationDetails, progressLocations, pickers, prompts, notices, errors, errorActions, previews, opened, commands, contexts, saved, vscode,
+    RepositoryAccessError: Reflect.get(module.exports, 'RepositoryAccessError') as new (repository: NonNullable<Panel['authenticationRepository']>) => Error,
     counts: () => ({ serializations, refreshes, terminations, processListeners: processListeners.size, endListeners: endListeners.size })
   };
 }
@@ -292,6 +293,22 @@ test('direct package authentication errors offer contextual repository managemen
   h.extension.report(new Error('No authorized account can access a dependency.'), panel);
   await new Promise(resolve => setImmediate(resolve));
   assert.deepEqual(selected, panel.authenticationRepository);
+});
+
+test('global marketplace authentication failures retain the repository for sign-in retry', async () => {
+  const h = harness({ errorChoice: 'Sign in to GitHub' });
+  const repository = { provider: 'github' as const, origin: 'https://github.com', path: 'org/private-marketplace' };
+  Reflect.set(h.extension, 'marketplaceManager', {
+    run: async () => { throw new h.RepositoryAccessError(repository); }
+  });
+  let selected: unknown;
+  Reflect.set(h.extension, 'signIn', async (repository: unknown) => { selected = repository; });
+  const panel: Panel = { mode: 'gallery', gallery: true, extra: {} };
+  await assert.rejects(h.extension.handle({ type: 'marketplace', action: 'add', scope: 'user' }, panel), /No authorized account/);
+  h.extension.report(new Error(`No authorized account can access ${repository.origin}/${repository.path}.`), panel);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(panel.authenticationRepository, repository);
+  assert.deepEqual(selected, repository);
 });
 
 test('non-GitHub authentication errors do not offer GitHub sign-in', async () => {
