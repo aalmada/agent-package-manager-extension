@@ -310,8 +310,10 @@ class ApmExtension implements vscode.Disposable {
     this.requireTrust();
     const generation = this.authentication.generation;
     const scope = executionScope ?? this.state.scopes.find(item => item.kind === 'workspace' && item.path === cwd) ?? this.globalScope();
-    return cliEnvironment(this.authentication, args, cwd, homedir(), signal, pass,
-      async () => (await this.refreshProbe(this.client(scope, signal), scope)).version).then(environment => {
+    return cliEnvironment(this.authentication, args, cwd, homedir(), signal, pass, {
+      version: async () => (await this.refreshProbe(this.client(scope, signal), scope)).version,
+      reportFallback: message => this.output.appendLine(message)
+    }).then(environment => {
       this.requireTrust();
       signal?.throwIfAborted();
       if (generation !== this.authentication.generation) throw new Error('Repository authentication changed. Run the operation again.');

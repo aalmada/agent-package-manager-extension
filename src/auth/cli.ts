@@ -1,11 +1,11 @@
-import { join } from 'node:path';
 import { record } from '../apm/adapters';
 import { marketplaceManifest, mergeProjectMarketplaces, readMarketplaces, readProjectMarketplaces } from '../apm/manifest';
+import { resolveApmHome } from '../apm/client';
 import { marketplaceRepository, remoteSource } from '../apm/remoteMetadata';
 import type { Marketplace } from '../apm/types';
 import { compareVersions, versionParts } from '../apm/versions';
-import { defaultGithubOrigin, qualifyHostlessSource, repositoryFromSource, repositoryFromPackageSource, repositoryKey, type Repository, type RepositoryHost } from './repositories';
-import { dependencyContext } from './dependencies';
+import { defaultGithubOrigin, qualifyHostlessSource, repositoryFromSource, repositoryFromPackageSource, repositoryKey, sourceOrigin, type Repository, type RepositoryHost } from './repositories';
+import { dependencyContext, dependencyDefaultOrigin } from './dependencies';
 import type { AccessPass } from '../authentication';
 
 export interface CliCredential {
@@ -21,6 +21,18 @@ export interface CliAuthentication {
   credentials(repositories: readonly Repository[], signal?: AbortSignal, pass?: AccessPass): Promise<readonly CliCredential[]>;
 }
 
+interface CliEnvironmentOptions {
+  version?: () => Promise<string>;
+  reportFallback?: (message: string) => void;
+}
+
+function hostedJsonCatalog(source: string): boolean {
+  try {
+    const url = new URL(source);
+    return url.protocol === 'https:' && /\/marketplace\.json$/.test(url.pathname.replace(/\/+$/, ''));
+  } catch { return false; }
+}
+
 const localCommands = new Set(['config', 'compile', 'deps', 'view', 'init', 'target', 'runtime', 'uninstall', 'cache']);
 const strictHostVersion = '0.39.2';
 const compatibilityError = 'This APM CLI cannot safely route different repository credentials within one operation. ' +
@@ -29,7 +41,9 @@ const compatibilityError = 'This APM CLI cannot safely route different repositor
 
 /** Read-only context collection; APM remains responsible for dependency resolution. */
 export async function cliEnvironment(authentication: CliAuthentication, args: readonly string[],
-  cwd: string, home: string, signal?: AbortSignal, pass?: AccessPass, cliVersion?: () => Promise<string>): Promise<Record<string, string>> {
+  cwd: string, home: string, signal?: AbortSignal, pass?: AccessPass,
+  configuration?: (() => Promise<string>) | CliEnvironmentOptions): Promise<Record<string, string>> {
+  const { version: cliVersion, reportFallback } = typeof configuration === 'function' ? { version: configuration } : configuration ?? {};
   signal?.throwIfAborted();
   // Arguments after `--` belong to an MCP server command, not to APM.
   const separator = args.indexOf('--');
@@ -41,29 +55,37 @@ export async function cliEnvironment(authentication: CliAuthentication, args: re
   // Scripts are project code, not repository authentication clients.
   if (args[0] === 'run') return {};
   if (args[0] === 'marketplace' && !['add', 'update', 'check'].includes(args[1])) return {};
-  const registered = await readMarketplaces(home);
+  const apmHome = resolveApmHome(home, cwd, process.env.APM_HOME, 'authentication context');
+  const registered = await readMarketplaces(home, apmHome);
   const repositories = new Map<string, Repository>();
   let unresolvedMarketplaceSource = false;
+  let unmanagedRemoteSource = false;
+  const addRepository = (repository: Repository | undefined, source: string) => {
+    const sshPort = /^ssh:\/\/[^/]+:(\d+)(?:\/|$)/i.exec(source)?.[1];
+    if (sshPort && Number(sshPort) !== 22) unmanagedRemoteSource = true;
+    if (repository) repositories.set(repositoryKey(repository), repository);
+    else if (sourceOrigin(source) || /^(?:ssh|http|git):\/\//i.test(source)) unmanagedRemoteSource = true;
+  };
   const add = (source: unknown, origin: string, packageSource = false) => {
     if (typeof source !== 'string' || /^(?:file:|\/|\.\/|\.\.\/)/.test(source)) return;
     const qualified = qualifyHostlessSource(source, origin);
     const repository = packageSource ? repositoryFromPackageSource(qualified, authentication.hosts()) : repositoryFromSource(qualified, authentication.hosts());
-    if (repository) repositories.set(repositoryKey(repository), repository);
+    addRepository(repository, qualified);
   };
   const addMarketplace = async (marketplace: Marketplace, pluginNames: readonly string[]) => {
-    if (!/^(?:file:|\/|\.\/|\.\.\/)/.test(marketplace.source)) {
+    if (!/^(?:file:|\/|\.\/|\.\.\/)/.test(marketplace.source) && !hostedJsonCatalog(marketplace.source)) {
       const repository = marketplaceRepository(marketplace, authentication.hosts());
-      if (repository) repositories.set(repositoryKey(repository), repository);
+      addRepository(repository, marketplace.source);
     }
     if (!pluginNames.length) return;
-    const snapshot = await marketplaceManifest(marketplace, home);
+    const snapshot = await marketplaceManifest(marketplace, home, apmHome);
     const plugins = snapshot.manifest?.plugins;
     if (Array.isArray(plugins)) {
       for (const pluginName of pluginNames) {
         const plugin = plugins.find(candidate => record(candidate) && candidate.name === pluginName);
         if (record(plugin)) {
           const source = remoteSource(plugin.source, marketplace, authentication.hosts());
-          if (source) repositories.set(repositoryKey(source.repository), source.repository);
+          if (source) addRepository(source.repository, source.location);
           else if (record(plugin.source) && [plugin.source.url, plugin.source.repo, plugin.source.repository]
             .some(value => typeof value === 'string' && !!value.trim())) unresolvedMarketplaceSource = true;
         }
@@ -80,30 +102,40 @@ export async function cliEnvironment(authentication: CliAuthentication, args: re
     } else add(value, origin, true);
   }
   if (args[0] === 'marketplace') {
-    if (args[1] === 'add') add(args[2], defaultGithubOrigin());
+    if (args[1] === 'add') {
+      if (!hostedJsonCatalog(args[2] ?? '')) add(args[2], defaultGithubOrigin());
+    }
     else for (const marketplace of registered.filter(entry => !args[2] || entry.name === args[2])) await addMarketplace(marketplace, []);
   } else {
     // MCP installs name servers, not packages.
     const mcp = options.some(value => value === '--mcp' || value.startsWith('--mcp='));
     const global = options.includes('--global') || options.includes('-g');
-    const root = global ? join(home, '.apm') : cwd;
-    const { expressions, defaultOrigin } = await dependencyContext(root);
-    if (!mcp) for (const arg of options.slice(1).filter(value => !value.startsWith('-'))) expression(arg, defaultOrigin);
+    const root = global ? apmHome : cwd;
+    const { expressions, defaultOrigin } = remoteVersions
+      ? { expressions: [], defaultOrigin: await dependencyDefaultOrigin(root) }
+      : await dependencyContext(root);
+    const versionPackageArgs = remoteVersions ? args.slice(1, field).filter(value => !value.startsWith('-')) : [];
+    const positional = remoteVersions ? versionPackageArgs.slice(-1) : options.slice(1).filter(value => !value.startsWith('-'));
+    if (!mcp) for (const arg of positional) expression(arg, defaultOrigin);
     for (const dependency of expressions) expression(dependency, defaultOrigin);
-    const effective = global ? registered : mergeProjectMarketplaces(registered, await readProjectMarketplaces(root, home));
-    for (const [name, plugins] of selectedMarketplaces) {
-      const marketplace = effective.find(entry => entry.name.toLowerCase() === name);
-      if (marketplace) await addMarketplace(marketplace, [...plugins]);
+    if (selectedMarketplaces.size) {
+      const effective = global ? registered : mergeProjectMarketplaces(registered, await readProjectMarketplaces(root, home));
+      for (const [name, plugins] of selectedMarketplaces) {
+        const marketplace = effective.find(entry => entry.name.toLowerCase() === name);
+        if (marketplace) await addMarketplace(marketplace, [...plugins]);
+      }
     }
   }
   signal?.throwIfAborted();
-  const selected = await authentication.credentials([...repositories.values()], signal, pass);
+  if (args[0] !== 'marketplace' && (unmanagedRemoteSource || unresolvedMarketplaceSource ||
+      [...repositories.values()].some(repository => repository.provider !== 'github' || repository.origin !== 'https://github.com'))) {
+    reportFallback?.('This operation includes repositories that require APM credential routing. Using APM CLI authentication (provider environment, Git credential helpers, or SSH); ' +
+      'extension-managed repository tokens are not injected. Saved tokens can still be used for metadata browsing.');
+    return {};
+  }
+  const selected = repositories.size ? await authentication.credentials([...repositories.values()], signal, pass) : [];
   signal?.throwIfAborted();
   if (!selected.length) return {};
-  if (unresolvedMarketplaceSource) {
-    throw new Error(`${compatibilityError} A marketplace package's repository could not be verified. ` +
-      'Approve its repository host or use repository-aware Git/SSH authentication.');
-  }
   const tokens = new Set(selected.map(credential => credential.token));
   const origins = new Set([...repositories.values()].map(repository => repository.origin));
   const describe = (entries: readonly Repository[]) => entries.map(repository => `${repository.origin}/${repository.path}`).join(', ');
@@ -114,13 +146,11 @@ export async function cliEnvironment(authentication: CliAuthentication, args: re
   }
   // Scoped marketplace operations have one concrete source. A resolver operation
   // can discover new repositories that the current CLI cannot credential-scope.
-  if (args[0] !== 'marketplace') {
+  if (args[0] !== 'marketplace' && !remoteVersions) {
     const bindings = await authentication.knownRepositories();
     signal?.throwIfAborted();
     const outside = bindings.filter(repository => !repositories.has(repositoryKey(repository)));
     if (outside.length) throw new Error(`${compatibilityError} Saved bindings outside this operation: ${describe(outside)}.`);
-    const unsupported = selected.filter(credential => credential.repository.provider !== 'github' || credential.repository.origin !== 'https://github.com');
-    if (unsupported.length) throw new Error(`${compatibilityError} Resolver credentials are unsupported for: ${describe(unsupported.map(entry => entry.repository))}.`);
   }
   const credential = selected[0];
   if (credential.repository.provider === 'github') {

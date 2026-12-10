@@ -173,7 +173,13 @@ const shots: Shot[] = [
   { file: 'package-browser-window.png', width: 1100, height: 560, state: browserState({ mode: 'gallery', gallery: true, browserSearch: '' }) },
   { file: 'marketplaces.png', width: 1100, height: 650, saved: { gallerySection: 'marketplaces' },
     state: browserState({ mode: 'gallery', gallery: true, browserSearch: '', scopes: [workspace, secondWorkspace, global], marketplaceConfig: {
-      user: [marketplaceRows[0], { ...marketplaceRows[1], shadowed: true }],
+      user: [
+        { name: 'contoso-agents', source: 'https://gitlab.example.test/contoso/agent-plugins',
+          auth: { status: 'token', provider: 'gitlab', github: false, repository: 'https://gitlab.example.test/contoso/agent-plugins' } },
+        { name: 'shared-catalog', source: 'https://git.example.test/team/catalog',
+          auth: { status: 'host', host: 'https://git.example.test' } },
+        { ...marketplaceRows[1], shadowed: true }
+      ],
       project: { label: workspace.label, manifest: true, entries: [{ ...marketplaceRows[1], ref: 'stable' }] }
     } }) },
   { file: 'mcp-servers.png', width: 1100, height: 650, saved: { gallerySection: 'mcp' },

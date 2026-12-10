@@ -60,7 +60,11 @@ test('marketplace icon actions keep details readable and accessible at narrow wi
       }] },
       user: [{ name: 'team', source: 'org/team', ref: 'release', copyBlocked: 'This catalog cannot be copied to the project.',
         auth: { status: 'account', provider: 'github', repository: 'https://github.com/org/team', account: 'Example',
-          checked: { via: 'account: Example', at: '2026-01-01T12:00:00.000Z' } } }]
+          checked: { via: 'account: Example', at: '2026-01-01T12:00:00.000Z' } } },
+      { name: 'gitlab', source: 'https://gitlab.com/group/catalog',
+        auth: { status: 'token', provider: 'gitlab', repository: 'https://gitlab.com/group/catalog', github: false } },
+      { name: 'generic', source: 'https://git.example.test/team/catalog',
+        auth: { status: 'host', host: 'https://git.example.test' } }]
     }
   };
   await postMessage(page, { type: 'state', state });
@@ -136,6 +140,9 @@ test('marketplace icon actions keep details readable and accessible at narrow wi
   await expect(page.getByText('Last access check: account: Example (2026-01-01T12:00:00.000Z)')).toBeVisible();
   await page.getByRole('button', { name: 'Check repository access for team' }).click();
   await expect(page.locator('html')).toHaveAttribute('data-last-message', '{"type":"marketplace","action":"checkAccess","scope":"user","name":"team"}');
+  await expect(page.locator('#marketplace-user-gitlab')).toContainText('Package installs use APM CLI authentication');
+  await expect(page.locator('#marketplace-user-generic')).toContainText('APM authentication');
+  await expect(page.locator('#marketplace-user-generic').getByRole('button', { name: 'Check repository access for generic' })).toHaveCount(0);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
   expect(await page.locator('#gallery-main').evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
 

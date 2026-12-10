@@ -661,7 +661,7 @@ function marketplaceRow(scope: MarketplaceScope, row: MarketplaceRow, projectAva
   const auth = row.auth;
   if (auth && auth.status !== 'none') {
     const [text, tip] = auth.status === 'account' ? [`Saved account: ${auth.account}`, `Saved VS Code account for ${auth.repository}; this is not proof of access.`]
-      : auth.status === 'host' ? ['Host not approved', `Approve ${auth.host} before the extension can authenticate to it.`]
+      : auth.status === 'host' ? ['APM authentication', `APM can use Git/SSH authentication for ${auth.host}. Remote contents browsing requires a supported provider and explicit host approval.`]
         : ['Saved token', `A repository token is saved in VS Code SecretStorage for ${auth.repository}; this is not proof of access.`];
     const tag = badge(text);
     attachTooltip(tag, tip);
@@ -671,6 +671,7 @@ function marketplaceRow(scope: MarketplaceScope, row: MarketplaceRow, projectAva
   if (auth && auth.status !== 'host') {
     const provider = { github: 'GitHub', gitlab: 'GitLab', azure: 'Azure DevOps' }[auth.provider];
     info.append(el('span', 'marketplace-source', `${provider} repository: ${auth.repository}`));
+    if (auth.provider !== 'github') info.append(el('span', 'marketplace-source', 'Package installs use APM CLI authentication; saved tokens also support remote contents browsing.'));
     if (auth.checked) {
       const checked = el('span', 'marketplace-source', `Last access check: ${auth.checked.via} (${auth.checked.at})`);
       attachTooltip(checked, 'A past repository API check; it does not verify the catalog, ref, or current access.');
