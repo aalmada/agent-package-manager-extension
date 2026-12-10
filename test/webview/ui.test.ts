@@ -1103,7 +1103,9 @@ test('package browser manages project and user marketplaces in one section', () 
         { name: 'custom', source: 'https://github.com/acme/custom', copyBlocked: 'It uses the custom catalog path x.json, which apm.yml cannot declare.',
           auth: { status: 'token', repository: 'https://github.com/acme/custom', provider: 'github', github: true } },
         { name: 'json', source: 'https://example.test/marketplace.json' },
-        { name: 'enterprise', source: 'https://git.example.test/team/catalog', auth: { status: 'host', host: 'https://git.example.test' } }
+        { name: 'enterprise', source: 'https://git.example.test/team/catalog', auth: { status: 'host', host: 'https://git.example.test' } },
+        { name: 'gitlab', source: 'https://gitlab.com/group/catalog',
+          auth: { status: 'token', repository: 'https://gitlab.com/group/catalog', provider: 'gitlab', github: false } }
       ],
       project: { label: 'project', manifest: true, entries: [{ name: 'team', source: 'acme/team', ref: 'v1',
         auth: { status: 'none', repository: 'https://github.com/acme/team', provider: 'github', github: true } }] }
@@ -1112,7 +1114,7 @@ test('package browser manages project and user marketplaces in one section', () 
     page.dom.window.dispatchEvent(new page.dom.window.MessageEvent('message', { data: { type: 'showSection', section: 'marketplaces' } }));
     const document = page.document;
     assert.equal(document.querySelector('#gallery-nav-marketplaces')!.getAttribute('aria-current'), 'page');
-    assert.equal(document.querySelector('#gallery-nav-marketplaces .gallery-nav-count')!.textContent, '5');
+    assert.equal(document.querySelector('#gallery-nav-marketplaces .gallery-nav-count')!.textContent, '6');
     assert.equal(document.querySelector('.gallery-filter-panel, .gallery-filters'), null, 'Package filters are hidden');
     assert.deepEqual([...document.querySelectorAll('.marketplace-group .gallery-group-heading > span:first-child')].map(node => node.textContent),
       ['Project marketplaces', 'User marketplaces']);
@@ -1125,7 +1127,8 @@ test('package browser manages project and user marketplaces in one section', () 
     assert.match(userRow.textContent!, /GitHub repository: https:\/\/github\.com\/acme\/team/);
     assert.match(userRow.textContent!, /Last access check: anonymous \(2026-01-01T12:00:00.000Z\)/);
     assert.match(document.querySelector('#marketplace-user-custom')!.textContent!, /Saved token/);
-    assert.match(document.querySelector('#marketplace-user-enterprise')!.textContent!, /Host not approved/);
+    assert.match(document.querySelector('#marketplace-user-enterprise')!.textContent!, /APM authentication/);
+    assert.match(document.querySelector('#marketplace-user-gitlab')!.textContent!, /Package installs use APM CLI authentication/);
     const actions = (id: string) => [...document.querySelectorAll<HTMLButtonElement>(`#${id} .marketplace-actions button`)];
     const findAction = (id: string, label: string) => actions(id).find(node => node.getAttribute('aria-label') === label);
     const projectActions = actions('marketplace-project-team');

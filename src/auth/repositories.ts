@@ -47,6 +47,18 @@ function safePath(path: string, spaces = false): boolean {
     (spaces ? /^[\w .-]+$/ : /^[\w.-]+$/).test(part));
 }
 
+function providerRepositoryPath(host: RepositoryHost, url: URL, path: string): string | undefined {
+  if (!safePath(path, host.provider === 'azure')) return undefined;
+  const parts = path.split('/');
+  if (host.provider === 'github' && parts.length !== 2) return undefined;
+  if (host.provider === 'gitlab' && parts.length < 2) return undefined;
+  if (host.provider !== 'azure') return path;
+  const legacy = url.hostname.endsWith('.visualstudio.com');
+  if (!legacy && parts.length === 3 && !parts.includes('_git')) parts.splice(2, 0, '_git');
+  const marker = legacy ? 1 : 2;
+  return parts.length === marker + 2 && parts[marker] === '_git' ? parts.join('/') : undefined;
+}
+
 /** HTTPS origin of a remote Git source, whether or not its host is approved. */
 export function sourceOrigin(source: string): string | undefined {
   const value = source.trim();
@@ -84,20 +96,23 @@ export function repositoryFromSource(source: string, hosts: readonly RepositoryH
     if (url.protocol !== 'https:' || url.username || url.password) return undefined;
     const host = repositoryHosts(hosts).find(item => item.origin === url.origin);
     if (!host) return undefined;
-    const path = rawPath.split('/').map(part => decodeURIComponent(part)).join('/');
-    if (!safePath(path, host.provider === 'azure')) return undefined;
-    const parts = path.split('/');
-    if (host.provider === 'github' && parts.length !== 2) return undefined;
-    if (host.provider === 'gitlab' && parts.length < 2) return undefined;
-    if (host.provider === 'azure') {
-      const legacy = url.hostname.endsWith('.visualstudio.com');
-      if (legacy ? parts.length !== 3 || parts[1] !== '_git' : parts.length !== 4 || parts[2] !== '_git') return undefined;
-    }
-    return { ...host, path };
+    const path = providerRepositoryPath(host, url, rawPath.split('/').map(part => decodeURIComponent(part)).join('/'));
+    return path ? { ...host, path } : undefined;
   } catch { return undefined; }
 }
 
-/** APM package expressions may address a path within a GitHub repository. */
+function azurePackageRepository(value: string, hosts: readonly RepositoryHost[]): Repository | undefined {
+  const azure = /^(https:\/\/[^/]+\/.+\/_git\/[^/]+)\/(.+)$/.exec(value);
+  if (!azure) return undefined;
+  const repository = repositoryFromSource(azure[1], hosts);
+  if (repository?.provider !== 'azure') return undefined;
+  try {
+    if (/%2f|%5c/i.test(azure[2]) || !safePath(azure[2].split('/').map(decodeURIComponent).join('/'), true)) return undefined;
+  } catch { return undefined; }
+  return repository;
+}
+
+/** APM package expressions may address a path within a repository. */
 export function repositoryFromPackageSource(source: string, hosts: readonly RepositoryHost[] = []): Repository | undefined {
   const direct = repositoryFromSource(source, hosts);
   if (direct) return direct;
@@ -105,6 +120,8 @@ export function repositoryFromPackageSource(source: string, hosts: readonly Repo
   let value = source.split('#')[0];
   const qualified = /^([^/:]+)\/(.+)$/.exec(value);
   if (qualified?.[1].includes('.')) value = `https://${value}`;
+  const azure = azurePackageRepository(value, hosts);
+  if (azure) return azure;
   const match = /^(?:(https:\/\/[^/]+\/|ssh:\/\/git@[^/]+\/|git@[^/:]+:)|((?:github\.com\/)?))([^/]+)\/([^/]+)\/(.+)$/.exec(value);
   if (!match) return undefined;
   const suffix = match[5];

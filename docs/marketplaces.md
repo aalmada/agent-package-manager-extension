@@ -68,6 +68,8 @@ Credentials for a private marketplace are managed on the same page. Labels come 
 
 Local paths and `marketplace.json` URLs have no row action: APM reads them without repository authentication. **Repository accounts** in the page header opens the general menu of **APM: Manage Repository Accounts**, where you can also review or revoke approved custom hosts. See [Private repositories](private-repositories.md) for how accounts and tokens are verified and stored.
 
+An unapproved host shows **APM authentication**: APM can still use its Git/SSH authentication. **Approve host** is optional for APM operations and enables extension-managed metadata access only for GitHub, GitLab, or Azure DevOps-compatible hosts. Generic Git servers do not need to impersonate one of these providers to work with APM. Package installs involving GitLab or Azure DevOps use APM's authentication, not the extension's saved tokens.
+
 Each supported repository row shows its provider and repository. Choose **Check access** on an approved repository to test access using anonymous access or available repository credentials, without prompting for sign-in or changing saved bindings. The row then shows the time and identity used for the last successful check in this extension session; authentication changes clear it. A past check is not proof of current access. This network check verifies repository API access, not the catalog, ref, or APM's own credential fallback. Approve an unknown host first.
 
 ### Source formats

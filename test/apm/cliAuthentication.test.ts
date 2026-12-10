@@ -36,6 +36,7 @@ async function fixture(operation: (home: string) => Promise<void>) {
   const home = await mkdtemp(join(tmpdir(), 'apm-cli-auth-'));
   const cache = process.env.APM_CACHE_DIR;
   const githubHost = process.env.GITHUB_HOST;
+  const apmHome = process.env.APM_HOME;
   process.env.APM_CACHE_DIR = join(home, 'cache');
   delete process.env.GITHUB_HOST;
   try {
@@ -48,6 +49,7 @@ async function fixture(operation: (home: string) => Promise<void>) {
   } finally {
     if (cache === undefined) delete process.env.APM_CACHE_DIR; else process.env.APM_CACHE_DIR = cache;
     if (githubHost === undefined) delete process.env.GITHUB_HOST; else process.env.GITHUB_HOST = githubHost;
+    if (apmHome === undefined) delete process.env.APM_HOME; else process.env.APM_HOME = apmHome;
     await rm(home, { recursive: true, force: true });
   }
 }
@@ -81,7 +83,67 @@ test('remote version views use repository credentials and retain resolver safety
     assert.equal(direct.calls.length, count);
     await writeFile(join(home, 'apm.yml'), 'dependencies:\n  apm:\n    - team/repo-b\n');
     const mixed = authentication([credential('team/repo-a', 'first-token'), credential('team/repo-b', 'second-token')]);
-    await assert.rejects(cliEnvironment(mixed.auth, ['view', 'team/repo-a', 'versions'], home, home), /Different credentials/);
+    assert.deepEqual(await cliEnvironment(mixed.auth, ['view', 'team/repo-a', 'versions'], home, home),
+      githubEnvironment('first-token'), 'A read-only version lookup authenticates only its requested repository');
+    assert.deepEqual(mixed.calls.at(-1), [repository('team/repo-a')]);
+  });
+});
+
+test('remote version views ignore unrelated manifest dependencies', async () => {
+  await fixture(async home => {
+    await writeFile(join(home, 'apm.yml'), 'dependencies:\n  apm:\n    - gitlab.com/group/private\n');
+    await writeFile(join(home, 'apm.lock.yaml'), 'not: [valid');
+    const direct = authentication([credential('team/repo-a', 'version-lookup-token')]);
+    assert.deepEqual(await cliEnvironment(direct.auth, ['view', 'team/repo-a', 'versions'], home, home),
+      githubEnvironment('version-lookup-token'));
+    assert.deepEqual(direct.calls, [[repository('team/repo-a')]]);
+  });
+});
+
+test('global resolver context follows APM_HOME', async () => {
+  await fixture(async home => {
+    const apmHome = join(home, 'custom-apm-home');
+    await mkdir(apmHome);
+    await writeFile(join(apmHome, 'apm.yml'), 'dependencies:\n  apm:\n    - gitlab.com/group/private\n');
+    process.env.APM_HOME = apmHome;
+    const auth = authentication([credential('team/repo-a', 'must-not-inject')]);
+    const notices: string[] = [];
+    assert.deepEqual(await buildCliEnvironment(auth.auth, ['install', 'team/repo-a', '--global'], home, home, undefined,
+      undefined, { reportFallback: message => notices.push(message) }), {});
+    assert.deepEqual(auth.calls, []);
+    assert.ok(notices.some(message => /Using APM CLI authentication/.test(message)));
+  });
+});
+
+test('hosted JSON marketplace URLs do not resolve as repository credentials', async () => {
+  await fixture(async home => {
+    const added = authentication([{
+      repository: repository('org/project/_git/marketplace.json', 'https://dev.azure.com', 'azure'),
+      token: 'must-not-inject', username: 'apm', scheme: 'basic'
+    }]);
+    assert.deepEqual(await cliEnvironment(added.auth,
+      ['marketplace', 'add', 'https://dev.azure.com/org/project/marketplace.json', '--name', 'catalog'], home, home), {});
+    assert.deepEqual(added.calls, []);
+
+    const catalogs = [
+      { name: 'azure-json', source: 'https://dev.azure.com/org/project/marketplace.json',
+        repository: repository('org/project/_git/marketplace.json', 'https://dev.azure.com', 'azure'), username: 'apm' },
+      { name: 'gitlab-json', source: 'https://gitlab.com/group/project/marketplace.json',
+        repository: repository('group/project/marketplace.json', 'https://gitlab.com', 'gitlab'), username: 'oauth2' }
+    ];
+    for (const catalog of catalogs) {
+      await writeFile(join(home, '.apm', 'marketplaces.json'), JSON.stringify({ marketplaces: [
+        { name: catalog.name, url: catalog.source }
+      ] }));
+      const { auth, calls } = authentication([{
+        repository: catalog.repository, token: 'must-not-inject', username: catalog.username, scheme: 'basic'
+      }]);
+      for (const command of ['update', 'check']) {
+        assert.deepEqual(await cliEnvironment(auth, ['marketplace', command, catalog.name], home, home), {},
+          `${command} must leave hosted JSON credentials to APM`);
+      }
+      assert.deepEqual(calls, [], `${catalog.name} must not be resolved as a Git repository`);
+    }
   });
 });
 
@@ -131,6 +193,51 @@ test('scoped marketplace operations use raw provider tokens with the CLI-specifi
       const { auth } = authentication([{ repository: entry.repository, token: 'opaque-provider-token', username: 'token', scheme: entry.scheme }]);
       const expected = entry.variable === 'GITHUB_APM_PAT' ? githubEnvironment('opaque-provider-token') : { [entry.variable]: 'opaque-provider-token' };
       assert.deepEqual(await cliEnvironment(auth, ['marketplace', 'add', `${entry.repository.origin}/${entry.repository.path}`], home, home), expected);
+    }
+  });
+});
+
+test('non-GitHub resolver operations use APM authentication without reading managed tokens', async () => {
+  await fixture(async home => {
+    const sources = ['gitlab.com/group/subgroup/repo', 'dev.azure.com/org/project/repo',
+      'dev.azure.com/org/project/_git/repo/skills/example', 'https://git.example.test/group/repo',
+      'https://bitbucket.org/team/repo.git', 'git@gitea.example.test:team/repo.git',
+      'ssh://deploy@git.example.test/team/repo.git'];
+    for (const source of sources) {
+      const { auth, calls } = authentication();
+      auth.credentials = async () => { throw new Error('Must not read managed tokens'); };
+      const notices: string[] = [];
+      for (const command of ['install', 'update', 'outdated']) {
+        assert.deepEqual(await buildCliEnvironment(auth, [command, source], home, home, undefined, undefined,
+          { reportFallback: message => notices.push(message) }), {});
+      }
+      assert.equal(calls.length, 0);
+      assert.equal(notices.length, 3);
+      assert.ok(notices.every(message => /Using APM CLI authentication/.test(message) && /not injected/.test(message)));
+    }
+    await writeFile(join(home, 'apm.yml'), 'dependencies:\n  apm:\n    - team/repo-a\n    - gitlab.com/group/repo\n');
+    const mixed = authentication([credential('team/repo-a', 'managed-github-token')]);
+    assert.deepEqual(await cliEnvironment(mixed.auth, ['install'], home, home), {});
+    assert.equal(mixed.calls.length, 0, 'Mixed-provider operations must not inject a GitHub token either');
+  });
+});
+
+test('non-GitHub installs preserve inherited CLI authentication through process startup', async () => {
+  await fixture(async home => {
+    const previous = process.env.GITLAB_APM_PAT;
+    process.env.GITLAB_APM_PAT = 'synthetic-cli-token';
+    try {
+      const target = repository('group/repo', 'https://gitlab.com', 'gitlab');
+      const { auth, calls } = authentication([{ repository: target, token: 'managed-token-must-not-be-injected', username: 'oauth2', scheme: 'basic' }]);
+      const client = new ApmClient({ executable: process.execPath, cwd: home, home,
+        environment: (args, cwd, signal) => cliEnvironment(auth, args, cwd, home, signal) });
+      const result = await client.execute(['-e', 'console.log(process.env.GITLAB_APM_PAT)', 'install', 'gitlab.com/group/repo']);
+      assert.equal(result.exitCode, 0);
+      assert.equal(result.stdout.trim(), 'synthetic-cli-token');
+      assert.equal(calls.length, 0);
+    } finally {
+      if (previous === undefined) delete process.env.GITLAB_APM_PAT;
+      else process.env.GITLAB_APM_PAT = previous;
     }
   });
 });
@@ -213,10 +320,10 @@ test('package shorthand honors the manifest default_host without using public Gi
     await writeFile(join(home, 'apm.yml'), 'default_host: git.enterprise.test\ndependencies:\n  apm:\n    - team/repo-a/plugins/tool\n');
     const publicAccount = authentication([credential('team/repo-a', 'public-token')], undefined, hosts);
     assert.deepEqual(await cliEnvironment(publicAccount.auth, ['install', 'team/repo-a'], home, home), {});
-    assert.deepEqual(publicAccount.calls[0], [enterprise]);
+    assert.equal(publicAccount.calls.length, 0, 'Enterprise sources use APM authentication without looking up public GitHub accounts');
     const account = authentication([{ repository: enterprise, token: 'enterprise-token', username: 'token', scheme: 'basic' }], undefined, hosts);
-    await assert.rejects(cliEnvironment(account.auth, ['install', 'team/repo-a'], home, home), /Resolver credentials are unsupported/);
-    assert.deepEqual(account.calls[0], [enterprise]);
+    assert.deepEqual(await cliEnvironment(account.auth, ['install', 'team/repo-a'], home, home), {});
+    assert.equal(account.calls.length, 0, 'Enterprise repositories can use APM authentication without managed token injection');
     for (const host of ['https://git.enterprise.test', '" git.enterprise.test "']) {
       await writeFile(join(home, 'apm.yml'), `default_host: ${host}\n`);
       await assert.rejects(cliEnvironment(account.auth, ['install', 'team/repo-a'], home, home), /Invalid default_host/);
@@ -229,10 +336,7 @@ test('package shorthand resolves GitLab subgroups under a manifest default_host'
     await writeFile(join(home, 'apm.yml'), 'default_host: gitlab.com\ndependencies:\n  apm:\n    - group/subgroup/repo\ndevDependencies:\n  apm:\n    - group/dev/repo\n');
     const { auth, calls } = authentication();
     assert.deepEqual(await cliEnvironment(auth, ['install'], home, home), {});
-    assert.deepEqual(calls[0], [
-      repository('group/subgroup/repo', 'https://gitlab.com', 'gitlab'),
-      repository('group/dev/repo', 'https://gitlab.com', 'gitlab')
-    ]);
+    assert.equal(calls.length, 0, 'APM owns authentication for the non-GitHub manifest');
   });
 });
 
@@ -248,9 +352,7 @@ test('lockfile hosts and marketplace-qualified dependencies contribute authentic
     }));
     const { auth, calls } = authentication();
     assert.deepEqual(await cliEnvironment(auth, ['outdated'], home, home), {});
-    assert.deepEqual(calls[0], [
-      repository('group/repo', 'https://git.example.test', 'gitlab'), repository('team/repo-a'), repository('other/plugin')
-    ]);
+    assert.equal(calls.length, 0, 'A non-GitHub lockfile entry preserves APM authentication for the whole operation');
   });
 });
 
@@ -318,7 +420,8 @@ test('an unverified remote marketplace source never receives a managed resolver 
       plugins: [{ name: 'plugin', source: { type: 'url', url: 'https://unapproved.example/org/plugin' } }]
     }));
     const managed = authentication([credential('team/repo-a', 'catalog-token')], []);
-    await assert.rejects(cliEnvironment(managed.auth, ['install', 'plugin@first'], home, home), /repository could not be verified/);
+    assert.deepEqual(await cliEnvironment(managed.auth, ['install', 'plugin@first'], home, home), {});
+    assert.equal(managed.calls.length, 0, 'APM must handle the source without receiving a managed catalog credential');
     const unmanaged = authentication();
     assert.deepEqual(await cliEnvironment(unmanaged.auth, ['install', 'plugin@first'], home, home), {});
   });

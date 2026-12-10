@@ -8,6 +8,8 @@ test('repository sources normalize transport and preserve provider-specific path
   }
   assert.equal(repositoryFromSource('https://gitlab.com/group/subgroup/repo')?.path, 'group/subgroup/repo');
   const azure = repositoryFromSource('https://dev.azure.com/org/project/_git/repo')!;
+  assert.deepEqual(repositoryFromSource('dev.azure.com/org/project/repo'), azure);
+  assert.deepEqual(repositoryFromSource('https://dev.azure.com/org/project/repo'), azure);
   assert.equal(repositoryProbeUrl(azure), 'https://dev.azure.com/org/project/_apis/git/repositories/repo?api-version=7.1');
   assert.deepEqual(repositoryFromSource('git@ssh.dev.azure.com:v3/org/project/repo.git'), azure);
   assert.deepEqual(repositoryFromSource('ssh://git@ssh.dev.azure.com/v3/org/project/repo'), azure);
@@ -17,6 +19,18 @@ test('repository sources normalize transport and preserve provider-specific path
   const spaces = repositoryFromSource('https://dev.azure.com/org/my%20project/_git/my%20repo')!;
   assert.equal(spaces.path, 'org/my project/_git/my repo');
   assert.equal(repositoryProbeUrl(spaces), 'https://dev.azure.com/org/my%20project/_apis/git/repositories/my%20repo?api-version=7.1');
+});
+
+test('Azure package subdirectories use the parent repository without accepting unsafe paths', () => {
+  const expected = { provider: 'azure', origin: 'https://dev.azure.com', path: 'org/project/_git/repo' };
+  for (const source of ['dev.azure.com/org/project/_git/repo/skills/security#v2',
+    'https://dev.azure.com/org/project/_git/repo.git/skills/security']) {
+    assert.deepEqual(repositoryFromPackageSource(source), expected);
+  }
+  for (const suffix of ['../other', '%2e%2e/other', 'a%2fb', 'a//b']) {
+    assert.equal(repositoryFromPackageSource(`https://dev.azure.com/org/project/_git/repo/${suffix}`), undefined);
+  }
+  assert.equal(repositoryFromSource('https://dev.azure.com/org/_git/repo'), undefined);
 });
 
 test('repository parsing rejects credentials, traversal and unapproved origins', () => {

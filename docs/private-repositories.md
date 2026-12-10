@@ -57,12 +57,18 @@ Choose **Manage approved hosts** in **APM: Manage Repository Accounts** or under
 
 Other Git hosts keep working through the CLI and SSH, but the extension cannot browse their remote contents.
 
+GitLab, Azure DevOps, GitHub Enterprise, and generic Git sources can be installed from the extension using APM's own authentication: provider environment variables, Git credential helpers, or SSH. For resolver operations involving these sources, the extension leaves credential routing to APM instead of injecting its saved repository tokens. The APM output explains this choice. Saved tokens still support remote contents browsing for supported providers.
+
+Use explicit source hosts, for example `gitlab.com/group/subgroup/repo`, `dev.azure.com/org/project/repo`, or `https://git.example.com/team/repo.git`. Azure package subdirectories use `dev.azure.com/org/project/_git/repo/skills/example`. Generic hosts do not need extension host approval for APM operations; approval enables API-based browsing only for GitHub, GitLab, or Azure DevOps-compatible servers.
+
+For self-managed GitLab or Azure DevOps Server, configure APM's `GITLAB_HOST` or `ADO_HOST` environment variable separately. Approving a host in the extension does not register its provider with APM. See [APM private-source authentication](https://microsoft.github.io/apm/getting-started/authentication/) for its supported credential chains.
+
 ## Rate limits
 
 - Known private repositories use their selected credentials directly instead of retrying anonymously for every metadata file.
 - When anonymous requests are rate-limited, the extension silently checks your existing accounts for access before using them. If none can be verified, connect an account or wait until the reset time shown in the notification.
 - Read-only access checks are reused for five minutes and cleared when accounts or tokens change. Repositories that refuse anonymous access skip repeated anonymous checks for five minutes.
-- Before running APM, credential selection always checks access freshly. Within one refresh, each repository is checked once. Installs, updates, and other changes always check freshly.
+- Before injecting managed credentials into APM, credential selection checks access freshly. Within one refresh, each repository is checked once. Installs, updates, and other changes using managed credentials always check freshly; operations delegated to APM use its authentication chain.
 
 ## Switch or remove credentials
 
@@ -78,12 +84,12 @@ Account bindings are kept per extension host. SecretStorage is managed by VS Cod
 
 Separate marketplace registrations and refreshes can use different credentials, even for two repositories in the same organization. Workspace operations use project marketplace declarations in preference to same-named user registrations; global operations use user registrations. Remote contents, descriptions, and READMEs use the actual plugin repository's credentials.
 
-APM does not provide enforceable per-repository credential routing across its whole resolver. The extension therefore blocks operations that need conflicting credentials before starting the CLI, rather than retrying an install or update with another account after files may have changed.
+APM does not provide enforceable per-repository credential routing for extension-managed tokens across its whole resolver. For operations involving sources outside GitHub.com, the extension uses APM's own authentication instead. For GitHub.com-only operations, it blocks conflicting managed credentials before starting the CLI, rather than retrying an install or update with another account after files may have changed.
 
 - One GitHub account can cover multiple declared repositories.
-- Resolver operations with saved bindings outside their known repository context, mixed origins, or unsupported credential types are blocked conservatively.
-- If a marketplace package's remote repository cannot be verified, the extension does not inject a managed credential. Approve its repository host or use repository-aware Git or SSH authentication.
-- Mixed-account installs, updates, and transitive dependency resolution need upstream APM support. A newer APM version number alone does not remove this limitation.
+- GitHub.com-only resolver operations with saved bindings outside their known repository context or conflicting managed credentials are blocked conservatively.
+- If a marketplace package's remote repository cannot be verified by the extension, it does not inject a managed credential and leaves authentication to APM. Approve a supported repository host to enable metadata browsing, or configure APM's Git or SSH authentication.
+- Mixed-account installs, updates, and transitive dependency resolution using extension-managed tokens need upstream APM support. Repository-aware Git or SSH authentication remains available through APM. A newer APM version number alone does not remove this limitation.
 - Extension-managed GitHub credentials require APM 0.39.2 or newer. The extension enables APM's strict-host credential mode and requires the repository origin to match `GITHUB_HOST` (or `github.com` when unset).
 - APM's strict mode distinguishes hostnames, not ports. If different HTTPS ports on one hostname have different trust boundaries, use repository-aware Git or SSH authentication instead of extension-managed CLI credentials.
 
