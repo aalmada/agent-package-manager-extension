@@ -472,7 +472,7 @@ class ApmExtension implements vscode.Disposable {
       else if (workflow) void this.workflow(workflow, undefined, scope).catch(error => this.report(error, context));
       else if (choice === 'Show Targets') void this.showTargets(context).catch(error => this.report(error, context));
       else if (choice === 'Authentication Help') void vscode.env.openExternal(vscode.Uri.parse('https://microsoft.github.io/apm/getting-started/authentication/'));
-      else if (choice === 'Sign in to GitHub') void this.signIn().catch(error => this.report(error, context));
+      else if (choice === 'Sign in to GitHub') void this.signIn(repository).catch(error => this.report(error, context));
       else if (choice === 'Manage Repository Accounts') void this.manageAccounts(repository, scope).catch(error => this.report(error, context));
       else if ((choice === 'Force Update' || choice === 'Retry') && item && context?.pageGeneration !== pageGeneration) {
         void vscode.window.showWarningMessage('The package page has changed. Open the original package and retry.');
@@ -481,8 +481,9 @@ class ApmExtension implements vscode.Disposable {
       else if (choice === 'Retry' && retry) void retry().catch(error => this.report(error, context));
     });
   }
-  async signIn() {
-    await signInToGithub();
+  async signIn(repository?: Repository) {
+    if (repository) await this.authentication.connect(repository);
+    else await signInToGithub();
     this.authentication.invalidate();
     await this.refreshAll();
     void vscode.window.showInformationMessage('Signed in to GitHub for APM.');
