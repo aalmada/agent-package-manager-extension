@@ -29,7 +29,7 @@ interface CliEnvironmentOptions {
 function hostedJsonCatalog(source: string): boolean {
   try {
     const url = new URL(source);
-    return url.protocol === 'https:' && /\/marketplace\.json$/i.test(url.pathname.replace(/\/+$/, ''));
+    return url.protocol === 'https:' && /\/marketplace\.json$/.test(url.pathname.replace(/\/+$/, ''));
   } catch { return false; }
 }
 
@@ -62,7 +62,7 @@ export async function cliEnvironment(authentication: CliAuthentication, args: re
   let unmanagedRemoteSource = false;
   const addRepository = (repository: Repository | undefined, source: string) => {
     if (repository) repositories.set(repositoryKey(repository), repository);
-    else if (sourceOrigin(source) || /^ssh:\/\//i.test(source)) unmanagedRemoteSource = true;
+    else if (sourceOrigin(source) || /^(?:ssh|http):\/\//i.test(source)) unmanagedRemoteSource = true;
   };
   const add = (source: unknown, origin: string, packageSource = false) => {
     if (typeof source !== 'string' || /^(?:file:|\/|\.\/|\.\.\/)/.test(source)) return;

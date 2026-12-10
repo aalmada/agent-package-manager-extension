@@ -150,23 +150,25 @@ test('hosted JSON marketplace URLs do not resolve as repository credentials', as
 
 test('private JSON-named repositories retain managed marketplace credentials', async () => {
   await fixture(async home => {
-    const source = 'https://github.com/acme/catalog.json';
-    const catalogRepository = repository('acme/catalog.json');
-    const entry = { repository: catalogRepository, token: 'private-catalog-token', username: 'token', scheme: 'basic' as const };
-    const added = authentication([entry]);
-    assert.deepEqual(await cliEnvironment(added.auth, ['marketplace', 'add', source, '--name', 'private'], home, home),
-      githubEnvironment('private-catalog-token'));
-    assert.deepEqual(added.calls, [[catalogRepository]]);
-
-    await writeFile(join(home, '.apm', 'marketplaces.json'), JSON.stringify({ marketplaces: [
-      { name: 'private', url: source }
-    ] }));
-    const registered = authentication([entry]);
-    for (const command of ['update', 'check']) {
-      assert.deepEqual(await cliEnvironment(registered.auth, ['marketplace', command, 'private'], home, home),
+    for (const name of ['catalog.json', 'Marketplace.JSON', 'marketplace.JSON']) {
+      const source = `https://github.com/acme/${name}`;
+      const catalogRepository = repository(`acme/${name}`);
+      const entry = { repository: catalogRepository, token: 'private-catalog-token', username: 'token', scheme: 'basic' as const };
+      const added = authentication([entry]);
+      assert.deepEqual(await cliEnvironment(added.auth, ['marketplace', 'add', source, '--name', 'private'], home, home),
         githubEnvironment('private-catalog-token'));
+      assert.deepEqual(added.calls, [[catalogRepository]]);
+
+      await writeFile(join(home, '.apm', 'marketplaces.json'), JSON.stringify({ marketplaces: [
+        { name: 'private', url: source }
+      ] }));
+      const registered = authentication([entry]);
+      for (const command of ['update', 'check']) {
+        assert.deepEqual(await cliEnvironment(registered.auth, ['marketplace', command, 'private'], home, home),
+          githubEnvironment('private-catalog-token'));
+      }
+      assert.deepEqual(registered.calls, [[catalogRepository], [catalogRepository]]);
     }
-    assert.deepEqual(registered.calls, [[catalogRepository], [catalogRepository]]);
   });
 });
 
@@ -271,6 +273,28 @@ test('non-GitHub resolver operations use APM authentication without reading mana
     const mixed = authentication([credential('team/repo-a', 'managed-github-token')]);
     assert.deepEqual(await cliEnvironment(mixed.auth, ['install'], home, home), {});
     assert.equal(mixed.calls.length, 0, 'Mixed-provider operations must not inject a GitHub token either');
+  });
+});
+
+test('HTTP and non-git SCP sources in mixed operations bypass managed credentials', async () => {
+  await fixture(async home => {
+    for (const source of ['http://github.com/team/repo-b.git', 'HTTP://git.example.test/team/repo.git',
+      'deploy@git.example.test:team/repo.git']) {
+      const { auth, calls } = authentication([credential('team/repo-a', 'managed-github-token')],
+        [repository('team/repo-a'), repository('team/unrelated')]);
+      const notices: string[] = [];
+      await writeFile(join(home, 'apm.yml'), `dependencies:\n  apm:\n    - team/repo-a\n    - ${source}\n`);
+      for (const args of [['install'], ['update']]) {
+        assert.deepEqual(await buildCliEnvironment(auth, args, home, home, undefined, undefined,
+          { reportFallback: message => notices.push(message) }), {});
+      }
+      await writeFile(join(home, 'apm.yml'), 'dependencies:\n  apm:\n    - team/repo-a\n');
+      assert.deepEqual(await buildCliEnvironment(auth, ['install', source], home, home, undefined, undefined,
+        { reportFallback: message => notices.push(message) }), {});
+      assert.deepEqual(calls, []);
+      assert.equal(notices.length, 3);
+      assert.ok(notices.every(message => /Using APM CLI authentication/.test(message)));
+    }
   });
 });
 
