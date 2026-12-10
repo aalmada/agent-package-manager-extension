@@ -6,7 +6,7 @@ import { join, resolve } from 'node:path';
 import { createRequire } from 'node:module';
 import { runInNewContext } from 'node:vm';
 import { buildSync } from 'esbuild';
-import type { MarketplaceManager } from '../../src/marketplaceManager';
+import type { MarketplaceManager, MarketplaceRegistrationError } from '../../src/marketplaceManager';
 import type { Marketplace, Scope } from '../../src/apm/types';
 import { declaredMarketplaces } from '../../src/config/projectMarketplaces';
 
@@ -235,7 +235,13 @@ test('successful sign-in retries a failed user marketplace registration', async 
     const h = harness([first, second]);
     h.state.failExecute = true;
     h.state.inputs = ['https://github.com/acme/private', 'private', ''];
-    await assert.rejects(h.manager.run('add', 'user'), /Could not register marketplace "private"/);
+    await assert.rejects(h.manager.run('add', 'user'), error => {
+      const failure = error as MarketplaceRegistrationError;
+      assert.equal(failure.name, 'MarketplaceRegistrationError');
+      assert.equal(failure.marketplace.source, 'https://github.com/acme/private');
+      assert.match(failure.message, /Could not register marketplace "private"/);
+      return true;
+    });
     assert.equal(h.commands.length, 1);
     h.state.failExecute = false;
     await h.manager.retryPendingUserRegistration();
