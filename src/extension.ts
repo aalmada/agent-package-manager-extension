@@ -10,8 +10,9 @@ import type { DependencyTreeView, McpConfig, McpDetailView, McpScope, McpSearchA
 import { inScope, isSameScope, parseMessage, scopeKey, scopeLabel, validMcpSearchQuery } from './protocol';
 import { SettingsSync } from './config/sync';
 import { describeMarketplaces } from './config/marketplaceRows';
+import { marketplaceRepository } from './apm/remoteMetadata';
 import { catalogDiagnosis, catalogReport } from './apm/catalogDiagnostics';
-import { MarketplaceManager } from './marketplaceManager';
+import { MarketplaceManager, MarketplaceRegistrationError } from './marketplaceManager';
 import { McpManager } from './mcpManager';
 import { assertWorkspaceOpen } from './workspaceScope';
 import { declaredMcpRegistryReference, describeMcpServers } from './config/mcpServers';
@@ -482,10 +483,9 @@ class ApmExtension implements vscode.Disposable {
     });
   }
   async signIn(repository?: Repository) {
-    if (repository) {
-      await this.authentication.connect(repository);
-      await this.marketplaceManager.retryPendingUserRegistration();
-    } else await signInToGithub();
+    if (repository) await this.authentication.connect(repository);
+    else await signInToGithub();
+    await this.marketplaceManager.retryPendingUserRegistration();
     this.authentication.invalidate();
     await this.refreshAll();
     void vscode.window.showInformationMessage('Signed in to GitHub for APM.');
@@ -493,6 +493,7 @@ class ApmExtension implements vscode.Disposable {
   async manageAccounts(repository?: Repository, scope = this.scope()) {
     this.requireTrust();
     await this.authentication.manage(repository, scope.path);
+    await this.marketplaceManager.retryPendingUserRegistration();
     await this.refreshAll();
   }
   private async checkMarketplaceAccess(marketplace: Marketplace) {
@@ -2214,7 +2215,16 @@ class ApmExtension implements vscode.Disposable {
         if (!context.gallery) throw new Error('Search the MCP registry from the package browser.');
         await this.searchMcpRegistry(context, message.action, message.query, message.projectKey);
         break;
-      case 'marketplace': this.assertManagementProject(message.projectKey); await this.marketplaceManager.run(message.action, message.scope, message.name); break;
+      case 'marketplace':
+        this.assertManagementProject(message.projectKey);
+        try { await this.marketplaceManager.run(message.action, message.scope, message.name); }
+        catch (error) {
+          if (error instanceof MarketplaceRegistrationError) {
+            context.authenticationRepository = marketplaceRepository(error.marketplace, this.authentication.hosts());
+          }
+          throw error;
+        }
+        break;
       case 'setup': await this.setup(); break;
       case 'output': this.output.show(); break;
       case 'trust': await vscode.commands.executeCommand('workbench.trust.manage'); break;

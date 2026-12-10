@@ -36,6 +36,13 @@ function summary(result: ExecutionResult) {
   return redact(summarizeOutput(result)) || `exit code ${result.exitCode}`;
 }
 
+export class MarketplaceRegistrationError extends Error {
+  constructor(message: string, readonly marketplace: Marketplace) {
+    super(message);
+    this.name = 'MarketplaceRegistrationError';
+  }
+}
+
 const isJsonUrl = (source: string) => /^https?:\/\//i.test(source) && /\.json(?:[?#]|$)/i.test(source);
 
 /** Adds, removes, retargets, and copies marketplaces in the APM registry (user) and the root apm.yml (project). */
@@ -244,7 +251,9 @@ export class MarketplaceManager {
       const result = await this.execute(client, args, ADD_TIMEOUT);
       const registered = await this.registered();
       if (result.exitCode !== 0 || !registered.some(marketplace => matches(entry, marketplace))) {
-        throw new Error(`Could not register marketplace "${entry.name}": ${summary(result)}`);
+        throw new MarketplaceRegistrationError(`Could not register marketplace "${entry.name}": ${summary(result)}`,
+          { name: entry.name ?? defaultName(entry), source: entry.source, ...(entry.ref ? { ref: entry.ref } : {}),
+            ...(entry.path ? { path: entry.path } : {}) });
       }
       this.pendingUserRegistration = undefined;
     });
