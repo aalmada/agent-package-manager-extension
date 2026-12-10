@@ -82,7 +82,8 @@ export async function githubEnvironment(): Promise<Record<string, string>> {
 
 export async function signInToGithub(): Promise<void> {
   if (!vscode.workspace.isTrusted) throw new Error('Trust this workspace before signing in to GitHub for APM.');
-  await vscode.authentication.getSession('github', scopes, { createIfNone: true });
+  const session = await vscode.authentication.getSession('github', scopes, { createIfNone: true });
+  if (!session) throw new Error('GitHub sign-in was cancelled or no account was available.');
 }
 
 class RepositoryRateLimitError extends Error {

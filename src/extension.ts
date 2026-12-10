@@ -455,12 +455,15 @@ class ApmExtension implements vscode.Disposable {
     const canForceUpdate = trusted && !!forceUpdate && context?.extra.actionResult?.action === 'update' &&
       context.extra.actionResult.status === 'failed' && isFileUpdateConflict([message, failureDetails].filter(Boolean).join('\n'));
     if (canForceUpdate) labels.unshift('Force Update');
-    if (labels.includes('Authentication Help')) labels.unshift('Manage Repository Accounts', 'Sign in to GitHub');
     const item = context?.item;
     const retry = context?.retry;
     const pageGeneration = context?.pageGeneration;
     const source = labels.includes('Authentication Help') && item && !item.marketplace ? packageIdentity(item, item.installed ? item : undefined, true) : undefined;
     const repository = context?.authenticationRepository ?? (source ? repositoryFromPackageSource(source, this.authentication.hosts()) : undefined);
+    if (labels.includes('Authentication Help')) {
+      labels.unshift('Manage Repository Accounts');
+      if (!repository || repository.provider === 'github') labels.unshift('Sign in to GitHub');
+    }
     const scope = context?.scope;
     void vscode.window.showErrorMessage(message, ...labels).then(choice => {
       const workflow = choice === 'Run Doctor' ? 'doctor' : choice === 'Explain Policy' ? 'policy' : undefined;
@@ -482,6 +485,7 @@ class ApmExtension implements vscode.Disposable {
     await signInToGithub();
     this.authentication.invalidate();
     await this.refreshAll();
+    void vscode.window.showInformationMessage('Signed in to GitHub for APM.');
   }
   async manageAccounts(repository?: Repository, scope = this.scope()) {
     this.requireTrust();

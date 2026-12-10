@@ -27,7 +27,7 @@ class Task {
 }
 interface Execution { task: Task; terminate(): void }
 interface Panel { mode: 'native' | 'details' | 'browser' | 'gallery'; gallery?: boolean; panel?: unknown; extra: Partial<State>; item?: PackageItem; scope?: Scope; controller?: AbortController;
-  detailsController?: AbortController; detailsRequest?: number; retry?: () => Promise<void>; authenticationRepository?: { provider: 'github'; origin: string; path: string } }
+  detailsController?: AbortController; detailsRequest?: number; retry?: () => Promise<void>; authenticationRepository?: { provider: 'github' | 'gitlab' | 'azure'; origin: string; path: string } }
 function deferred<T>() {
   let resolve!: (value: T) => void;
   const promise = new Promise<T>(done => { resolve = done; });
@@ -292,6 +292,20 @@ test('direct package authentication errors offer contextual repository managemen
   h.extension.report(new Error('No authorized account can access a dependency.'), panel);
   await new Promise(resolve => setImmediate(resolve));
   assert.deepEqual(selected, panel.authenticationRepository);
+});
+
+test('non-GitHub authentication errors do not offer GitHub sign-in', async () => {
+  const h = harness({ errorChoice: 'Manage Repository Accounts' });
+  const panel: Panel = {
+    mode: 'details',
+    scope: { kind: 'workspace', label: 'project', path: '/project' },
+    extra: {},
+    authenticationRepository: { provider: 'gitlab', origin: 'https://gitlab.example.test', path: 'group/private' }
+  };
+  h.extension.report(new Error('No authorized account can access this GitLab repository.'), panel);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(h.errorActions[0], ['Manage Repository Accounts', 'Show APM Output', 'Run Doctor', 'Authentication Help']);
+  assert.ok(!h.errorActions[0].includes('Sign in to GitHub'));
 });
 test('account changes discard stale private details and invalidate pending detail requests', () => {
   const h = harness();
