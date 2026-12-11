@@ -520,7 +520,9 @@ class ApmExtension implements vscode.Disposable {
     if (repository) await this.authentication.connect(repository);
     else await signInToGithub();
     if (recovery && repository && repositoryKey(recovery.repository) === repositoryKey(repository)) {
-      await this.marketplaceManager.retryPendingUserRegistration(recovery);
+      if (!await this.marketplaceManager.retryPendingUserRegistration(recovery)) {
+        throw new Error('GitHub authentication succeeded, but the original marketplace add is no longer pending. Add the marketplace again.');
+      }
     }
     this.authentication.invalidate();
     await this.refreshAll();

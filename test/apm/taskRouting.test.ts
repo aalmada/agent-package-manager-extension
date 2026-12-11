@@ -40,7 +40,7 @@ interface Harness {
   state: State;
   broadcast(): void;
   updateBadge(): void;
-  signIn(): Promise<void>;
+  signIn(repository?: unknown, recovery?: unknown): Promise<void>;
   manageAccounts(repository?: unknown, scope?: Scope, recovery?: unknown): Promise<unknown>;
   refresh(): Promise<void>;
   refreshAll(): Promise<void>;
@@ -730,6 +730,16 @@ test('sign-in refreshes the browser', async () => {
   Reflect.set(host.extension, 'refresh', async () => { calls.push('refresh'); });
   await host.extension.signIn();
   assert.deepEqual(calls, ['refresh']);
+});
+
+test('sign-in cannot report success when its marketplace recovery expired', async () => {
+  const host = harness({ token: 'opaque-account-credential' });
+  const repository = { provider: 'github' as const, origin: 'https://github.com', path: 'org/private' };
+  Reflect.set(host.extension, 'marketplaceManager', { retryPendingUserRegistration: async () => false });
+  Reflect.set(host.extension, 'authentication', { connect: async () => {}, invalidate() {} });
+  await assert.rejects(host.extension.signIn(repository, { id: 9, repository }),
+    /original marketplace add is no longer pending/i);
+  assert.ok(host.notices.every(notice => notice !== 'Signed in to GitHub for APM.'));
 });
 
 test('catalog refresh cannot overlap registry mutations', async () => {
