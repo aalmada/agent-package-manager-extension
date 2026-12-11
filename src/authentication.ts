@@ -321,6 +321,8 @@ export class RepositoryAuthentication implements vscode.Disposable {
     this.bindingMutations.set(key, queued);
     await previous;
     try {
+      // Stable non-secret lock filename; this digest never stores or verifies credentials.
+      // lgtm[js/insufficient-password-hash]
       const lockKey = createHash('sha256').update(`${this.namespace}:${key}`).digest('hex');
       return await this.withFileLock(`repository-authentication-${lockKey}`, operation, wait);
     } finally {
