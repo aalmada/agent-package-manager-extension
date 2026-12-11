@@ -275,6 +275,13 @@ export class MarketplaceManager {
     if (entry.path && !await client.supports(['marketplace', 'add'], ['--path'])) throw new Error('This APM CLI cannot preserve the registered catalog path. Upgrade APM.');
     await this.mutate(`Registering marketplace ${entry.name}`, async () => {
       const id = registrationId ?? ++this.nextRegistrationId;
+      const target = (entry.name ?? defaultName(entry)).toLowerCase();
+      for (const [pendingId, pending] of this.pendingUserRegistrations) {
+        if (pendingId !== id &&
+            (pending.entry.name ?? defaultName(pending.entry)).toLowerCase() === target) {
+          this.pendingUserRegistrations.delete(pendingId);
+        }
+      }
       this.pendingUserRegistrations.set(id, { entry: { ...entry }, replace });
       const marketplace = {
         name: entry.name ?? defaultName(entry), source: qualifyHostlessSource(entry.source, defaultGithubOrigin()),

@@ -303,6 +303,23 @@ test('failed registration keeps recovery for missing private marketplace manifes
   } finally { await rm(root, { recursive: true, force: true }); }
 });
 
+test('a successful newer registration supersedes stale recovery for the same name', async () => {
+  const { root, first, second } = await projects();
+  try {
+    const h = harness([first, second]);
+    h.state.failExecute = true;
+    h.state.inputs = ['https://github.com/acme/private', 'private', 'v2'];
+    await assert.rejects(h.manager.run('add', 'user'), /Could not register marketplace "private"/);
+    const stale = h.manager.pendingRegistration([]);
+    assert.ok(stale);
+    h.state.failExecute = false;
+    h.state.inputs = ['https://github.com/acme/private', 'private', 'v3'];
+    await h.manager.run('add', 'user');
+    assert.equal(await h.manager.retryPendingUserRegistration(stale), false);
+    assert.equal(h.manager.pendingRegistration([]), undefined);
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
 test('a later pending registration is not cleared by an earlier successful registration', async () => {
   const { root, first, second } = await projects();
   let start!: () => void, release!: () => void;

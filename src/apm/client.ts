@@ -13,6 +13,8 @@ import { remotePackageIdentity } from './remoteMetadata';
 import type { RepositoryHost } from '../auth/repositories';
 import type { ExecutionResult, Marketplace, PackageItem, Probe, Scope, UpdateRow } from './types';
 
+const catalogApmHome = Symbol('catalogApmHome');
+
 export class ApmError extends Error {
   constructor(message: string, public readonly result?: ExecutionResult) { super(message); this.name = 'ApmError'; }
 }
@@ -230,7 +232,8 @@ export class ApmClient {
               version: typeof plugin.version === 'string' && plugin.version ? plugin.version : 'Not specified',
               description: typeof plugin.description === 'string' ? plugin.description : undefined,
               sourceIdentity: remotePackageIdentity(remoteSource(plugin.source, marketplace, this.config.repositoryHosts?.())),
-              installed: false, metadata: { plugin, installExpression: `${plugin.name}@${marketplace.name}` }
+              installed: false, metadata: { plugin, installExpression: `${plugin.name}@${marketplace.name}`,
+                [catalogApmHome]: apmHome }
             });
           }
           items.push(...marketplaceItems);
@@ -364,10 +367,13 @@ export class ApmClient {
         declared.projectDeclared === true && declared.name.toLowerCase() === item.marketplace.toLowerCase()
         ? { ...declared, name: declared.name, source: declared.source }
         : scope.kind === 'workspace' ? (await readProjectMarketplaces(scope.path, this.home)).find(matches) : undefined;
-      const marketplace = projectMarketplace ?? (await this.getMarketplaces()).find(matches);
+      const retainedApmHome = item.metadata ? Reflect.get(item.metadata, catalogApmHome) : undefined;
+      const effectiveApmHome = typeof retainedApmHome === 'string' ? retainedApmHome : undefined;
+      const registered = effectiveApmHome ? await readMarketplaces(this.home, effectiveApmHome) : await this.getMarketplaces();
+      const marketplace = projectMarketplace ?? registered.find(matches);
       if (marketplace) {
         try {
-          const snapshot = await marketplaceManifest(marketplace, this.home);
+          const snapshot = await marketplaceManifest(marketplace, this.home, effectiveApmHome);
           if (snapshot.manifest) {
             const plugins = snapshot.manifest.plugins;
             plugin = (Array.isArray(plugins) ? plugins.filter(record).find(p => p.name === item.name) : undefined) ?? plugin;

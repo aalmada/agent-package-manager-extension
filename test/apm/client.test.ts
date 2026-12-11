@@ -167,6 +167,30 @@ test('catalog snapshots follow the effective APM_HOME for the selected registry'
   } finally { await rm(home, { recursive: true, force: true }); }
 });
 
+test('catalog details retain the effective registry and APM_HOME', async t => {
+  const home = await mkdtemp(join(tmpdir(), 'apm-catalog-details-registry-home-'));
+  try {
+    const apmHome = join(home, 'custom-apm-home');
+    for (const [root, description] of [[join(home, '.apm'), 'default'], [apmHome, 'custom']] as const) {
+      await mkdir(join(root, 'cache', 'marketplace'), { recursive: true });
+      await writeFile(join(root, 'marketplaces.json'), JSON.stringify({ marketplaces: [
+        { name: 'shared', url: `https://github.com/org/${description}` }
+      ] }));
+      await writeFile(join(root, 'cache', 'marketplace', 'shared.json'),
+        JSON.stringify({ description: `${description}-catalog`, plugins: [{ name: 'sample', description }] }));
+    }
+    const client = new ApmClient({
+      executable: '/must-not-start', cwd: home, home, environment: async () => ({ APM_HOME: apmHome })
+    });
+    t.mock.method(client, 'execute', async () => ({ stdout: '', stderr: '', exitCode: 0 }));
+    const catalog = await client.getCatalog([{ name: 'shared', source: 'https://github.com/org/custom' }]);
+    assert.ok(!JSON.stringify(catalog.items[0]).includes(apmHome), 'Effective APM home must not reach the webview');
+    const details = await client.getDetails(catalog.items[0], { kind: 'global', label: 'Global', path: home });
+    assert.equal((details.plugin as { description: string }).description, 'custom');
+    assert.equal((details.marketplace as { description: string }).description, 'custom-catalog');
+  } finally { await rm(home, { recursive: true, force: true }); }
+});
+
 test('catalog details use the plugin repository fetcher without requiring a globally authenticated CLI view', async t => {
   const home = await mkdtemp(join(tmpdir(), 'apm-private-details-'));
   try {
