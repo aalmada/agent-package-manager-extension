@@ -234,8 +234,10 @@ export class ApmClient {
           continue;
         }
         if (marketplace.projectDeclared) {
-          if (notice) errors.push(`${marketplace.name}: ${notice}`);
-          else errors.push(`${marketplace.name}: The project-declared marketplace manifest has no plugins list.`);
+          if (!notice?.startsWith('The project-declared marketplace has no cached manifest yet.')) {
+            if (notice) errors.push(`${marketplace.name}: ${notice}`);
+            else errors.push(`${marketplace.name}: The project-declared marketplace manifest has no plugins list.`);
+          }
           continue;
         }
         if (options.cachedOnly) throw new ApmError(`No cached plugin manifest is available for ${marketplace.name}.`);

@@ -274,6 +274,17 @@ test('malformed marketplace entries never publish partial catalogs', async () =>
   } finally { await rm(home, { recursive: true, force: true }); }
 });
 
+test('uncached project marketplaces are an expected empty catalog, not an error', async () => {
+  const home = await mkdtemp(join(tmpdir(), 'apm-project-catalog-cache-'));
+  try {
+    const client = new ApmClient({ executable: '/must-not-start', cwd: home, home });
+    const result = await client.getCatalog([{
+      name: 'project-private', source: 'https://github.com/org/private-marketplace', projectDeclared: true
+    }]);
+    assert.deepEqual(result, { items: [], errors: [] });
+  } finally { await rm(home, { recursive: true, force: true }); }
+});
+
 test('direct repository installations match their catalog source without marketplace lock metadata', async t => {
   const home = await mkdtemp(join(tmpdir(), 'apm-source-identity-'));
   try {
