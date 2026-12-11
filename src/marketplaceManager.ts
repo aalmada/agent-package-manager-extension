@@ -62,8 +62,7 @@ export class MarketplaceManager {
   async retryPendingUserRegistration(recovery: MarketplaceRegistrationRecovery): Promise<boolean> {
     const pending = this.pendingUserRegistrations.get(recovery.id);
     if (!pending) return false;
-    await this.register(pending.entry, pending.replace, recovery.id);
-    return true;
+    return await this.register(pending.entry, pending.replace, recovery.id);
   }
 
   pendingRegistration(hosts: readonly RepositoryHost[], id?: number): MarketplaceRegistrationRecovery | undefined {
@@ -268,13 +267,16 @@ export class MarketplaceManager {
     await this.register(entry, exists);
   }
 
-  private async register(entry: MarketplaceEntry, replace = false, registrationId?: number) {
+  private async register(entry: MarketplaceEntry, replace = false, registrationId?: number): Promise<boolean> {
     const client = this.host.client();
     const args = [...addArguments(entry), ...(replace ? ['--yes'] : [])];
     if (replace && !await client.supports(['marketplace', 'add'], ['--yes'])) throw new Error('This APM CLI cannot replace a registered marketplace non-interactively. Upgrade APM.');
     if (entry.path && !await client.supports(['marketplace', 'add'], ['--path'])) throw new Error('This APM CLI cannot preserve the registered catalog path. Upgrade APM.');
+    let executed = false;
     await this.mutate(`Registering marketplace ${entry.name}`, async () => {
       const id = registrationId ?? ++this.nextRegistrationId;
+      if (registrationId !== undefined && !this.pendingUserRegistrations.has(registrationId)) return;
+      executed = true;
       const target = (entry.name ?? defaultName(entry)).toLowerCase();
       for (const [pendingId, pending] of this.pendingUserRegistrations) {
         if (pendingId !== id &&
@@ -303,7 +305,8 @@ export class MarketplaceManager {
         throw new MarketplaceRegistrationError(detail, marketplace, id);
       }
     });
-    void vscode.window.showInformationMessage(`Registered marketplace "${entry.name}".`);
+    if (executed) void vscode.window.showInformationMessage(`Registered marketplace "${entry.name}".`);
+    return executed;
   }
 
   private execute(client: ApmClient, args: string[], timeoutMs?: number) {

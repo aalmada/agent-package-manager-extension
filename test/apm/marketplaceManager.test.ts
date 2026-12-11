@@ -29,6 +29,7 @@ function harness(projects: Scope[], registrations: Marketplace[] = []) {
     onWarning: undefined as (() => void) | undefined,
     onRegistryRead: undefined as (() => void) | undefined,
     onApplyEdit: undefined as (() => void) | undefined,
+    onSupports: undefined as (() => Promise<void>) | undefined,
     onExecute: undefined as ((args: string[]) => Promise<void>) | undefined,
     dropPath: false,
     failExecute: false,
@@ -88,7 +89,7 @@ function harness(projects: Scope[], registrations: Marketplace[] = []) {
       state.onRegistryRead?.();
       return state.registrations;
     },
-    supports: async () => true,
+    supports: async () => { await state.onSupports?.(); return true; },
     execute: async (args: string[]) => {
       commands.push(args);
       await state.onExecute?.(args);
@@ -318,6 +319,36 @@ test('a successful newer registration supersedes stale recovery for the same nam
     assert.equal(await h.manager.retryPendingUserRegistration(stale), false);
     assert.equal(h.manager.pendingRegistration([]), undefined);
   } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+test('retry revalidates superseded recovery after capability probes', async () => {
+  const { root, first, second } = await projects();
+  let probe!: () => void, release!: () => void;
+  const probing = new Promise<void>(resolve => { probe = resolve; });
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  try {
+    const h = harness([first, second], [{ name: 'private', source: 'https://github.com/acme/private', ref: 'v1' }]);
+    h.state.failExecute = true;
+    h.state.inputs = ['v2'];
+    await assert.rejects(h.manager.run('ref', 'user', 'private'), /Could not register marketplace "private"/);
+    const stale = h.manager.pendingRegistration([]);
+    assert.ok(stale);
+
+    h.state.onSupports = async () => { probe(); await gate; };
+    h.state.failExecute = false;
+    const retry = h.manager.retryPendingUserRegistration(stale);
+    await probing;
+    h.state.onSupports = undefined;
+    h.state.inputs = ['v3'];
+    await h.manager.run('ref', 'user', 'private');
+    release();
+    assert.equal(await retry, false);
+    assert.equal(h.commands.filter(args => args.includes('v2')).length, 1, 'The stale retry must not rerun v2');
+    assert.equal(h.commands.filter(args => args.includes('v3')).length, 1);
+  } finally {
+    release();
+    await rm(root, { recursive: true, force: true });
+  }
 });
 
 test('a later pending registration is not cleared by an earlier successful registration', async () => {
