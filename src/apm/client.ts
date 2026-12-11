@@ -11,9 +11,7 @@ import { remoteSource, inspectBarePackage, inspectRemotePackage, inspectLocalPac
 import { containsUrlCredentials } from './redact';
 import { remotePackageIdentity } from './remoteMetadata';
 import type { RepositoryHost } from '../auth/repositories';
-import type { ExecutionResult, Marketplace, PackageItem, Probe, Scope, UpdateRow } from './types';
-
-const catalogApmHome = Symbol('catalogApmHome');
+import { catalogApmHome, type ExecutionResult, type Marketplace, type PackageItem, type Probe, type Scope, type UpdateRow } from './types';
 
 export class ApmError extends Error {
   constructor(message: string, public readonly result?: ExecutionResult) { super(message); this.name = 'ApmError'; }

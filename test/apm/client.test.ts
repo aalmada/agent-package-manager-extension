@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { ApmClient } from '../../src/apm/client';
 import { record } from '../../src/apm/adapters';
-import { applyCatalogVersions, applyUpdateRows, findInstalledPackage, withInstallations } from '../../src/apm/packageState';
+import { applyCatalogVersions, applyUpdateRows, findInstalledPackage, withCatalogInfo, withInstallations } from '../../src/apm/packageState';
 import { redact } from '../../src/apm/redact';
 import { packageIdentity } from '../../src/apm/actions';
 import { sectionPackages } from '../../src/webview/filter';
@@ -188,6 +188,13 @@ test('catalog details retain the effective registry and APM_HOME', async t => {
     const details = await client.getDetails(catalog.items[0], { kind: 'global', label: 'Global', path: home });
     assert.equal((details.plugin as { description: string }).description, 'custom');
     assert.equal((details.marketplace as { description: string }).description, 'custom-catalog');
+    const [installed] = withCatalogInfo([{
+      ...catalog.items[0], installed: true,
+      metadata: { cliIdentity: 'sample' }
+    }], catalog.items);
+    const installedDetails = await client.getDetails(installed, { kind: 'global', label: 'Global', path: home });
+    assert.equal((installedDetails.plugin as { description: string }).description, 'custom');
+    assert.equal((installedDetails.marketplace as { description: string }).description, 'custom-catalog');
   } finally { await rm(home, { recursive: true, force: true }); }
 });
 

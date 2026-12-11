@@ -1467,15 +1467,15 @@ test('cancelled account management does not report successful authentication', a
   assert.equal(host.requests.length, 0);
 });
 
-test('denied account access names the account and offers repository-token recovery', async () => {
+test('ordinary denied account access offers permission and repository-token recovery', async () => {
   const host = harness();
   host.state.picks.push('Connect GitHub account');
   host.state.respond = () => new Response('', { status: 404 });
   await assert.rejects(host.auth.manage(repo('private')), error => {
     assert.match(String(error), /GitHub account "One" cannot access https:\/\/github\.com\/org\/private/);
-    assert.match(String(error), /Authorize VS Code.*SSO/);
+    assert.match(String(error), /Verify repository membership and permissions/);
     assert.match(String(error), /APM: Manage Repository Accounts.*repository token/);
-    assert.equal(Reflect.get(error as object, 'authorizationUrl'), 'https://github.com/orgs/org/sso');
+    assert.equal(Reflect.get(error as object, 'authorizationUrl'), undefined);
     assert.ok(recoveryActions(String(error)).includes('authentication'));
     return true;
   });

@@ -1,4 +1,6 @@
 export interface Scope { kind: 'workspace' | 'global'; path: string; label: string }
+/** Host-only metadata marker, omitted from serialized webview payloads. */
+export const catalogApmHome = Symbol('catalogApmHome');
 export type UpdateStatus = 'unchecked' | 'checking' | 'current' | 'outdated' | 'unknown' | 'not-comparable' | 'failed';
 export interface PackageItem {
   id: string;
