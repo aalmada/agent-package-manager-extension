@@ -14,7 +14,7 @@ import {
 import type { MarketplaceAction, MarketplaceScope } from './protocol';
 import { recoveryActions } from './apm/workflows';
 import { assertWorkspaceOpen } from './workspaceScope';
-import type { Repository, RepositoryHost } from './auth/repositories';
+import { defaultGithubOrigin, qualifyHostlessSource, type Repository, type RepositoryHost } from './auth/repositories';
 
 const ADD_TIMEOUT = 5 * 60_000;
 
@@ -40,10 +40,15 @@ function summary(result: ExecutionResult) {
 }
 
 export class MarketplaceRegistrationError extends Error {
-  constructor(message: string, readonly marketplace: Marketplace) {
+  constructor(message: string, readonly marketplace: Marketplace, readonly registrationId: number) {
     super(message);
     this.name = 'MarketplaceRegistrationError';
   }
+}
+
+export interface MarketplaceRegistrationRecovery {
+  id: number;
+  repository: Repository;
 }
 
 const isJsonUrl = (source: string) => /^https?:\/\//i.test(source) && /\.json(?:[?#]|$)/i.test(source);
@@ -51,18 +56,28 @@ const isJsonUrl = (source: string) => /^https?:\/\//i.test(source) && /\.json(?:
 /** Adds, removes, retargets, and copies marketplaces in the APM registry (user) and the root apm.yml (project). */
 export class MarketplaceManager {
   constructor(private readonly host: MarketplaceHost) {}
-  private pendingUserRegistration?: { entry: MarketplaceEntry; replace: boolean };
+  private nextRegistrationId = 0;
+  private readonly pendingUserRegistrations = new Map<number, { entry: MarketplaceEntry; replace: boolean }>();
 
-  async retryPendingUserRegistration(): Promise<void> {
-    const pending = this.pendingUserRegistration;
-    if (!pending) return;
-    await this.register(pending.entry, pending.replace);
+  async retryPendingUserRegistration(recovery: MarketplaceRegistrationRecovery): Promise<boolean> {
+    const pending = this.pendingUserRegistrations.get(recovery.id);
+    if (!pending) return false;
+    await this.register(pending.entry, pending.replace, recovery.id);
+    return true;
   }
 
-  pendingRepository(hosts: readonly RepositoryHost[]): Repository | undefined {
-    const pending = this.pendingUserRegistration;
-    return pending ? marketplaceRepository(
-      { name: pending.entry.name ?? defaultName(pending.entry), source: pending.entry.source }, hosts) : undefined;
+  pendingRegistration(hosts: readonly RepositoryHost[], id?: number): MarketplaceRegistrationRecovery | undefined {
+    const entries = id === undefined ? [...this.pendingUserRegistrations] :
+      this.pendingUserRegistrations.has(id) ? [[id, this.pendingUserRegistrations.get(id)!] as const] : [];
+    if (entries.length !== 1) return undefined;
+    const [registrationId, pending] = entries[0];
+    const repository = this.recoveryRepository(pending.entry, hosts);
+    return repository ? { id: registrationId, repository } : undefined;
+  }
+
+  private recoveryRepository(entry: MarketplaceEntry, hosts: readonly RepositoryHost[]): Repository | undefined {
+    const source = qualifyHostlessSource(entry.source, defaultGithubOrigin());
+    return marketplaceRepository({ name: entry.name ?? defaultName(entry), source }, hosts);
   }
 
   async run(action: MarketplaceAction, scope?: MarketplaceScope, name?: string) {
@@ -253,23 +268,33 @@ export class MarketplaceManager {
     await this.register(entry, exists);
   }
 
-  private async register(entry: MarketplaceEntry, replace = false) {
+  private async register(entry: MarketplaceEntry, replace = false, registrationId?: number) {
     const client = this.host.client();
     const args = [...addArguments(entry), ...(replace ? ['--yes'] : [])];
     if (replace && !await client.supports(['marketplace', 'add'], ['--yes'])) throw new Error('This APM CLI cannot replace a registered marketplace non-interactively. Upgrade APM.');
     if (entry.path && !await client.supports(['marketplace', 'add'], ['--path'])) throw new Error('This APM CLI cannot preserve the registered catalog path. Upgrade APM.');
-    this.pendingUserRegistration = { entry: { ...entry }, replace };
     await this.mutate(`Registering marketplace ${entry.name}`, async () => {
-      const result = await this.execute(client, args, ADD_TIMEOUT);
-      const registered = await this.registered(args);
-      if (result.exitCode !== 0 || !registered.some(marketplace => matches(entry, marketplace))) {
-        const detail = summary(result);
-        if (!recoveryActions(detail).includes('authentication')) this.pendingUserRegistration = undefined;
-        throw new MarketplaceRegistrationError(`Could not register marketplace "${entry.name}": ${detail}`,
-          { name: entry.name ?? defaultName(entry), source: entry.source, ...(entry.ref ? { ref: entry.ref } : {}),
-            ...(entry.path ? { path: entry.path } : {}) });
+      const id = registrationId ?? ++this.nextRegistrationId;
+      this.pendingUserRegistrations.set(id, { entry: { ...entry }, replace });
+      const marketplace = {
+        name: entry.name ?? defaultName(entry), source: qualifyHostlessSource(entry.source, defaultGithubOrigin()),
+        ...(entry.ref ? { ref: entry.ref } : {}), ...(entry.path ? { path: entry.path } : {})
+      };
+      try {
+        const result = await this.execute(client, args, ADD_TIMEOUT);
+        const registered = await this.registered(args);
+        if (result.exitCode !== 0 || !registered.some(candidate => matches(entry, candidate))) {
+          const detail = summary(result);
+          if (!recoveryActions(detail).includes('authentication')) this.pendingUserRegistrations.delete(id);
+          throw new MarketplaceRegistrationError(`Could not register marketplace "${entry.name}": ${detail}`, marketplace, id);
+        }
+        this.pendingUserRegistrations.delete(id);
+      } catch (error) {
+        if (error instanceof MarketplaceRegistrationError) throw error;
+        const detail = error instanceof Error ? error.message : String(error);
+        if (!recoveryActions(detail).includes('authentication')) this.pendingUserRegistrations.delete(id);
+        throw new MarketplaceRegistrationError(detail, marketplace, id);
       }
-      this.pendingUserRegistration = undefined;
     });
     void vscode.window.showInformationMessage(`Registered marketplace "${entry.name}".`);
   }

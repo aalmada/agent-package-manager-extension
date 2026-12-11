@@ -1449,10 +1449,17 @@ test('contextual recovery selects the failed repository without another reposito
   const host = harness();
   host.state.picks.push('Connect GitHub account');
   host.state.respond = (_url, headers) => new Response('', { status: headers.has('Authorization') ? 200 : 404 });
-  await host.auth.manage(repo('direct'));
+  assert.deepEqual(await host.auth.manage(repo('direct')), repo('direct'));
   assert.equal(host.state.shownChoices.length, 1);
   assert.equal(host.requests[0].url, 'https://api.github.com/repos/org/direct');
   assert.ok(host.calls[0].options.createIfNone);
+});
+
+test('cancelled account management does not report successful authentication', async () => {
+  const host = harness();
+  host.state.picks.push(undefined);
+  assert.equal(await host.auth.manage(repo('direct')), undefined);
+  assert.equal(host.requests.length, 0);
 });
 
 test('notification sign-in connects and verifies the exact repository account', async () => {

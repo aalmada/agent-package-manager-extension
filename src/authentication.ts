@@ -578,7 +578,7 @@ export class RepositoryAuthentication implements vscode.Disposable {
     if (!repository) throw new Error('Enter a repository URL on a known or explicitly approved host.');
     return repository;
   }
-  async manage(preferred?: Repository, dependencyRoot?: string): Promise<void> {
+  async manage(preferred?: Repository, dependencyRoot?: string): Promise<Repository | undefined> {
     trust();
     const action = await vscode.window.showQuickPick([
       'Connect GitHub account', 'Add repository token', 'Approve repository host', 'Manage approved hosts', 'Remove repository authentication'
@@ -604,8 +604,11 @@ export class RepositoryAuthentication implements vscode.Disposable {
     }
     const repository = preferred ?? await this.chooseRepository(dependencyRoot);
     if (!repository) { this.schedulePendingSecretCleanup(); return; }
-    if (action === 'Connect GitHub account') await this.connectAccount(repository);
-    else await this.addToken(repository);
+    if (action === 'Connect GitHub account') {
+      await this.connectAccount(repository);
+      return repository;
+    }
+    if (await this.addToken(repository)) return repository;
   }
 
   /** Local authentication state for a marketplace's repository; never probes the network or reads secrets. */
@@ -750,11 +753,11 @@ export class RepositoryAuthentication implements vscode.Disposable {
     await this.saved();
   }
 
-  private async addToken(repository: Repository): Promise<void> {
+  private async addToken(repository: Repository): Promise<boolean> {
     trust();
     this.validate(repository);
     const token = await vscode.window.showInputBox({ prompt: 'Repository-scoped personal access token (stored only in VS Code SecretStorage)', password: true, ignoreFocusOut: true });
-    if (!token) { this.schedulePendingSecretCleanup(); return; }
+    if (!token) { this.schedulePendingSecretCleanup(); return false; }
     const generation = this.revision;
     this.check(generation);
     const candidate: Candidate = { repository, token, username: repository.provider === 'gitlab' ? 'oauth2' : 'apm', scheme: repository.provider === 'github' ? 'bearer' : 'basic' };
@@ -779,6 +782,7 @@ export class RepositoryAuthentication implements vscode.Disposable {
       throw error;
     }
     await this.saved();
+    return true;
   }
 
   private async saved(): Promise<void> {

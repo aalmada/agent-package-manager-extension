@@ -191,13 +191,16 @@ export class ApmClient {
     return true;
   }
   getMarketplaces(): Promise<Marketplace[]> { return readMarketplaces(this.home); }
+  async commandApmHome(args: readonly string[]): Promise<string> {
+    const environment = await this.config.environment?.(args, this.config.cwd, this.config.signal) ?? {};
+    return resolveApmHome(this.home, this.config.cwd, environment.APM_HOME ?? process.env.APM_HOME, 'marketplace operations');
+  }
   /** Reads the registry used by an explicit CLI command, including APM_HOME overrides. */
   async getCommandMarketplaces(args: readonly string[]): Promise<Marketplace[]> {
-    const environment = await this.config.environment?.(args, this.config.cwd, this.config.signal) ?? {};
-    const apmHome = resolveApmHome(this.home, this.config.cwd, environment.APM_HOME ?? process.env.APM_HOME, 'marketplace reports');
-    return readMarketplaces(this.home, apmHome);
+    return readMarketplaces(this.home, await this.commandApmHome(args));
   }
-  async getCatalog(marketplaces: Marketplace[], options: { cachedOnly?: boolean } = {}): Promise<{ items: PackageItem[]; errors: string[] }> {
+  async getCatalog(marketplaces: Marketplace[], options: { cachedOnly?: boolean; apmHome?: string } = {}): Promise<{ items: PackageItem[]; errors: string[] }> {
+    const apmHome = options.apmHome ?? await this.commandApmHome(['marketplace', 'list']);
     const items: PackageItem[] = [], errors: string[] = [];
     // Keep requests bounded; CLI fetching also owns transport authentication.
     for (const marketplace of marketplaces) {
@@ -208,7 +211,7 @@ export class ApmClient {
         let manifest: Record<string, unknown> | undefined;
         let notice: string | undefined;
         try {
-          const snapshot = await marketplaceManifest(marketplace, this.home);
+          const snapshot = await marketplaceManifest(marketplace, this.home, apmHome);
           manifest = snapshot.manifest;
           notice = snapshot.notice;
         } catch (error) {
