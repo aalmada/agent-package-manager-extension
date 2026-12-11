@@ -60,7 +60,8 @@ async function acquireLockUntilReady(lockPath: string, deadline: number,
   try {
     return await acquireFileLock(lockPath, { stale: fileLockStaleMs, update: fileLockStaleMs / 3 });
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== 'ELOCKED') throw error;
+    const code = (error as NodeJS.ErrnoException).code;
+    if (!['ELOCKED', 'EACCES', 'EPERM'].includes(code ?? '')) throw error;
     const remaining = deadline - Date.now();
     if (remaining <= 0) throw error;
     await waitForLockRetry(Math.min(fileLockRetryMs, remaining), wait);

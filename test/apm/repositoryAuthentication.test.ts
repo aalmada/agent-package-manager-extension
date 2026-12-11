@@ -739,6 +739,30 @@ test('binding state lock retries beyond the stale-lock recovery window', async (
   }
 });
 
+test('binding state lock retries transient Windows lock removal errors', async () => {
+  const home = await mkdtemp(join(tmpdir(), 'apm-auth-windows-lock-'));
+  try {
+    let attempts = 0;
+    const shared: SharedStorage = {
+      initialValues: new Map(),
+      secrets: new Map(),
+      globalStorageUri: { fsPath: home },
+      secretListeners: new Set(),
+      fileLock: async () => {
+        attempts++;
+        if (attempts === 1) throw Object.assign(new Error('Lock directory is still being removed'), { code: 'EACCES' });
+        if (attempts === 2) throw Object.assign(new Error('Lock directory removal is not permitted yet'), { code: 'EPERM' });
+        return async () => {};
+      }
+    };
+    const host = harness(shared);
+    assert.equal((await host.auth.knownRepositories()).length, 0);
+    assert.equal(attempts, 3);
+  } finally {
+    await rm(home, { recursive: true, force: true });
+  }
+});
+
 test('cancellation while waiting for binding state does not start cleanup', async () => {
   const home = await mkdtemp(join(tmpdir(), 'apm-auth-cancel-state-'));
   let releaseStateLock: (() => Promise<void>) | undefined;
