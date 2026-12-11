@@ -748,7 +748,10 @@ export class RepositoryAuthentication implements vscode.Disposable {
     this.check(generation);
     if (!session) throw new Error('GitHub account authorization was not completed.');
     const candidate: Candidate = { repository, token: session.accessToken, username: 'x-access-token', scheme: 'bearer', account: session.account.id };
-    if (!await this.probe(repository, candidate, generation)) throw new Error('This account cannot access the selected repository.');
+    if (!await this.probe(repository, candidate, generation)) {
+      throw new Error(`GitHub account "${session.account.label}" cannot access ${repository.origin}/${repository.path}. ` +
+        'Authorize VS Code for the repository organization (including SSO), or use APM: Manage Repository Accounts to add a repository token.');
+    }
     await this.save({ repository, account: session.account.id });
     await this.saved();
   }
