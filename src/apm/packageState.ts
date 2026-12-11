@@ -42,7 +42,12 @@ export function withCatalogInfo(installed: readonly PackageItem[], catalog: read
     const item: PackageItem = { ...source };
     delete item.catalogMarketplace;
     const matches = catalog.filter(entry => samePackage(entry, item));
-    const catalogHome = matches.map(entry => entry.metadata ? Reflect.get(entry.metadata, catalogApmHome) : undefined)
+    const context = typeof item.metadata?.catalogContext === 'string' ? item.metadata.catalogContext : undefined;
+    const contextual = context ? matches.filter(entry => entry.metadata?.catalogSource === context) : [];
+    const named = item.marketplace ? matches.filter(entry =>
+      entry.marketplace.toLowerCase() === item.marketplace.toLowerCase()) : [];
+    const homeMatches = contextual.length ? contextual : named.length ? named : matches;
+    const catalogHome = homeMatches.map(entry => entry.metadata ? Reflect.get(entry.metadata, catalogApmHome) : undefined)
       .find((value): value is string => typeof value === 'string');
     if (catalogHome) item.metadata = { ...item.metadata, [catalogApmHome]: catalogHome };
     const description = item.description || matches.find(entry => entry.description)?.description;

@@ -1343,6 +1343,19 @@ test('permission denial and unavailable silent consent rotate to the next author
   assert.ok(host.calls.every(call => call.options.silent));
 });
 
+test('an SSO challenge on one account does not hide a later authorized account', async () => {
+  const host = harness();
+  host.state.respond = (_url, headers) => {
+    if (headers.get('Authorization') === 'Bearer token-one') {
+      return new Response('', {
+        status: 403, headers: { 'x-github-sso': 'required; url=https://github.com/orgs/org/sso?authorization_request=opaque-request' }
+      });
+    }
+    return new Response('', { status: headers.get('Authorization') === 'Bearer token-two' ? 200 : 404 });
+  };
+  assert.equal((await host.auth.credentials([repo('private')]))[0].token, 'token-two');
+});
+
 test('bound account is verified first without looking up sessions for other accounts', async () => {
   const host = harness();
   host.state.accounts = [{ id: 'one', label: 'One' }, { id: 'two', label: 'Two' }, { id: 'three', label: 'Three' }];

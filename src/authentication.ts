@@ -10,9 +10,11 @@ import { marketplaceRepository } from './apm/remoteMetadata';
 import type { Marketplace } from './apm/types';
 import { dependencyRepositories } from './auth/dependencies';
 import type { MarketplaceAuth, MarketplaceRepositoryAuth } from './protocol';
+import { RepositorySsoAuthorizationError, repositorySsoAuthorization } from './auth/errors';
 
 export type { Repository, RepositoryHost } from './auth/repositories';
 export { repositoryForRequest, repositoryFromSource, repositoryProbeUrl } from './auth/repositories';
+export { RepositorySsoAuthorizationError, repositorySsoAuthorization } from './auth/errors';
 
 const scopes = ['repo'];
 const fileLockStaleMs = 60_000;
@@ -31,14 +33,6 @@ type MarketplaceSources = { marketplaces: readonly Marketplace[] };
 export class RepositoryAccessError extends Error {
   constructor(readonly repository: Repository) {
     super(`No authorized account can access ${repository.origin}/${repository.path}. Use APM: Manage Repository Accounts to select an account or update its token.`);
-  }
-}
-
-export class RepositorySsoAuthorizationError extends Error {
-  constructor(readonly repository: Repository, readonly authorizationUrl: string, account?: string) {
-    super(`GitHub account${account ? ` "${account}"` : ''} cannot access ${repository.origin}/${repository.path}. ` +
-      'Authorize VS Code for the repository organization (including SSO), or use APM: Manage Repository Accounts to add a repository token.');
-    this.name = 'RepositorySsoAuthorizationError';
   }
 }
 
@@ -475,17 +469,26 @@ export class RepositoryAuthentication implements vscode.Disposable {
       }
     }
     let tried = 0;
+    let ssoError: RepositorySsoAuthorizationError | undefined;
     for await (const candidate of this.candidates(repository, generation, signal, storedBindings)) {
       tried++;
-      if (await this.probe(repository, candidate, generation, signal, options.reuseAccess)) {
-        this.check(generation, signal);
-        // A rate-limited anonymous probe cannot establish that the repository is private.
-        if (!anonymousLimit && options.saveSelection !== false) {
-          await this.save({ repository, ...(candidate.account ? { account: candidate.account } : {}), ...(candidate.secret ? { secret: candidate.secret } : {}) },
-            { generation, signal, bindingSnapshot });
+      try {
+        if (await this.probe(repository, candidate, generation, signal, options.reuseAccess)) {
           this.check(generation, signal);
+          // A rate-limited anonymous probe cannot establish that the repository is private.
+          if (!anonymousLimit && options.saveSelection !== false) {
+            await this.save({ repository, ...(candidate.account ? { account: candidate.account } : {}), ...(candidate.secret ? { secret: candidate.secret } : {}) },
+              { generation, signal, bindingSnapshot });
+            this.check(generation, signal);
+          }
+          return candidate;
         }
-        return candidate;
+      } catch (error) {
+        const sso = repositorySsoAuthorization(error);
+        if (!sso) throw error;
+        ssoError = error instanceof RepositorySsoAuthorizationError
+          ? error
+          : new RepositorySsoAuthorizationError(sso.repository, sso.authorizationUrl);
       }
     }
     if (bound && await this.probe(repository, undefined, generation, signal, options.reuseAccess)) return undefined;
@@ -496,6 +499,7 @@ export class RepositoryAuthentication implements vscode.Disposable {
       if (await this.probe(repository, undefined, generation, signal, options.reuseAccess)) { this.nonPublic.delete(key); return undefined; }
       this.nonPublic.set(key, Date.now());
     }
+    if (ssoError) throw ssoError;
     throw new RepositoryAccessError(repository);
   }
   async credentials(repositories: readonly Repository[], signal?: AbortSignal, pass?: AccessPass): Promise<readonly RepositoryCredential[]> {

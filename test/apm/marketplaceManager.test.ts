@@ -304,6 +304,29 @@ test('failed registration keeps recovery for missing private marketplace manifes
   } finally { await rm(root, { recursive: true, force: true }); }
 });
 
+test('registration errors preserve explicit SSO recovery data', async () => {
+  const { root, first, second } = await projects();
+  try {
+    const h = harness([first, second]);
+    h.state.inputs = ['https://github.com/acme/private', 'private', ''];
+    h.state.onExecute = async () => {
+      const error = new Error('SSO authorization required') as Error & {
+        repository: { provider: 'github'; origin: string; path: string }; authorizationUrl: string
+      };
+      error.name = 'RepositorySsoAuthorizationError';
+      error.repository = { provider: 'github', origin: 'https://github.com', path: 'acme/private' };
+      error.authorizationUrl = 'https://github.com/orgs/acme/sso?authorization_request=opaque-request';
+      throw error;
+    };
+    await assert.rejects(h.manager.run('add', 'user'), error => {
+      const failure = error as MarketplaceRegistrationError;
+      assert.equal(failure.authorizationUrl, 'https://github.com/orgs/acme/sso?authorization_request=opaque-request');
+      assert.equal(failure.authenticationRepository?.path, 'acme/private');
+      return true;
+    });
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
 test('a successful newer registration supersedes stale recovery for the same name', async () => {
   const { root, first, second } = await projects();
   try {

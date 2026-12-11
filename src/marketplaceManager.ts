@@ -6,6 +6,7 @@ import { marketplaceRepository } from './apm/remoteMetadata';
 import { copyBlocked } from './config/marketplaceRows';
 import { redact } from './apm/redact';
 import type { ExecutionResult, Marketplace, Scope } from './apm/types';
+import { repositorySsoAuthorization } from './auth/errors';
 import { addArguments, defaultName, matches, parseEntry, type MarketplaceEntry } from './config/marketplaces';
 import {
   addDeclaredMarketplace, declaredMarketplaceOffset, declaredMarketplaces, removeDeclaredMarketplace, setDeclaredMarketplaceRef,
@@ -40,7 +41,8 @@ function summary(result: ExecutionResult) {
 }
 
 export class MarketplaceRegistrationError extends Error {
-  constructor(message: string, readonly marketplace: Marketplace, readonly registrationId: number) {
+  constructor(message: string, readonly marketplace: Marketplace, readonly registrationId: number,
+    readonly authorizationUrl?: string, readonly authenticationRepository?: Repository) {
     super(message);
     this.name = 'MarketplaceRegistrationError';
   }
@@ -302,7 +304,8 @@ export class MarketplaceManager {
         if (error instanceof MarketplaceRegistrationError) throw error;
         const detail = error instanceof Error ? error.message : String(error);
         if (!recoveryActions(detail).includes('authentication')) this.pendingUserRegistrations.delete(id);
-        throw new MarketplaceRegistrationError(detail, marketplace, id);
+        const sso = repositorySsoAuthorization(error);
+        throw new MarketplaceRegistrationError(detail, marketplace, id, sso?.authorizationUrl, sso?.repository);
       }
     });
     if (executed) void vscode.window.showInformationMessage(`Registered marketplace "${entry.name}".`);

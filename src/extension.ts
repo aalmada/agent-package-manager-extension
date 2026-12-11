@@ -30,7 +30,7 @@ import { registerManifestAssistance } from './manifestAssistance';
 import { registerApmTaskProvider, trackTaskCompletion } from './taskProvider';
 import type { ContentGroup } from './apm/contents';
 import { hasProjectManifest, mergeProjectMarketplaces, projectManifestPath, readOptional, readProjectManifest, readProjectMarketplaces, resolveContained } from './apm/manifest';
-import { RepositoryAccessError, RepositorySsoAuthorizationError, RepositoryAuthentication, signInToGithub, type AccessPass } from './authentication';
+import { RepositoryAccessError, repositorySsoAuthorization, RepositoryAuthentication, signInToGithub, type AccessPass } from './authentication';
 import { cliEnvironment } from './auth/cli';
 import { repositoryFromPackageSource, repositoryKey, type Repository } from './auth/repositories';
 import { parseDependencyTree } from './apm/dependencyTree';
@@ -444,15 +444,21 @@ class ApmExtension implements vscode.Disposable {
   }
   report(error: unknown, context?: PanelContext) {
     const message = redact(error instanceof Error ? error.message : String(error));
-    if (context && error instanceof RepositorySsoAuthorizationError) {
-      context.authorizationUrl = error.authorizationUrl;
-      context.authenticationRepository = error.repository;
+    const sso = repositorySsoAuthorization(error) ??
+      (error instanceof MarketplaceRegistrationError && error.authorizationUrl && error.authenticationRepository ? {
+        authorizationUrl: error.authorizationUrl, repository: error.authenticationRepository
+      } : undefined);
+    if (sso) {
+      if (context) {
+        context.authorizationUrl = sso.authorizationUrl;
+        context.authenticationRepository = sso.repository;
+      }
     }
     this.output.appendLine(`\nERROR: ${message}`);
     if (context) { context.extra.error = message; this.send(context); } else { this.state.error = message; this.broadcast(); }
-    this.notifyError(message, context);
+    this.notifyError(message, context, sso);
   }
-  private notifyError(message: string, context?: PanelContext) {
+  private notifyError(message: string, context?: PanelContext, sso?: { authorizationUrl: string; repository: Repository }) {
     const trusted = vscode.workspace.isTrusted;
     const labels = trusted
       ? recoveryActions(message).map(action => ({ output: 'Show APM Output', doctor: 'Run Doctor', authentication: 'Authentication Help', policy: 'Explain Policy', targets: 'Show Targets', retry: 'Retry' })[action])
@@ -469,8 +475,9 @@ class ApmExtension implements vscode.Disposable {
     const source = labels.includes('Authentication Help') && item && !item.marketplace ? packageIdentity(item, item.installed ? item : undefined, true) : undefined;
     const direct = source ? repositoryFromPackageSource(source, this.authentication.hosts()) : undefined;
     const recovery = context?.marketplaceRegistration;
-    const repository = context?.authenticationRepository ?? direct ?? recovery?.repository;
-    if (context?.authorizationUrl) labels.unshift('Authorize Organization');
+    const repository = context?.authenticationRepository ?? sso?.repository ?? direct ?? recovery?.repository;
+    const authorizationUrl = context?.authorizationUrl ?? sso?.authorizationUrl;
+    if (authorizationUrl) labels.unshift('Authorize Organization');
     const recoveryRepository = context?.authenticationRepository;
     const recoveryRegistration = context?.marketplaceRegistration;
     if (labels.includes('Authentication Help')) {
@@ -485,8 +492,7 @@ class ApmExtension implements vscode.Disposable {
       else if (workflow) void this.workflow(workflow, undefined, scope).catch(error => this.report(error, context));
       else if (choice === 'Show Targets') void this.showTargets(context).catch(error => this.report(error, context));
       else if (choice === 'Authentication Help') void vscode.env.openExternal(vscode.Uri.parse('https://microsoft.github.io/apm/getting-started/authentication/'));
-      else if (choice === 'Authorize Organization' && context?.authorizationUrl) {
-        const authorizationUrl = context.authorizationUrl;
+      else if (choice === 'Authorize Organization' && authorizationUrl) {
         void Promise.resolve(vscode.env.openExternal(vscode.Uri.parse(authorizationUrl, true))).then(opened => {
           if (!opened) return;
           return vscode.window.showInformationMessage(

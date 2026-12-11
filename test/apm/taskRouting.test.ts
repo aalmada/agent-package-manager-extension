@@ -352,6 +352,19 @@ test('organization authorization opens the exact GitHub SSO URL', async () => {
   assert.deepEqual(h.externals, [authorizationUrl]);
 });
 
+test('command palette SSO recovery retains the repository and authorization URL', async () => {
+  const h = harness({ errorChoice: 'Authorize Organization' });
+  const repository = { provider: 'github' as const, origin: 'https://github.com', path: 'org/private' };
+  const authorizationUrl = 'https://github.com/orgs/org/sso?authorization_request=opaque-request';
+  const error = Object.assign(new Error(`GitHub account "One" cannot access ${repository.origin}/${repository.path}.`), {
+    name: 'RepositorySsoAuthorizationError', repository, authorizationUrl
+  });
+  h.extension.report(error);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.ok(h.errorActions[0].includes('Authorize Organization'));
+  assert.deepEqual(h.externals, [authorizationUrl]);
+});
+
 test('account management retries only after successful authentication for the matching repository', async () => {
   const h = harness();
   const repository = { provider: 'github' as const, origin: 'https://github.com', path: 'org/private' };
