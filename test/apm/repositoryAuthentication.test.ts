@@ -69,7 +69,9 @@ function harness(shared?: SharedStorage) {
     registered: [] as Marketplace[],
     shownChoices: [] as string[][], warnings: [] as string[], warningChoice: undefined as string | undefined
   };
-  const calls: { provider: string; options: { silent?: boolean; account?: { id: string }; createIfNone?: boolean; clearSessionPreference?: boolean } }[] = [];
+  const calls: { provider: string; options: {
+    silent?: boolean; account?: { id: string }; createIfNone?: boolean; clearSessionPreference?: boolean; forceNewSession?: boolean
+  } }[] = [];
   const requests: { url: string; headers: Headers; options: RequestInit }[] = [];
   const values = new Map(storage.initialValues);
   const { secrets } = storage;
@@ -122,7 +124,9 @@ function harness(shared?: SharedStorage) {
       workspace: { get isTrusted() { return state.trusted; }, getConfiguration: () => ({ get: () => state.enterprise }) },
       authentication: {
         getAccounts: async () => state.accounts,
-        getSession: async (provider: string, _scopes: string[], options: { silent?: boolean; account?: { id: string }; createIfNone?: boolean; clearSessionPreference?: boolean }) => {
+        getSession: async (provider: string, _scopes: string[], options: {
+          silent?: boolean; account?: { id: string }; createIfNone?: boolean; clearSessionPreference?: boolean; forceNewSession?: boolean
+        }) => {
           calls.push({ provider, options });
           await state.sessionWait;
           if (state.providerError) throw state.providerError;
@@ -1481,6 +1485,7 @@ test('notification sign-in connects and verifies the exact repository account', 
   await host.auth.connect(repo('private'));
   assert.equal(host.calls.at(-1)?.options.createIfNone, true);
   assert.equal(host.calls.at(-1)?.options.clearSessionPreference, true);
+  assert.equal(host.calls.at(-1)?.options.forceNewSession, true);
   assert.equal(host.requests[0].url, 'https://api.github.com/repos/org/private');
   assert.equal((await host.auth.marketplaceAuthentication({ name: 'private', source: 'org/private' }))?.status, 'account');
 });

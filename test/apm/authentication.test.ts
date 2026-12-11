@@ -13,7 +13,9 @@ const nodeRequire = createRequire(resolve('test/apm/authentication.test.ts'));
 type Api = typeof import('../../src/authentication');
 
 function harness() {
-  const calls: { provider: string; scopes: string[]; options: { silent?: boolean; createIfNone?: boolean; clearSessionPreference?: boolean } }[] = [];
+  const calls: { provider: string; scopes: string[]; options: {
+    silent?: boolean; createIfNone?: boolean; clearSessionPreference?: boolean; forceNewSession?: boolean
+  } }[] = [];
   const requests: { input: string | URL | Request; init?: RequestInit }[] = [];
   const state: { trusted: boolean; token?: string; error?: Error } = { trusted: true };
   const module = { exports: {} };
@@ -24,7 +26,9 @@ function harness() {
       Uri: { file: (fsPath: string) => ({ fsPath }) },
       workspace: { get isTrusted() { return state.trusted; } },
       authentication: {
-        getSession: async (provider: string, scopes: string[], options: { silent?: boolean; createIfNone?: boolean; clearSessionPreference?: boolean }) => {
+        getSession: async (provider: string, scopes: string[], options: {
+          silent?: boolean; createIfNone?: boolean; clearSessionPreference?: boolean; forceNewSession?: boolean
+        }) => {
           calls.push({ provider, scopes, options });
           if (state.error) throw state.error;
           return state.token ? { accessToken: state.token } : undefined;
@@ -70,6 +74,7 @@ test('GitHub sign-in reports cancelled or account-unavailable sessions explicitl
   await assert.rejects(host.api.signInToGithub(), /cancelled or no account was available/i);
   assert.equal(host.calls.at(-1)?.options.createIfNone, true);
   assert.equal(host.calls.at(-1)?.options.clearSessionPreference, true);
+  assert.equal(host.calls.at(-1)?.options.forceNewSession, true);
 });
 
 test('Accounts tokens reach only child environments and are masked in captured and streamed output', async () => {

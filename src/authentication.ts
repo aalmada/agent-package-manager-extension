@@ -82,7 +82,9 @@ export async function githubEnvironment(): Promise<Record<string, string>> {
 
 export async function signInToGithub(): Promise<void> {
   if (!vscode.workspace.isTrusted) throw new Error('Trust this workspace before signing in to GitHub for APM.');
-  const session = await vscode.authentication.getSession('github', scopes, { createIfNone: true, clearSessionPreference: true });
+  const session = await vscode.authentication.getSession('github', scopes, {
+    createIfNone: true, clearSessionPreference: true, forceNewSession: true
+  });
   if (!session) throw new Error('GitHub sign-in was cancelled or no account was available.');
 }
 
@@ -743,7 +745,9 @@ export class RepositoryAuthentication implements vscode.Disposable {
     if (repository.provider !== 'github') throw new Error('Use a repository token for GitLab or Azure DevOps.');
     const provider = githubAccountProvider(repository);
     if (!provider) throw new Error('Configure github-enterprise.uri for this exact host first.');
-    const session = await vscode.authentication.getSession(provider, scopes, { createIfNone: true, clearSessionPreference: true });
+    const session = await vscode.authentication.getSession(provider, scopes, {
+      createIfNone: true, clearSessionPreference: true, forceNewSession: true
+    });
     const generation = this.revision;
     this.check(generation);
     if (!session) throw new Error('GitHub account authorization was not completed.');
