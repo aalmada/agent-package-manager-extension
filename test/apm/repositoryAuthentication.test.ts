@@ -1456,7 +1456,8 @@ test('contextual recovery selects the failed repository without another reposito
   assert.deepEqual(await host.auth.manage(repo('direct')), repo('direct'));
   assert.equal(host.state.shownChoices.length, 1);
   assert.equal(host.requests[0].url, 'https://api.github.com/repos/org/direct');
-  assert.ok(host.calls[0].options.createIfNone);
+  assert.equal(host.calls[0].options.forceNewSession, true);
+  assert.equal(host.calls[0].options.createIfNone, undefined);
 });
 
 test('cancelled account management does not report successful authentication', async () => {
@@ -1483,8 +1484,8 @@ test('notification sign-in connects and verifies the exact repository account', 
   const host = harness();
   host.state.respond = (_url, headers) => new Response('', { status: headers.has('Authorization') ? 200 : 404 });
   await host.auth.connect(repo('private'));
-  assert.equal(host.calls.at(-1)?.options.createIfNone, true);
-  assert.equal(host.calls.at(-1)?.options.clearSessionPreference, true);
+  assert.equal(host.calls.at(-1)?.options.createIfNone, undefined);
+  assert.equal(host.calls.at(-1)?.options.clearSessionPreference, undefined);
   assert.equal(host.calls.at(-1)?.options.forceNewSession, true);
   assert.equal(host.requests[0].url, 'https://api.github.com/repos/org/private');
   assert.equal((await host.auth.marketplaceAuthentication({ name: 'private', source: 'org/private' }))?.status, 'account');

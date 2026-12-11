@@ -49,7 +49,8 @@ test('GitHub authentication uses VS Code Accounts silently until explicit sign-i
   assert.equal(JSON.stringify(host.calls), '[{"provider":"github","scopes":["repo"],"options":{"silent":true}}]');
   host.state.token = 'opaque-account-credential';
   await host.api.signInToGithub();
-  assert.equal(host.calls[1].options.createIfNone, true);
+  assert.equal(host.calls[1].options.forceNewSession, true);
+  assert.equal(host.calls[1].options.createIfNone, undefined);
   assert.equal((await host.api.githubEnvironment()).GITHUB_APM_PAT, host.state.token);
   host.state.token = 'changed-account-credential';
   assert.equal((await host.api.githubEnvironment()).GITHUB_APM_PAT, host.state.token);
@@ -72,8 +73,8 @@ test('account authorization failures remain explicit and prevent process startup
 test('GitHub sign-in reports cancelled or account-unavailable sessions explicitly', async () => {
   const host = harness();
   await assert.rejects(host.api.signInToGithub(), /cancelled or no account was available/i);
-  assert.equal(host.calls.at(-1)?.options.createIfNone, true);
-  assert.equal(host.calls.at(-1)?.options.clearSessionPreference, true);
+  assert.equal(host.calls.at(-1)?.options.createIfNone, undefined);
+  assert.equal(host.calls.at(-1)?.options.clearSessionPreference, undefined);
   assert.equal(host.calls.at(-1)?.options.forceNewSession, true);
 });
 
