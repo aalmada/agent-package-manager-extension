@@ -1475,7 +1475,22 @@ test('denied account access names the account and offers repository-token recove
     assert.match(String(error), /GitHub account "One" cannot access https:\/\/github\.com\/org\/private/);
     assert.match(String(error), /Authorize VS Code.*SSO/);
     assert.match(String(error), /APM: Manage Repository Accounts.*repository token/);
+    assert.equal(Reflect.get(error as object, 'authorizationUrl'), 'https://github.com/orgs/org/sso');
     assert.ok(recoveryActions(String(error)).includes('authentication'));
+    return true;
+  });
+});
+
+test('GitHub SSO response preserves its one-hour authorization URL', async () => {
+  const host = harness();
+  host.state.picks.push('Connect GitHub account');
+  const authorizationUrl = 'https://github.com/orgs/org/sso?authorization_request=opaque-request';
+  host.state.respond = () => new Response('', {
+    status: 403,
+    headers: { 'x-github-sso': `required; url=${authorizationUrl}` }
+  });
+  await assert.rejects(host.auth.manage(repo('private')), error => {
+    assert.equal(Reflect.get(error as object, 'authorizationUrl'), authorizationUrl);
     return true;
   });
 });

@@ -30,7 +30,7 @@ import { registerManifestAssistance } from './manifestAssistance';
 import { registerApmTaskProvider, trackTaskCompletion } from './taskProvider';
 import type { ContentGroup } from './apm/contents';
 import { hasProjectManifest, mergeProjectMarketplaces, projectManifestPath, readOptional, readProjectManifest, readProjectMarketplaces, resolveContained } from './apm/manifest';
-import { RepositoryAccessError, RepositoryAuthentication, signInToGithub, type AccessPass } from './authentication';
+import { RepositoryAccessError, RepositorySsoAuthorizationError, RepositoryAuthentication, signInToGithub, type AccessPass } from './authentication';
 import { cliEnvironment } from './auth/cli';
 import { repositoryFromPackageSource, repositoryKey, type Repository } from './auth/repositories';
 import { parseDependencyTree } from './apm/dependencyTree';
@@ -88,6 +88,7 @@ interface PanelContext {
   forceUpdate?: () => Promise<void>;
   authenticationRepository?: Repository;
   marketplaceRegistration?: MarketplaceRegistrationRecovery;
+  authorizationUrl?: string;
   preview?: { id: string; args: Record<string, string>; options: Record<string, unknown>; title: string; action: PackageAction };
   pendingMcp?: PendingMcpPage;
   /** Registry search continuation; kept host-side so the webview cannot choose cursors. */
@@ -443,6 +444,10 @@ class ApmExtension implements vscode.Disposable {
   }
   report(error: unknown, context?: PanelContext) {
     const message = redact(error instanceof Error ? error.message : String(error));
+    if (context && error instanceof RepositorySsoAuthorizationError) {
+      context.authorizationUrl = error.authorizationUrl;
+      context.authenticationRepository = error.repository;
+    }
     this.output.appendLine(`\nERROR: ${message}`);
     if (context) { context.extra.error = message; this.send(context); } else { this.state.error = message; this.broadcast(); }
     this.notifyError(message, context);
@@ -465,6 +470,7 @@ class ApmExtension implements vscode.Disposable {
     const direct = source ? repositoryFromPackageSource(source, this.authentication.hosts()) : undefined;
     const recovery = context?.marketplaceRegistration;
     const repository = context?.authenticationRepository ?? direct ?? recovery?.repository;
+    if (context?.authorizationUrl) labels.unshift('Authorize Organization');
     const recoveryRepository = context?.authenticationRepository;
     const recoveryRegistration = context?.marketplaceRegistration;
     if (labels.includes('Authentication Help')) {
@@ -479,16 +485,28 @@ class ApmExtension implements vscode.Disposable {
       else if (workflow) void this.workflow(workflow, undefined, scope).catch(error => this.report(error, context));
       else if (choice === 'Show Targets') void this.showTargets(context).catch(error => this.report(error, context));
       else if (choice === 'Authentication Help') void vscode.env.openExternal(vscode.Uri.parse('https://microsoft.github.io/apm/getting-started/authentication/'));
+      else if (choice === 'Authorize Organization' && context?.authorizationUrl) {
+        const authorizationUrl = context.authorizationUrl;
+        void Promise.resolve(vscode.env.openExternal(vscode.Uri.parse(authorizationUrl, true))).then(opened => {
+          if (!opened) return;
+          return vscode.window.showInformationMessage(
+            'Complete the organization authorization in your browser, then retry sign-in.',
+            'Retry sign-in'
+          );
+        }).then(choice => {
+          if (choice === 'Retry sign-in') return this.signIn(repository, recovery);
+        }).catch(error => this.report(error, context));
+      }
       else if (choice === 'Sign in to GitHub') void this.signIn(repository, recovery).then(() => {
         if (context && context.authenticationRepository === recoveryRepository &&
           context.marketplaceRegistration === recoveryRegistration) {
-          context.authenticationRepository = undefined; context.marketplaceRegistration = undefined;
+          context.authenticationRepository = undefined; context.marketplaceRegistration = undefined; context.authorizationUrl = undefined;
         }
       }).catch(error => this.report(error, context));
       else if (choice === 'Manage Repository Accounts') void this.manageAccounts(repository, scope, recovery).then(authenticated => {
         if (authenticated && context && context.authenticationRepository === recoveryRepository &&
           context.marketplaceRegistration === recoveryRegistration) {
-          context.authenticationRepository = undefined; context.marketplaceRegistration = undefined;
+          context.authenticationRepository = undefined; context.marketplaceRegistration = undefined; context.authorizationUrl = undefined;
         }
       }).catch(error => this.report(error, context));
       else if ((choice === 'Force Update' || choice === 'Retry') && item && context?.pageGeneration !== pageGeneration) {
@@ -1823,7 +1841,8 @@ class ApmExtension implements vscode.Disposable {
     this.invalidateDetails(context);
     context.detailsController = undefined;
     Object.assign(context, { mode, scope: undefined, marketplaces: undefined, item: undefined, extra: {}, navigation: undefined, retry: undefined, forceUpdate: undefined,
-      preview: undefined, refreshError: undefined, authenticationRepository: undefined, marketplaceRegistration: undefined });
+      preview: undefined, refreshError: undefined, authenticationRepository: undefined, marketplaceRegistration: undefined,
+      authorizationUrl: undefined });
   }
   private async openPackageDetails(item: PackageItem, scope: Scope) {
     this.requireTrust();
@@ -2252,6 +2271,7 @@ class ApmExtension implements vscode.Disposable {
         this.assertManagementProject(message.projectKey);
         context.authenticationRepository = undefined;
         context.marketplaceRegistration = undefined;
+        context.authorizationUrl = undefined;
         try { await this.marketplaceManager.run(message.action, message.scope, message.name); }
         catch (error) {
           if (error instanceof MarketplaceRegistrationError) {
@@ -2580,6 +2600,7 @@ class ApmExtension implements vscode.Disposable {
     context.extra.error = undefined;
     context.authenticationRepository = undefined;
     context.marketplaceRegistration = undefined;
+    context.authorizationUrl = undefined;
     this.send(context);
     const execute = async () => {
       this.requireTrust();

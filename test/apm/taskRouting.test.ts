@@ -28,7 +28,8 @@ class Task {
 interface Execution { task: Task; terminate(): void }
 interface Panel { mode: 'native' | 'details' | 'browser' | 'gallery'; gallery?: boolean; panel?: unknown; extra: Partial<State>; item?: PackageItem; scope?: Scope; controller?: AbortController;
   detailsController?: AbortController; detailsRequest?: number; retry?: () => Promise<void>; authenticationRepository?: { provider: 'github' | 'gitlab' | 'azure'; origin: string; path: string };
-  marketplaceRegistration?: { id: number; repository: { provider: 'github' | 'gitlab' | 'azure'; origin: string; path: string } } }
+  marketplaceRegistration?: { id: number; repository: { provider: 'github' | 'gitlab' | 'azure'; origin: string; path: string } };
+  authorizationUrl?: string }
 function deferred<T>() {
   let resolve!: (value: T) => void;
   const promise = new Promise<T>(done => { resolve = done; });
@@ -101,6 +102,7 @@ function harness(options: { failStart?: boolean; finishDuringStart?: boolean; fi
   const progressLocations: unknown[] = [];
   const pickers: { title: string; items: readonly { label: string }[] }[] = [];
   const prompts: string[] = [], notices: string[] = [], previews: { title: string; content: string }[] = [], opened: string[] = [], commands: string[] = [];
+  const externals: string[] = [];
   const choices: { title: string; labels: string[]; details: (string | undefined)[] }[] = [];
   const executionScopes: (Scope | undefined)[] = [];
   const contexts = new Map<string, unknown>();
@@ -122,7 +124,7 @@ function harness(options: { failStart?: boolean; finishDuringStart?: boolean; fi
   };
   const vscode = {
     authentication: { getSession: async () => options.token ? { accessToken: options.token } : undefined },
-    env: { remoteName: undefined },
+    env: { remoteName: undefined, openExternal: async (uri: { toString(): string }) => { externals.push(uri.toString()); return true; } },
     TreeItem: class { contextValue?: string; constructor(readonly label: string, readonly collapsibleState: number) {} },
     TreeItemCollapsibleState: { None: 0, Collapsed: 1 },
     commands: { executeCommand: async (id: string, key?: string, value?: unknown) => {
@@ -132,7 +134,10 @@ function harness(options: { failStart?: boolean; finishDuringStart?: boolean; fi
     Task, ProcessExecution, TaskScope: { Workspace: 1, Global: 2 }, ViewColumn: { Active: 1 },
     TaskRevealKind: { Always: 1 }, TaskPanelKind: { Dedicated: 2 }, ProgressLocation: { Notification: 1 },
     QuickPickItemKind: { Separator: -1 },
-    Uri: { file: (path: string) => ({ scheme: 'file', fsPath: path }) },
+    Uri: {
+      file: (path: string) => ({ scheme: 'file', fsPath: path }),
+      parse: (value: string) => ({ toString: () => value, scheme: new URL(value).protocol.slice(0, -1) })
+    },
     workspace: {
       isTrusted: options.trusted !== false,
       workspaceFolders: [root, '/other'].map(path => ({ uri: { scheme: 'file', fsPath: path } })),
@@ -263,7 +268,7 @@ function harness(options: { failStart?: boolean; finishDuringStart?: boolean; fi
   const run = (id: string, commandOptions: Record<string, unknown> = {}) =>
     extension.runCommand({ type: 'command', id, args: {}, options: commandOptions }, panel);
   return {
-    extension, panel, run, finish, executions, argv, executionInputs, executionScopes, capabilityChecks, registryCommands, choices, messages, confirmations, confirmationDetails, progressLocations, pickers, prompts, notices, errors, errorActions, previews, opened, commands, contexts, saved, vscode,
+    extension, panel, run, finish, executions, argv, executionInputs, executionScopes, capabilityChecks, registryCommands, choices, messages, confirmations, confirmationDetails, progressLocations, pickers, prompts, notices, errors, errorActions, previews, opened, commands, contexts, saved, vscode, externals,
     RepositoryAccessError: Reflect.get(module.exports, 'RepositoryAccessError') as new (repository: NonNullable<Panel['authenticationRepository']>) => Error,
     counts: () => ({ serializations, refreshes, terminations, processListeners: processListeners.size, endListeners: endListeners.size })
   };
@@ -331,6 +336,20 @@ test('rate-limit recovery uses the pending global marketplace repository', async
   h.extension.report(new Error('Repository service rate limit reached for anonymous requests. Set up repository authentication.'), panel);
   await new Promise(resolve => setImmediate(resolve));
   assert.deepEqual(selected, repository);
+});
+
+test('organization authorization opens the exact GitHub SSO URL', async () => {
+  const h = harness({ errorChoice: 'Authorize Organization' });
+  const repository = { provider: 'github' as const, origin: 'https://github.com', path: 'org/private' };
+  const authorizationUrl = 'https://github.com/orgs/org/sso?authorization_request=opaque-request';
+  const panel: Panel = {
+    mode: 'gallery', gallery: true, extra: {},
+    authenticationRepository: repository, authorizationUrl
+  };
+  h.extension.report(new Error(`GitHub account "One" cannot access ${repository.origin}/${repository.path}.`), panel);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.ok(h.errorActions[0].includes('Authorize Organization'));
+  assert.deepEqual(h.externals, [authorizationUrl]);
 });
 
 test('account management retries only after successful authentication for the matching repository', async () => {

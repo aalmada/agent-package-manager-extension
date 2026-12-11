@@ -34,6 +34,14 @@ export class RepositoryAccessError extends Error {
   }
 }
 
+export class RepositorySsoAuthorizationError extends Error {
+  constructor(readonly repository: Repository, readonly authorizationUrl: string, account?: string) {
+    super(`GitHub account${account ? ` "${account}"` : ''} cannot access ${repository.origin}/${repository.path}. ` +
+      'Authorize VS Code for the repository organization (including SSO), or use APM: Manage Repository Accounts to add a repository token.');
+    this.name = 'RepositorySsoAuthorizationError';
+  }
+}
+
 function authenticationCancellation(): Error {
   return new Error('Repository authentication cancelled or changed. Retry the operation.');
 }
@@ -417,6 +425,20 @@ export class RepositoryAuthentication implements vscode.Disposable {
         redirect: 'error', credentials: 'omit', signal
       });
       this.check(generation, signal);
+      if (candidate && repository.provider === 'github') {
+        const sso = response.headers.get('x-github-sso');
+        const match = sso?.match(/(?:^|;\s*)url=(https:\/\/[^;\s]+)/i);
+        if (response.status === 403 && sso?.startsWith('required') && match) {
+          try {
+            const authorization = new URL(match[1]);
+            if (authorization.origin === repository.origin) {
+              throw new RepositorySsoAuthorizationError(repository, authorization.href);
+            }
+          } catch (error) {
+            if (error instanceof RepositorySsoAuthorizationError) throw error;
+          }
+        }
+      }
       const denied = permission(response, candidate !== undefined);
       if (!denied && !response.ok) throw new Error(`Repository access probe failed (${response.status}).`);
       if (this.access.size >= 100) this.access.clear();
@@ -749,8 +771,9 @@ export class RepositoryAuthentication implements vscode.Disposable {
     if (!session) throw new Error('GitHub account authorization was not completed.');
     const candidate: Candidate = { repository, token: session.accessToken, username: 'x-access-token', scheme: 'bearer', account: session.account.id };
     if (!await this.probe(repository, candidate, generation)) {
-      throw new Error(`GitHub account "${session.account.label}" cannot access ${repository.origin}/${repository.path}. ` +
-        'Authorize VS Code for the repository organization (including SSO), or use APM: Manage Repository Accounts to add a repository token.');
+      const organization = repository.path.split('/')[0];
+      const authorization = new URL(`/orgs/${encodeURIComponent(organization)}/sso`, repository.origin);
+      throw new RepositorySsoAuthorizationError(repository, authorization.href, session.account.label);
     }
     await this.save({ repository, account: session.account.id });
     await this.saved();
