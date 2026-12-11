@@ -1095,7 +1095,7 @@
     "@types/node": "^26.6.11",
     "@types/proper-lockfile": "^4.1.4",
     "@types/sanitize-html": "^2.16.0",
-    "@types/vscode": "1.146.0",
+    "@types/vscode": "1.96.0",
     "@vscode/test-electron": "^3.1.0",
     "@vscode/vsce": "^4.1.1",
     "esbuild": "^0.28.2",
