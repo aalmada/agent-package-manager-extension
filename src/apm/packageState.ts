@@ -1,6 +1,6 @@
 import { record } from './adapters';
 import { isSameScope } from '../protocol';
-import type { PackageItem, Scope, UpdateRow } from './types';
+import { catalogApmHome, type PackageItem, type Scope, type UpdateRow } from './types';
 import { compareVersions, versionParts } from './versions';
 
 export function getUpdateBadge(state: { trusted: boolean; version?: string; warning?: string; installed: readonly PackageItem[] }): { value: number; tooltip: string } | undefined {
@@ -42,6 +42,14 @@ export function withCatalogInfo(installed: readonly PackageItem[], catalog: read
     const item: PackageItem = { ...source };
     delete item.catalogMarketplace;
     const matches = catalog.filter(entry => samePackage(entry, item));
+    const context = typeof item.metadata?.catalogContext === 'string' ? item.metadata.catalogContext : undefined;
+    const contextual = context ? matches.filter(entry => entry.metadata?.catalogSource === context) : [];
+    const named = item.marketplace ? matches.filter(entry =>
+      entry.marketplace.toLowerCase() === item.marketplace.toLowerCase()) : [];
+    const homeMatches = contextual.length ? contextual : named.length ? named : matches;
+    const catalogHome = homeMatches.map(entry => entry.metadata ? Reflect.get(entry.metadata, catalogApmHome) : undefined)
+      .find((value): value is string => typeof value === 'string');
+    if (catalogHome) item.metadata = { ...item.metadata, [catalogApmHome]: catalogHome };
     const description = item.description || matches.find(entry => entry.description)?.description;
     if (description) item.description = description;
     const marketplaces = new Set(matches.map(entry => entry.marketplace));

@@ -13,7 +13,9 @@ const nodeRequire = createRequire(resolve('test/apm/authentication.test.ts'));
 type Api = typeof import('../../src/authentication');
 
 function harness() {
-  const calls: { provider: string; scopes: string[]; options: { silent?: boolean; createIfNone?: boolean } }[] = [];
+  const calls: { provider: string; scopes: string[]; options: {
+    silent?: boolean; createIfNone?: boolean; clearSessionPreference?: boolean; forceNewSession?: boolean
+  } }[] = [];
   const requests: { input: string | URL | Request; init?: RequestInit }[] = [];
   const state: { trusted: boolean; token?: string; error?: Error } = { trusted: true };
   const module = { exports: {} };
@@ -24,7 +26,9 @@ function harness() {
       Uri: { file: (fsPath: string) => ({ fsPath }) },
       workspace: { get isTrusted() { return state.trusted; } },
       authentication: {
-        getSession: async (provider: string, scopes: string[], options: { silent?: boolean; createIfNone?: boolean }) => {
+        getSession: async (provider: string, scopes: string[], options: {
+          silent?: boolean; createIfNone?: boolean; clearSessionPreference?: boolean; forceNewSession?: boolean
+        }) => {
           calls.push({ provider, scopes, options });
           if (state.error) throw state.error;
           return state.token ? { accessToken: state.token } : undefined;
@@ -45,7 +49,8 @@ test('GitHub authentication uses VS Code Accounts silently until explicit sign-i
   assert.equal(JSON.stringify(host.calls), '[{"provider":"github","scopes":["repo"],"options":{"silent":true}}]');
   host.state.token = 'opaque-account-credential';
   await host.api.signInToGithub();
-  assert.equal(host.calls[1].options.createIfNone, true);
+  assert.equal(host.calls[1].options.forceNewSession, true);
+  assert.equal(host.calls[1].options.createIfNone, undefined);
   assert.equal((await host.api.githubEnvironment()).GITHUB_APM_PAT, host.state.token);
   host.state.token = 'changed-account-credential';
   assert.equal((await host.api.githubEnvironment()).GITHUB_APM_PAT, host.state.token);
@@ -63,6 +68,14 @@ test('account authorization failures remain explicit and prevent process startup
   await assert.rejects(host.api.signInToGithub(), /Account authorization denied/);
   const client = new ApmClient({ executable: '/missing-apm', cwd: process.cwd(), environment: host.api.githubEnvironment });
   await assert.rejects(client.execute(['marketplace', 'add', 'owner/private']), /Account authorization denied/);
+});
+
+test('GitHub sign-in reports cancelled or account-unavailable sessions explicitly', async () => {
+  const host = harness();
+  await assert.rejects(host.api.signInToGithub(), /cancelled or no account was available/i);
+  assert.equal(host.calls.at(-1)?.options.createIfNone, undefined);
+  assert.equal(host.calls.at(-1)?.options.clearSessionPreference, undefined);
+  assert.equal(host.calls.at(-1)?.options.forceNewSession, true);
 });
 
 test('Accounts tokens reach only child environments and are masked in captured and streamed output', async () => {

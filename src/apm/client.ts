@@ -11,7 +11,7 @@ import { remoteSource, inspectBarePackage, inspectRemotePackage, inspectLocalPac
 import { containsUrlCredentials } from './redact';
 import { remotePackageIdentity } from './remoteMetadata';
 import type { RepositoryHost } from '../auth/repositories';
-import type { ExecutionResult, Marketplace, PackageItem, Probe, Scope, UpdateRow } from './types';
+import { catalogApmHome, type ExecutionResult, type Marketplace, type PackageItem, type Probe, type Scope, type UpdateRow } from './types';
 
 export class ApmError extends Error {
   constructor(message: string, public readonly result?: ExecutionResult) { super(message); this.name = 'ApmError'; }
@@ -191,13 +191,16 @@ export class ApmClient {
     return true;
   }
   getMarketplaces(): Promise<Marketplace[]> { return readMarketplaces(this.home); }
+  async commandApmHome(args: readonly string[]): Promise<string> {
+    const environment = await this.config.environment?.(args, this.config.cwd, this.config.signal) ?? {};
+    return resolveApmHome(this.home, this.config.cwd, environment.APM_HOME ?? process.env.APM_HOME, 'marketplace operations');
+  }
   /** Reads the registry used by an explicit CLI command, including APM_HOME overrides. */
   async getCommandMarketplaces(args: readonly string[]): Promise<Marketplace[]> {
-    const environment = await this.config.environment?.(args, this.config.cwd, this.config.signal) ?? {};
-    const apmHome = resolveApmHome(this.home, this.config.cwd, environment.APM_HOME ?? process.env.APM_HOME, 'marketplace reports');
-    return readMarketplaces(this.home, apmHome);
+    return readMarketplaces(this.home, await this.commandApmHome(args));
   }
-  async getCatalog(marketplaces: Marketplace[], options: { cachedOnly?: boolean } = {}): Promise<{ items: PackageItem[]; errors: string[] }> {
+  async getCatalog(marketplaces: Marketplace[], options: { cachedOnly?: boolean; apmHome?: string } = {}): Promise<{ items: PackageItem[]; errors: string[] }> {
+    const apmHome = options.apmHome ?? await this.commandApmHome(['marketplace', 'list']);
     const items: PackageItem[] = [], errors: string[] = [];
     // Keep requests bounded; CLI fetching also owns transport authentication.
     for (const marketplace of marketplaces) {
@@ -208,7 +211,7 @@ export class ApmClient {
         let manifest: Record<string, unknown> | undefined;
         let notice: string | undefined;
         try {
-          const snapshot = await marketplaceManifest(marketplace, this.home);
+          const snapshot = await marketplaceManifest(marketplace, this.home, apmHome);
           manifest = snapshot.manifest;
           notice = snapshot.notice;
         } catch (error) {
@@ -227,15 +230,18 @@ export class ApmClient {
               version: typeof plugin.version === 'string' && plugin.version ? plugin.version : 'Not specified',
               description: typeof plugin.description === 'string' ? plugin.description : undefined,
               sourceIdentity: remotePackageIdentity(remoteSource(plugin.source, marketplace, this.config.repositoryHosts?.())),
-              installed: false, metadata: { plugin, installExpression: `${plugin.name}@${marketplace.name}` }
+              installed: false, metadata: { plugin, installExpression: `${plugin.name}@${marketplace.name}`,
+                [catalogApmHome]: apmHome }
             });
           }
           items.push(...marketplaceItems);
           continue;
         }
         if (marketplace.projectDeclared) {
-          if (notice) errors.push(`${marketplace.name}: ${notice}`);
-          else errors.push(`${marketplace.name}: The project-declared marketplace manifest has no plugins list.`);
+          if (!notice?.startsWith('The project-declared marketplace has no cached manifest yet.')) {
+            if (notice) errors.push(`${marketplace.name}: ${notice}`);
+            else errors.push(`${marketplace.name}: The project-declared marketplace manifest has no plugins list.`);
+          }
           continue;
         }
         if (options.cachedOnly) throw new ApmError(`No cached plugin manifest is available for ${marketplace.name}.`);
@@ -359,10 +365,13 @@ export class ApmClient {
         declared.projectDeclared === true && declared.name.toLowerCase() === item.marketplace.toLowerCase()
         ? { ...declared, name: declared.name, source: declared.source }
         : scope.kind === 'workspace' ? (await readProjectMarketplaces(scope.path, this.home)).find(matches) : undefined;
-      const marketplace = projectMarketplace ?? (await this.getMarketplaces()).find(matches);
+      const retainedApmHome = item.metadata ? Reflect.get(item.metadata, catalogApmHome) : undefined;
+      const effectiveApmHome = typeof retainedApmHome === 'string' ? retainedApmHome : undefined;
+      const registered = effectiveApmHome ? await readMarketplaces(this.home, effectiveApmHome) : await this.getMarketplaces();
+      const marketplace = projectMarketplace ?? registered.find(matches);
       if (marketplace) {
         try {
-          const snapshot = await marketplaceManifest(marketplace, this.home);
+          const snapshot = await marketplaceManifest(marketplace, this.home, effectiveApmHome);
           if (snapshot.manifest) {
             const plugins = snapshot.manifest.plugins;
             plugin = (Array.isArray(plugins) ? plugins.filter(record).find(p => p.name === item.name) : undefined) ?? plugin;

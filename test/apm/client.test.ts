@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { ApmClient } from '../../src/apm/client';
 import { record } from '../../src/apm/adapters';
-import { applyCatalogVersions, applyUpdateRows, findInstalledPackage, withInstallations } from '../../src/apm/packageState';
+import { applyCatalogVersions, applyUpdateRows, findInstalledPackage, withCatalogInfo, withInstallations } from '../../src/apm/packageState';
 import { redact } from '../../src/apm/redact';
 import { packageIdentity } from '../../src/apm/actions';
 import { sectionPackages } from '../../src/webview/filter';
@@ -148,6 +148,56 @@ test('command marketplace registry preserves symlink traversal in APM_HOME', { s
   } finally { await rm(home, { recursive: true }); }
 });
 
+test('catalog snapshots follow the effective APM_HOME for the selected registry', async t => {
+  const home = await mkdtemp(join(tmpdir(), 'apm-catalog-registry-home-'));
+  try {
+    const apmHome = join(home, 'custom-apm-home');
+    for (const [root, plugin] of [[join(home, '.apm'), 'default'], [apmHome, 'custom']] as const) {
+      await mkdir(join(root, 'cache', 'marketplace'), { recursive: true });
+      await writeFile(join(root, 'cache', 'marketplace', 'shared.json'),
+        JSON.stringify({ plugins: [{ name: plugin }] }));
+    }
+    const client = new ApmClient({
+      executable: '/must-not-start', cwd: home, home, environment: async () => ({ APM_HOME: apmHome })
+    });
+    t.mock.method(client, 'execute', async () => ({ stdout: '', stderr: '', exitCode: 0 }));
+    const result = await client.getCatalog([{ name: 'shared', source: 'https://github.com/org/catalog' }]);
+    assert.deepEqual(result.errors, []);
+    assert.deepEqual(result.items.map(item => item.name), ['custom']);
+  } finally { await rm(home, { recursive: true, force: true }); }
+});
+
+test('catalog details retain the effective registry and APM_HOME', async t => {
+  const home = await mkdtemp(join(tmpdir(), 'apm-catalog-details-registry-home-'));
+  try {
+    const apmHome = join(home, 'custom-apm-home');
+    for (const [root, description] of [[join(home, '.apm'), 'default'], [apmHome, 'custom']] as const) {
+      await mkdir(join(root, 'cache', 'marketplace'), { recursive: true });
+      await writeFile(join(root, 'marketplaces.json'), JSON.stringify({ marketplaces: [
+        { name: 'shared', url: `https://github.com/org/${description}` }
+      ] }));
+      await writeFile(join(root, 'cache', 'marketplace', 'shared.json'),
+        JSON.stringify({ description: `${description}-catalog`, plugins: [{ name: 'sample', description }] }));
+    }
+    const client = new ApmClient({
+      executable: '/must-not-start', cwd: home, home, environment: async () => ({ APM_HOME: apmHome })
+    });
+    t.mock.method(client, 'execute', async () => ({ stdout: '', stderr: '', exitCode: 0 }));
+    const catalog = await client.getCatalog([{ name: 'shared', source: 'https://github.com/org/custom' }]);
+    assert.ok(!JSON.stringify(catalog.items[0]).includes(apmHome), 'Effective APM home must not reach the webview');
+    const details = await client.getDetails(catalog.items[0], { kind: 'global', label: 'Global', path: home });
+    assert.equal((details.plugin as { description: string }).description, 'custom');
+    assert.equal((details.marketplace as { description: string }).description, 'custom-catalog');
+    const [installed] = withCatalogInfo([{
+      ...catalog.items[0], installed: true,
+      metadata: { cliIdentity: 'sample' }
+    }], catalog.items);
+    const installedDetails = await client.getDetails(installed, { kind: 'global', label: 'Global', path: home });
+    assert.equal((installedDetails.plugin as { description: string }).description, 'custom');
+    assert.equal((installedDetails.marketplace as { description: string }).description, 'custom-catalog');
+  } finally { await rm(home, { recursive: true, force: true }); }
+});
+
 test('catalog details use the plugin repository fetcher without requiring a globally authenticated CLI view', async t => {
   const home = await mkdtemp(join(tmpdir(), 'apm-private-details-'));
   try {
@@ -271,6 +321,17 @@ test('malformed marketplace entries never publish partial catalogs', async () =>
       assert.equal(result.errors.length, 1);
       assert.match(result.errors[0], /^bad: (?:Duplicate plugin name|Invalid plugin name)/);
     }
+  } finally { await rm(home, { recursive: true, force: true }); }
+});
+
+test('uncached project marketplaces are an expected empty catalog, not an error', async () => {
+  const home = await mkdtemp(join(tmpdir(), 'apm-project-catalog-cache-'));
+  try {
+    const client = new ApmClient({ executable: '/must-not-start', cwd: home, home });
+    const result = await client.getCatalog([{
+      name: 'project-private', source: 'https://github.com/org/private-marketplace', projectDeclared: true
+    }]);
+    assert.deepEqual(result, { items: [], errors: [] });
   } finally { await rm(home, { recursive: true, force: true }); }
 });
 

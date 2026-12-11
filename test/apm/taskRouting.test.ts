@@ -15,7 +15,7 @@ import { parseMessage } from '../../src/protocol';
 import { withCatalogInfo } from '../../src/apm/packageState';
 
 const bundle = buildSync({
-  stdin: { contents: `${readFileSync('src/extension.ts', 'utf8')}\nexport { ApmExtension, ApmError };`, resolveDir: resolve('src'), loader: 'ts' },
+  stdin: { contents: `${readFileSync('src/extension.ts', 'utf8')}\nexport { ApmExtension, ApmError, RepositoryAccessError };`, resolveDir: resolve('src'), loader: 'ts' },
   bundle: true, write: false, platform: 'node', format: 'cjs', external: ['vscode', 'proper-lockfile']
 }).outputFiles[0].text;
 const nodeRequire = createRequire(resolve('test/apm/taskRouting.test.ts'));
@@ -27,7 +27,9 @@ class Task {
 }
 interface Execution { task: Task; terminate(): void }
 interface Panel { mode: 'native' | 'details' | 'browser' | 'gallery'; gallery?: boolean; panel?: unknown; extra: Partial<State>; item?: PackageItem; scope?: Scope; controller?: AbortController;
-  detailsController?: AbortController; detailsRequest?: number; retry?: () => Promise<void>; authenticationRepository?: { provider: 'github'; origin: string; path: string } }
+  detailsController?: AbortController; detailsRequest?: number; retry?: () => Promise<void>; authenticationRepository?: { provider: 'github' | 'gitlab' | 'azure'; origin: string; path: string };
+  marketplaceRegistration?: { id: number; repository: { provider: 'github' | 'gitlab' | 'azure'; origin: string; path: string } };
+  authorizationUrl?: string }
 function deferred<T>() {
   let resolve!: (value: T) => void;
   const promise = new Promise<T>(done => { resolve = done; });
@@ -38,11 +40,13 @@ interface Harness {
   state: State;
   broadcast(): void;
   updateBadge(): void;
-  signIn(): Promise<void>;
+  signIn(repository?: unknown, recovery?: unknown): Promise<void>;
+  manageAccounts(repository?: unknown, scope?: Scope, recovery?: unknown): Promise<unknown>;
   refresh(): Promise<void>;
   refreshAll(): Promise<void>;
   scheduleRefresh(): void;
-  refreshCatalog(client: unknown, marketplaces: Marketplace[]): Promise<{ items: PackageItem[]; errors: string[] }>;
+  refreshCatalog(client: (marketplace: Marketplace) => unknown, marketplaces: Marketplace[],
+    onProgress?: unknown, prune?: boolean): Promise<{ items: PackageItem[]; errors: string[] }>;
   refreshProbe(client: unknown, scope: Scope): Promise<Probe>;
   refreshUpdates(client: unknown, scope: Scope, installed: PackageItem[], previous: PackageItem[]): Promise<{ items: PackageItem[]; checkedAt?: string; error?: string }>;
   authenticationChanged(): void;
@@ -98,6 +102,7 @@ function harness(options: { failStart?: boolean; finishDuringStart?: boolean; fi
   const progressLocations: unknown[] = [];
   const pickers: { title: string; items: readonly { label: string }[] }[] = [];
   const prompts: string[] = [], notices: string[] = [], previews: { title: string; content: string }[] = [], opened: string[] = [], commands: string[] = [];
+  const externals: string[] = [];
   const choices: { title: string; labels: string[]; details: (string | undefined)[] }[] = [];
   const executionScopes: (Scope | undefined)[] = [];
   const contexts = new Map<string, unknown>();
@@ -119,7 +124,7 @@ function harness(options: { failStart?: boolean; finishDuringStart?: boolean; fi
   };
   const vscode = {
     authentication: { getSession: async () => options.token ? { accessToken: options.token } : undefined },
-    env: { remoteName: undefined },
+    env: { remoteName: undefined, openExternal: async (uri: { toString(): string }) => { externals.push(uri.toString()); return true; } },
     TreeItem: class { contextValue?: string; constructor(readonly label: string, readonly collapsibleState: number) {} },
     TreeItemCollapsibleState: { None: 0, Collapsed: 1 },
     commands: { executeCommand: async (id: string, key?: string, value?: unknown) => {
@@ -129,7 +134,10 @@ function harness(options: { failStart?: boolean; finishDuringStart?: boolean; fi
     Task, ProcessExecution, TaskScope: { Workspace: 1, Global: 2 }, ViewColumn: { Active: 1 },
     TaskRevealKind: { Always: 1 }, TaskPanelKind: { Dedicated: 2 }, ProgressLocation: { Notification: 1 },
     QuickPickItemKind: { Separator: -1 },
-    Uri: { file: (path: string) => ({ scheme: 'file', fsPath: path }) },
+    Uri: {
+      file: (path: string) => ({ scheme: 'file', fsPath: path }),
+      parse: (value: string) => ({ toString: () => value, scheme: new URL(value).protocol.slice(0, -1) })
+    },
     workspace: {
       isTrusted: options.trusted !== false,
       workspaceFolders: [root, '/other'].map(path => ({ uri: { scheme: 'file', fsPath: path } })),
@@ -220,6 +228,7 @@ function harness(options: { failStart?: boolean; finishDuringStart?: boolean; fi
     nativeOperations: new Set(), results: new Map(), search: '', refreshNotices: new Set(), readmeNotices: new Set(),
     catalogSnapshots: new Map(), marketplaceRecovery: new Map(), updateSnapshots: new Map(), probeSnapshots: new Map(), walkthroughContext: new Map(),
     authentication: { invalidate() {}, hosts: () => [], accessPass: () => ({ generation: 0, selections: new Map() }) },
+    marketplaceManager: { retryPendingUserRegistration: async () => false, pendingRegistration: () => undefined },
     settingsSync: { retry() {}, settled: async () => {} },
     commandEnvironment: async () => options.token ? { GITHUB_APM_PAT: options.token } : {},
     allowRemoteImages: () => false,
@@ -259,7 +268,8 @@ function harness(options: { failStart?: boolean; finishDuringStart?: boolean; fi
   const run = (id: string, commandOptions: Record<string, unknown> = {}) =>
     extension.runCommand({ type: 'command', id, args: {}, options: commandOptions }, panel);
   return {
-    extension, panel, run, finish, executions, argv, executionInputs, executionScopes, capabilityChecks, registryCommands, choices, messages, confirmations, confirmationDetails, progressLocations, pickers, prompts, notices, errors, errorActions, previews, opened, commands, contexts, saved, vscode,
+    extension, panel, run, finish, executions, argv, executionInputs, executionScopes, capabilityChecks, registryCommands, choices, messages, confirmations, confirmationDetails, progressLocations, pickers, prompts, notices, errors, errorActions, previews, opened, commands, contexts, saved, vscode, externals,
+    RepositoryAccessError: Reflect.get(module.exports, 'RepositoryAccessError') as new (repository: NonNullable<Panel['authenticationRepository']>) => Error,
     counts: () => ({ serializations, refreshes, terminations, processListeners: processListeners.size, endListeners: endListeners.size })
   };
 }
@@ -292,6 +302,158 @@ test('direct package authentication errors offer contextual repository managemen
   h.extension.report(new Error('No authorized account can access a dependency.'), panel);
   await new Promise(resolve => setImmediate(resolve));
   assert.deepEqual(selected, panel.authenticationRepository);
+});
+
+test('global marketplace authentication failures retain the repository for sign-in retry', async () => {
+  const h = harness({ errorChoice: 'Sign in to GitHub' });
+  const repository = { provider: 'github' as const, origin: 'https://github.com', path: 'org/private-marketplace' };
+  Reflect.set(h.extension, 'marketplaceManager', {
+    run: async () => { throw new h.RepositoryAccessError(repository); }
+  });
+  let selected: unknown;
+  Reflect.set(h.extension, 'signIn', async (repository: unknown) => { selected = repository; });
+  const panel: Panel = { mode: 'gallery', gallery: true, extra: {} };
+  await assert.rejects(h.extension.handle({ type: 'marketplace', action: 'add', scope: 'user' }, panel), /No authorized account/);
+  assert.deepEqual(panel.authenticationRepository, repository);
+  h.extension.report(new Error(`No authorized account can access ${repository.origin}/${repository.path}.`), panel);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(selected, repository);
+  assert.equal(panel.authenticationRepository, undefined, 'Successful recovery clears stale context');
+});
+
+test('rate-limit recovery uses the pending global marketplace repository', async () => {
+  const h = harness({ errorChoice: 'Sign in to GitHub' });
+  const repository = { provider: 'github' as const, origin: 'https://github.com', path: 'org/private-marketplace' };
+  const recovery = { id: 7, repository };
+  Reflect.set(h.extension, 'marketplaceManager', {
+    retryPendingUserRegistration: async () => false
+  });
+  let selected: unknown;
+  Reflect.set(h.extension, 'signIn', async (repository: unknown) => { selected = repository; });
+  const panel: Panel = {
+    mode: 'gallery', gallery: true, extra: {}, authenticationRepository: repository, marketplaceRegistration: recovery
+  };
+  h.extension.report(new Error('Repository service rate limit reached for anonymous requests. Set up repository authentication.'), panel);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(selected, repository);
+});
+
+test('organization authorization opens the exact GitHub SSO URL', async () => {
+  const h = harness({ errorChoice: 'Authorize Organization' });
+  const repository = { provider: 'github' as const, origin: 'https://github.com', path: 'org/private' };
+  const authorizationUrl = 'https://github.com/orgs/org/sso?authorization_request=opaque-request';
+  const panel: Panel = {
+    mode: 'gallery', gallery: true, extra: {},
+    authenticationRepository: repository, authorizationUrl
+  };
+  h.extension.report(new Error(`GitHub account "One" cannot access ${repository.origin}/${repository.path}.`), panel);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.ok(h.errorActions[0].includes('Authorize Organization'));
+  assert.deepEqual(h.externals, [authorizationUrl]);
+});
+
+test('command palette SSO recovery retains the repository and authorization URL', async () => {
+  const h = harness({ errorChoice: 'Authorize Organization' });
+  const repository = { provider: 'github' as const, origin: 'https://github.com', path: 'org/private' };
+  const authorizationUrl = 'https://github.com/orgs/org/sso?authorization_request=opaque-request';
+  const error = Object.assign(new Error(`GitHub account "One" cannot access ${repository.origin}/${repository.path}.`), {
+    name: 'RepositorySsoAuthorizationError', repository, authorizationUrl
+  });
+  h.extension.report(error);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.ok(h.errorActions[0].includes('Authorize Organization'));
+  assert.deepEqual(h.externals, [authorizationUrl]);
+});
+
+test('account management retries only after successful authentication for the matching repository', async () => {
+  const h = harness();
+  const repository = { provider: 'github' as const, origin: 'https://github.com', path: 'org/private' };
+  const recovery = { id: 4, repository };
+  let retried = 0;
+  Reflect.set(h.extension, 'marketplaceManager', {
+    retryPendingUserRegistration: async (selected: unknown) => { assert.deepEqual(selected, recovery); retried++; return true; }
+  });
+  Reflect.set(h.extension, 'refreshAll', async () => {});
+  Reflect.set(h.extension, 'requireTrust', () => {});
+  Reflect.set(h.extension, 'authentication', { manage: async () => undefined });
+  await h.extension.manageAccounts(repository, { kind: 'workspace', label: 'project', path: '/project' }, recovery);
+  assert.equal(retried, 0);
+  Reflect.set(h.extension, 'authentication', { manage: async () => repository });
+  await h.extension.manageAccounts(repository, { kind: 'workspace', label: 'project', path: '/project' }, recovery);
+  assert.equal(retried, 1);
+});
+
+test('older recovery completion does not clear a newer marketplace failure', async () => {
+  const gate = deferred<void>();
+  const h = harness({ errorChoice: 'Sign in to GitHub' });
+  const first = {
+    id: 1,
+    repository: { provider: 'github' as const, origin: 'https://github.com', path: 'org/first' }
+  };
+  const second = {
+    id: 2,
+    repository: { provider: 'github' as const, origin: 'https://github.com', path: 'org/second' }
+  };
+  Reflect.set(h.extension, 'signIn', async () => gate.promise);
+  const panel: Panel = {
+    mode: 'gallery', gallery: true, extra: {},
+    authenticationRepository: first.repository, marketplaceRegistration: first
+  };
+  h.extension.report(new Error(`No authorized account can access ${first.repository.origin}/${first.repository.path}.`), panel);
+  await new Promise(resolve => setImmediate(resolve));
+  panel.authenticationRepository = second.repository;
+  panel.marketplaceRegistration = second;
+  gate.resolve();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(panel.authenticationRepository, second.repository);
+  assert.deepEqual(panel.marketplaceRegistration, second);
+});
+
+test('direct package recovery takes precedence over a pending marketplace', async () => {
+  const h = harness({ errorChoice: 'Sign in to GitHub' });
+  const pending = { provider: 'github' as const, origin: 'https://github.com', path: 'org/marketplace' };
+  Reflect.set(h.extension, 'marketplaceManager', { retryPendingUserRegistration: async () => false });
+  let selected: unknown;
+  Reflect.set(h.extension, 'signIn', async (repository: unknown) => { selected = repository; });
+  const panel: Panel = { mode: 'details', extra: {}, marketplaceRegistration: { id: 8, repository: pending }, item: {
+      id: 'direct', name: 'direct', source: 'org/package/plugins/demo', marketplace: '', version: '', installed: false
+    } };
+  h.extension.report(new Error('No authorized account can access this repository.'), panel);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(JSON.parse(JSON.stringify(selected)),
+    { provider: 'github', origin: 'https://github.com', path: 'org/package' });
+});
+
+test('catalog package failures use their originating repository instead of pending recovery', async () => {
+  const h = harness({ errorChoice: 'Sign in to GitHub' });
+  const pending = { provider: 'github' as const, origin: 'https://github.com', path: 'org/marketplace-a' };
+  const actual = { provider: 'github' as const, origin: 'https://github.com', path: 'org/marketplace-b' };
+  let selected: unknown;
+  Reflect.set(h.extension, 'signIn', async (repository: unknown) => { selected = repository; });
+  const panel: Panel = {
+    mode: 'details', extra: {}, item: {
+      id: 'sample@b', name: 'sample', marketplace: 'b', version: '1', installed: false
+    },
+    authenticationRepository: actual,
+    marketplaceRegistration: { id: 9, repository: pending }
+  };
+  h.extension.report(new Error(`No authorized account can access ${actual.origin}/${actual.path}.`), panel);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(selected, actual);
+});
+
+test('non-GitHub authentication errors do not offer GitHub sign-in', async () => {
+  const h = harness();
+  const panel: Panel = {
+    mode: 'details',
+    scope: { kind: 'workspace', label: 'project', path: '/project' },
+    extra: {},
+    authenticationRepository: { provider: 'gitlab', origin: 'https://gitlab.example.test', path: 'group/private' }
+  };
+  h.extension.report(new Error('No authorized account can access this GitLab repository.'), panel);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(h.errorActions[0], ['Manage Repository Accounts', 'Show APM Output', 'Run Doctor', 'Authentication Help']);
+  assert.ok(!h.errorActions[0].includes('Sign in to GitHub'));
 });
 test('account changes discard stale private details and invalidate pending detail requests', () => {
   const h = harness();
@@ -454,24 +616,25 @@ test('automatic catalog refreshes reuse remote successes and failures for five m
   };
   const limited = { ...marketplace, name: 'limited' };
   const entries = [marketplace, limited];
-  await host.extension.refreshCatalog(client, entries);
+  const clientFor = () => client;
+  await host.extension.refreshCatalog(clientFor, entries);
   now += 5 * 60_000 - 1;
   for (let i = 0; i < 10; i++) {
-    const result = await host.extension.refreshCatalog(client, entries);
+    const result = await host.extension.refreshCatalog(clientFor, entries);
     assert.deepEqual(Array.from(result.errors), ['limited: Repository service rate limit reached.']);
   }
   assert.deepEqual(calls, ['catalog', 'limited']);
   now++;
-  await host.extension.refreshCatalog(client, entries);
+  await host.extension.refreshCatalog(clientFor, entries);
   assert.deepEqual(calls, ['catalog', 'limited', 'catalog', 'limited']);
   await host.extension.refreshAll();
-  await host.extension.refreshCatalog(client, entries);
+  await host.extension.refreshCatalog(clientFor, entries);
   assert.equal(calls.length, 6, 'Explicit Refresh bypasses the remote cache');
-  await host.extension.refreshCatalog(client, [{ ...marketplace, ref: 'release' }, limited]);
+  await host.extension.refreshCatalog(clientFor, [{ ...marketplace, ref: 'release' }, limited]);
   assert.equal(calls.length, 7, 'Changed registrations refresh immediately');
   const local = { ...marketplace, name: 'local', source: '/local/catalog' };
-  await host.extension.refreshCatalog(client, [...entries, local]);
-  await host.extension.refreshCatalog(client, [...entries, local]);
+  await host.extension.refreshCatalog(clientFor, [...entries, local]);
+  await host.extension.refreshCatalog(clientFor, [...entries, local]);
   assert.equal(calls.filter(name => name === 'local').length, 2, 'Local catalogs are not throttled');
 });
 
@@ -582,6 +745,16 @@ test('sign-in refreshes the browser', async () => {
   assert.deepEqual(calls, ['refresh']);
 });
 
+test('sign-in cannot report success when its marketplace recovery expired', async () => {
+  const host = harness({ token: 'opaque-account-credential' });
+  const repository = { provider: 'github' as const, origin: 'https://github.com', path: 'org/private' };
+  Reflect.set(host.extension, 'marketplaceManager', { retryPendingUserRegistration: async () => false });
+  Reflect.set(host.extension, 'authentication', { connect: async () => {}, invalidate() {} });
+  await assert.rejects(host.extension.signIn(repository, { id: 9, repository }),
+    /original marketplace add is no longer pending/i);
+  assert.ok(host.notices.every(notice => notice !== 'Signed in to GitHub for APM.'));
+});
+
 test('catalog refresh cannot overlap registry mutations', async () => {
   const root = await mkdtemp(join(tmpdir(), 'apm-refresh-queue-'));
   const host = harness({ root });
@@ -628,9 +801,12 @@ test('repeated browser and command refreshes do not repeat remote marketplace or
   Reflect.set(host.extension, 'epoch', 0);
   const item: PackageItem = { id: 'installed::org/pkg', name: 'org/pkg', version: '1', marketplace: '', installed: true };
   const calls = { probe: 0, catalog: 0, installed: 0, outdated: 0 };
-  Reflect.set(host.extension, 'client', () => ({
+  let registryScope = '';
+  Reflect.set(host.extension, 'client', (scope: Scope) => ({
     probe: async () => { calls.probe++; return { version: '0.35.0', commands: [] }; },
     getMarketplaces: async () => [{ name: 'catalog', source: 'org/catalog' }],
+    getCommandMarketplaces: async () => { registryScope = scope.kind; return [{ name: 'catalog', source: 'org/catalog' }]; },
+    commandApmHome: async () => scope.kind === 'global' ? '/home/test/.apm' : '/project/.apm',
     getInstalled: async () => { calls.installed++; return [item]; },
     getCatalog: async (_entries: Marketplace[], options?: { cachedOnly?: boolean }) => {
       if (!options?.cachedOnly) calls.catalog++;
@@ -643,6 +819,7 @@ test('repeated browser and command refreshes do not repeat remote marketplace or
   }));
   try {
     for (let i = 0; i < 10; i++) await host.extension.refresh();
+    assert.equal(registryScope, 'global', 'User registrations resolve relative to the global APM working directory');
     assert.deepEqual(host.errors, []);
     assert.deepEqual(calls, { probe: 1, catalog: 1, installed: 10, outdated: 1 });
     assert.equal(host.extension.state.installed[0].updateStatus, 'current');
@@ -650,6 +827,22 @@ test('repeated browser and command refreshes do not repeat remote marketplace or
     await host.extension.refreshAll();
     assert.deepEqual(calls, { probe: 2, catalog: 2, installed: 11, outdated: 2 });
   } finally { host.extension.dispose(); await rm(root, { recursive: true, force: true }); }
+});
+
+test('catalog snapshots are isolated by effective APM_HOME', async () => {
+  const host = harness();
+  Reflect.set(host.extension, 'epoch', 0);
+  const marketplace = { name: 'shared', source: 'https://github.com/org/shared' };
+  const catalog = (home: string, name: string) => ({
+    commandApmHome: async () => home,
+    getCatalog: async () => ({ items: [{
+      id: `${name}::sample`, name, marketplace: 'shared', version: '1', installed: false
+    }], errors: [] })
+  });
+  const first = await host.extension.refreshCatalog(() => catalog('/workspace-one/custom', 'first'), [marketplace], undefined, false);
+  const second = await host.extension.refreshCatalog(() => catalog('/workspace-two/custom', 'second'), [marketplace], undefined, false);
+  assert.deepEqual(first.items.map(item => item.name), ['first']);
+  assert.deepEqual(second.items.map(item => item.name), ['second']);
 });
 
 test('refresh publishes cached catalogs, individual marketplaces, installations and updates without a shared barrier', async () => {
@@ -3095,6 +3288,7 @@ test('install choices and package previews resolve the destination marketplace a
       Reflect.set(host.extension, 'client', (scope: Scope) => ({
         ...originalClient(scope), home: root,
         getMarketplaces: async () => [{ name: 'shared', source: userSource }],
+        getCommandMarketplaces: async () => [{ name: 'shared', source: userSource }],
         getCatalog: async ([marketplace]: Marketplace[]) => ({
           items: missing && marketplace.source === userSource ? [] : [entry(marketplace.source)], errors: []
         })

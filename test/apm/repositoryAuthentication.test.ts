@@ -69,7 +69,9 @@ function harness(shared?: SharedStorage) {
     registered: [] as Marketplace[],
     shownChoices: [] as string[][], warnings: [] as string[], warningChoice: undefined as string | undefined
   };
-  const calls: { provider: string; options: { silent?: boolean; account?: { id: string }; createIfNone?: boolean } }[] = [];
+  const calls: { provider: string; options: {
+    silent?: boolean; account?: { id: string }; createIfNone?: boolean; clearSessionPreference?: boolean; forceNewSession?: boolean
+  } }[] = [];
   const requests: { url: string; headers: Headers; options: RequestInit }[] = [];
   const values = new Map(storage.initialValues);
   const { secrets } = storage;
@@ -122,7 +124,9 @@ function harness(shared?: SharedStorage) {
       workspace: { get isTrusted() { return state.trusted; }, getConfiguration: () => ({ get: () => state.enterprise }) },
       authentication: {
         getAccounts: async () => state.accounts,
-        getSession: async (provider: string, _scopes: string[], options: { silent?: boolean; account?: { id: string }; createIfNone?: boolean }) => {
+        getSession: async (provider: string, _scopes: string[], options: {
+          silent?: boolean; account?: { id: string }; createIfNone?: boolean; clearSessionPreference?: boolean; forceNewSession?: boolean
+        }) => {
           calls.push({ provider, options });
           await state.sessionWait;
           if (state.providerError) throw state.providerError;
@@ -502,6 +506,16 @@ test('binding mutations serialize across authentication instances sharing global
   const first = harness(shared), second = harness(shared);
   first.state.respond = (_url, headers) => new Response('', {
     status: headers.get('Authorization') === 'Bearer token-a' ? 200 : 404
+  });
+
+  test('long repository identities use bounded lock filenames', async () => {
+    const host = harness();
+    const long = `${'a'.repeat(100)}/${'b'.repeat(100)}`;
+    host.state.picks.push('Add repository token');
+    host.state.inputs.push('token-one');
+    host.state.respond = () => new Response('', { status: 200 });
+    await host.auth.manage({ provider: 'github', origin: 'https://github.com', path: long });
+    assert.equal((await host.auth.knownRepositories())[0].path, long);
   });
   second.state.respond = (_url, headers) => new Response('', {
     status: headers.get('Authorization') === 'Bearer replacement-token' ? 200 : 404
@@ -1339,6 +1353,19 @@ test('permission denial and unavailable silent consent rotate to the next author
   assert.ok(host.calls.every(call => call.options.silent));
 });
 
+test('an SSO challenge on one account does not hide a later authorized account', async () => {
+  const host = harness();
+  host.state.respond = (_url, headers) => {
+    if (headers.get('Authorization') === 'Bearer token-one') {
+      return new Response('', {
+        status: 403, headers: { 'x-github-sso': 'required; url=https://github.com/orgs/org/sso?authorization_request=opaque-request' }
+      });
+    }
+    return new Response('', { status: headers.get('Authorization') === 'Bearer token-two' ? 200 : 404 });
+  };
+  assert.equal((await host.auth.credentials([repo('private')]))[0].token, 'token-two');
+});
+
 test('bound account is verified first without looking up sessions for other accounts', async () => {
   const host = harness();
   host.state.accounts = [{ id: 'one', label: 'One' }, { id: 'two', label: 'Two' }, { id: 'three', label: 'Three' }];
@@ -1449,10 +1476,57 @@ test('contextual recovery selects the failed repository without another reposito
   const host = harness();
   host.state.picks.push('Connect GitHub account');
   host.state.respond = (_url, headers) => new Response('', { status: headers.has('Authorization') ? 200 : 404 });
-  await host.auth.manage(repo('direct'));
+  assert.deepEqual(await host.auth.manage(repo('direct')), repo('direct'));
   assert.equal(host.state.shownChoices.length, 1);
   assert.equal(host.requests[0].url, 'https://api.github.com/repos/org/direct');
-  assert.ok(host.calls[0].options.createIfNone);
+  assert.equal(host.calls[0].options.forceNewSession, true);
+  assert.equal(host.calls[0].options.createIfNone, undefined);
+});
+
+test('cancelled account management does not report successful authentication', async () => {
+  const host = harness();
+  host.state.picks.push(undefined);
+  assert.equal(await host.auth.manage(repo('direct')), undefined);
+  assert.equal(host.requests.length, 0);
+});
+
+test('ordinary denied account access offers permission and repository-token recovery', async () => {
+  const host = harness();
+  host.state.picks.push('Connect GitHub account');
+  host.state.respond = () => new Response('', { status: 404 });
+  await assert.rejects(host.auth.manage(repo('private')), error => {
+    assert.match(String(error), /GitHub account "One" cannot access https:\/\/github\.com\/org\/private/);
+    assert.match(String(error), /Verify repository membership and permissions/);
+    assert.match(String(error), /APM: Manage Repository Accounts.*repository token/);
+    assert.equal(Reflect.get(error as object, 'authorizationUrl'), undefined);
+    assert.ok(recoveryActions(String(error)).includes('authentication'));
+    return true;
+  });
+});
+
+test('GitHub SSO response preserves its one-hour authorization URL', async () => {
+  const host = harness();
+  host.state.picks.push('Connect GitHub account');
+  const authorizationUrl = 'https://github.com/orgs/org/sso?authorization_request=opaque-request';
+  host.state.respond = () => new Response('', {
+    status: 403,
+    headers: { 'x-github-sso': `required; url=${authorizationUrl}` }
+  });
+  await assert.rejects(host.auth.manage(repo('private')), error => {
+    assert.equal(Reflect.get(error as object, 'authorizationUrl'), authorizationUrl);
+    return true;
+  });
+});
+
+test('notification sign-in connects and verifies the exact repository account', async () => {
+  const host = harness();
+  host.state.respond = (_url, headers) => new Response('', { status: headers.has('Authorization') ? 200 : 404 });
+  await host.auth.connect(repo('private'));
+  assert.equal(host.calls.at(-1)?.options.createIfNone, undefined);
+  assert.equal(host.calls.at(-1)?.options.clearSessionPreference, undefined);
+  assert.equal(host.calls.at(-1)?.options.forceNewSession, true);
+  assert.equal(host.requests[0].url, 'https://api.github.com/repos/org/private');
+  assert.equal((await host.auth.marketplaceAuthentication({ name: 'private', source: 'org/private' }))?.status, 'account');
 });
 
 test('repository picker supports tokens for registered non-GitHub marketplaces', async () => {

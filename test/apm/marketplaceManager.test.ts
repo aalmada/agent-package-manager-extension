@@ -6,7 +6,7 @@ import { join, resolve } from 'node:path';
 import { createRequire } from 'node:module';
 import { runInNewContext } from 'node:vm';
 import { buildSync } from 'esbuild';
-import type { MarketplaceManager } from '../../src/marketplaceManager';
+import type { MarketplaceManager, MarketplaceRegistrationError } from '../../src/marketplaceManager';
 import type { Marketplace, Scope } from '../../src/apm/types';
 import { declaredMarketplaces } from '../../src/config/projectMarketplaces';
 
@@ -29,9 +29,14 @@ function harness(projects: Scope[], registrations: Marketplace[] = []) {
     onWarning: undefined as (() => void) | undefined,
     onRegistryRead: undefined as (() => void) | undefined,
     onApplyEdit: undefined as (() => void) | undefined,
-    dropPath: false
+    onSupports: undefined as (() => Promise<void>) | undefined,
+    onExecute: undefined as ((args: string[]) => Promise<void>) | undefined,
+    dropPath: false,
+    failExecute: false,
+    executeStderr: 'authentication required',
+    failExecuteSources: new Set<string>()
   };
-  const prompts: Input[] = [], warnings: string[] = [], commands: string[][] = [];
+  const prompts: Input[] = [], warnings: string[] = [], commands: string[][] = [], registryCommands: string[][] = [];
   const authenticated: Marketplace[] = [], checked: Marketplace[] = [];
   const documents = new Map<string, { setText(text: string): void }>();
   const vscode = {
@@ -79,12 +84,31 @@ function harness(projects: Scope[], registrations: Marketplace[] = []) {
   };
   const client = {
     getMarketplaces: async () => { state.onRegistryRead?.(); return state.registrations; },
-    supports: async () => true,
+    getCommandMarketplaces: async (args: readonly string[]) => {
+      registryCommands.push([...args]);
+      state.onRegistryRead?.();
+      return state.registrations;
+    },
+    supports: async () => { await state.onSupports?.(); return true; },
     execute: async (args: string[]) => {
       commands.push(args);
+      await state.onExecute?.(args);
+      if (state.failExecute || state.failExecuteSources.has(args[2])) return { stdout: '', stderr: state.executeStderr, exitCode: 1 };
       const option = (name: string) => args[args.indexOf(name) + 1];
+      if (args[0] === 'marketplace' && args[1] === 'add') {
+        const name = option('--name');
+        const source = args[2];
+        if (name && source) {
+          state.registrations = [...state.registrations.filter(entry => entry.name !== name),
+            { name, source, ref: args.includes('--ref') ? option('--ref') : 'main',
+              ...(args.includes('--path') ? { path: option('--path') } : {}) }];
+        }
+        if (!args.includes('--yes')) return { stdout: 'ok', stderr: '', exitCode: 0 };
+      }
       state.registrations = state.registrations.map(entry => ({
-        ...entry, ref: option('--ref'), path: state.dropPath ? 'marketplace.json' : option('--path')
+        ...entry,
+        ...(args.includes('--ref') ? { ref: option('--ref') } : {}),
+        ...(args.includes('--path') ? { path: state.dropPath ? 'marketplace.json' : option('--path') } : {})
       }));
       return { stdout: 'ok', stderr: '', exitCode: 0 };
     }
@@ -94,7 +118,8 @@ function harness(projects: Scope[], registrations: Marketplace[] = []) {
     serialize: async (operation: () => Promise<void>) => operation(),
     log() {}, changed() {},
     authenticate: async (marketplace: Marketplace) => { authenticated.push(marketplace); },
-    checkAccess: async (marketplace: Marketplace) => { checked.push(marketplace); }, accounts: async () => {}
+    checkAccess: async (marketplace: Marketplace) => { checked.push(marketplace); },
+    accounts: async () => {}
   };
   const module: { exports: Record<string, unknown> } = { exports: {} };
   runInNewContext(source, {
@@ -104,7 +129,7 @@ function harness(projects: Scope[], registrations: Marketplace[] = []) {
   const constructor = module.exports.MarketplaceManager;
   if (typeof constructor !== 'function') throw new Error('MarketplaceManager was not exported.');
   const manager = Reflect.construct(constructor, [host]) as MarketplaceManager;
-  return { manager, state, prompts, warnings, commands, authenticated, checked };
+  return { manager, state, prompts, warnings, commands, registryCommands, authenticated, checked };
 }
 
 test('project authentication and access checks use the effective marketplace source', async () => {
@@ -213,4 +238,166 @@ test('changing a user ref preserves and verifies its registered catalog path', a
       ]);
     }
   } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+test('successful sign-in retries a failed user marketplace registration', async () => {
+  const { root, first, second } = await projects();
+  try {
+    const h = harness([first, second]);
+    h.state.failExecute = true;
+    h.state.inputs = ['https://github.com/acme/private', 'private', ''];
+    await assert.rejects(h.manager.run('add', 'user'), error => {
+      const failure = error as MarketplaceRegistrationError;
+      assert.equal(failure.name, 'MarketplaceRegistrationError');
+      assert.equal(failure.marketplace.source, 'https://github.com/acme/private');
+      assert.equal(typeof failure.registrationId, 'number');
+      assert.match(failure.message, /Could not register marketplace "private"/);
+      return true;
+    });
+    assert.equal(h.commands.length, 1);
+    const recovery = h.manager.pendingRegistration([]);
+    assert.ok(recovery);
+    assert.deepEqual(JSON.parse(JSON.stringify(recovery.repository)), {
+      provider: 'github', origin: 'https://github.com', path: 'acme/private'
+    });
+    h.state.failExecute = false;
+    assert.equal(await h.manager.retryPendingUserRegistration(recovery), true);
+    assert.equal(h.commands.length, 2);
+    assert.deepEqual(h.registryCommands, [
+      ['marketplace', 'list'], ['marketplace', 'add', 'https://github.com/acme/private', '--name', 'private'],
+      ['marketplace', 'add', 'https://github.com/acme/private', '--name', 'private']
+    ]);
+    assert.ok(h.state.registrations.some(entry => entry.name === 'private'));
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+test('marketplace recovery qualifies shorthand with GITHUB_HOST', async () => {
+  const previous = process.env.GITHUB_HOST;
+  process.env.GITHUB_HOST = 'github.enterprise.test';
+  const { root, first, second } = await projects();
+  try {
+    const h = harness([first, second]);
+    h.state.failExecute = true;
+    h.state.inputs = ['acme/private', 'private', ''];
+    await assert.rejects(h.manager.run('add', 'user'), /Could not register marketplace "private"/);
+    const hosts = [{ origin: 'https://github.enterprise.test', provider: 'github' as const }];
+    const recovery = h.manager.pendingRegistration(hosts);
+    assert.deepEqual(JSON.parse(JSON.stringify(recovery?.repository)), {
+      provider: 'github', origin: 'https://github.enterprise.test', path: 'acme/private'
+    });
+    assert.equal(await h.manager.retryPendingUserRegistration({ ...recovery!, id: recovery!.id + 1 }), false);
+  } finally {
+    if (previous === undefined) delete process.env.GITHUB_HOST; else process.env.GITHUB_HOST = previous;
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test('failed registration keeps recovery for missing private marketplace manifests', async () => {
+  const { root, first, second } = await projects();
+  try {
+    const h = harness([first, second]);
+    h.state.failExecute = true;
+    h.state.executeStderr = "No marketplace.json found in 'acme/private'";
+    h.state.inputs = ['acme/private', 'private', ''];
+    await assert.rejects(h.manager.run('add', 'user'), /No marketplace\.json found/);
+    assert.ok(h.manager.pendingRegistration([]));
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+test('registration errors preserve explicit SSO recovery data', async () => {
+  const { root, first, second } = await projects();
+  try {
+    const h = harness([first, second]);
+    h.state.inputs = ['https://github.com/acme/private', 'private', ''];
+    h.state.onExecute = async () => {
+      const error = new Error('SSO authorization required') as Error & {
+        repository: { provider: 'github'; origin: string; path: string }; authorizationUrl: string
+      };
+      error.name = 'RepositorySsoAuthorizationError';
+      error.repository = { provider: 'github', origin: 'https://github.com', path: 'acme/private' };
+      error.authorizationUrl = 'https://github.com/orgs/acme/sso?authorization_request=opaque-request';
+      throw error;
+    };
+    await assert.rejects(h.manager.run('add', 'user'), error => {
+      const failure = error as MarketplaceRegistrationError;
+      assert.equal(failure.authorizationUrl, 'https://github.com/orgs/acme/sso?authorization_request=opaque-request');
+      assert.equal(failure.authenticationRepository?.path, 'acme/private');
+      return true;
+    });
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+test('a successful newer registration supersedes stale recovery for the same name', async () => {
+  const { root, first, second } = await projects();
+  try {
+    const h = harness([first, second]);
+    h.state.failExecute = true;
+    h.state.inputs = ['https://github.com/acme/private', 'private', 'v2'];
+    await assert.rejects(h.manager.run('add', 'user'), /Could not register marketplace "private"/);
+    const stale = h.manager.pendingRegistration([]);
+    assert.ok(stale);
+    h.state.failExecute = false;
+    h.state.inputs = ['https://github.com/acme/private', 'private', 'v3'];
+    await h.manager.run('add', 'user');
+    assert.equal(await h.manager.retryPendingUserRegistration(stale), false);
+    assert.equal(h.manager.pendingRegistration([]), undefined);
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+test('retry revalidates superseded recovery after capability probes', async () => {
+  const { root, first, second } = await projects();
+  let probe!: () => void, release!: () => void;
+  const probing = new Promise<void>(resolve => { probe = resolve; });
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  try {
+    const h = harness([first, second], [{ name: 'private', source: 'https://github.com/acme/private', ref: 'v1' }]);
+    h.state.failExecute = true;
+    h.state.inputs = ['v2'];
+    await assert.rejects(h.manager.run('ref', 'user', 'private'), /Could not register marketplace "private"/);
+    const stale = h.manager.pendingRegistration([]);
+    assert.ok(stale);
+
+    h.state.onSupports = async () => { probe(); await gate; };
+    h.state.failExecute = false;
+    const retry = h.manager.retryPendingUserRegistration(stale);
+    await probing;
+    h.state.onSupports = undefined;
+    h.state.inputs = ['v3'];
+    await h.manager.run('ref', 'user', 'private');
+    release();
+    assert.equal(await retry, false);
+    assert.equal(h.commands.filter(args => args.includes('v2')).length, 1, 'The stale retry must not rerun v2');
+    assert.equal(h.commands.filter(args => args.includes('v3')).length, 1);
+  } finally {
+    release();
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test('a later pending registration is not cleared by an earlier successful registration', async () => {
+  const { root, first, second } = await projects();
+  let start!: () => void, release!: () => void;
+  const started = new Promise<void>(resolve => { start = resolve; });
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  try {
+    const h = harness([first, second]);
+    h.state.onExecute = async args => {
+      if (args[2] !== 'https://github.com/acme/first') return;
+      start();
+      await gate;
+    };
+    h.state.inputs = ['https://github.com/acme/first', 'first', ''];
+    const firstRun = h.manager.run('add', 'user');
+    await started;
+    h.state.failExecuteSources.add('https://github.com/acme/second');
+    h.state.inputs = ['https://github.com/acme/second', 'second', ''];
+    await assert.rejects(h.manager.run('add', 'user'), /Could not register marketplace "second"/);
+    release();
+    await firstRun;
+    const recovery = h.manager.pendingRegistration([]);
+    assert.equal(recovery?.repository.path, 'acme/second');
+  } finally {
+    release();
+    await rm(root, { recursive: true, force: true });
+  }
 });

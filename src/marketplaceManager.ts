@@ -2,16 +2,20 @@ import * as vscode from 'vscode';
 import { summarizeOutput } from './apm/adapters';
 import type { ApmClient } from './apm/client';
 import { parseProjectMarketplaces, projectManifestPath, readProjectManifest } from './apm/manifest';
+import { marketplaceRepository } from './apm/remoteMetadata';
 import { copyBlocked } from './config/marketplaceRows';
 import { redact } from './apm/redact';
 import type { ExecutionResult, Marketplace, Scope } from './apm/types';
+import { repositorySsoAuthorization } from './auth/errors';
 import { addArguments, defaultName, matches, parseEntry, type MarketplaceEntry } from './config/marketplaces';
 import {
   addDeclaredMarketplace, declaredMarketplaceOffset, declaredMarketplaces, removeDeclaredMarketplace, setDeclaredMarketplaceRef,
   splitDeclaredMarketplaceRef, validateDeclaredRef, validateDeclaredSource, validateMarketplaceName, type DeclaredMarketplace
 } from './config/projectMarketplaces';
 import type { MarketplaceAction, MarketplaceScope } from './protocol';
+import { recoveryActions } from './apm/workflows';
 import { assertWorkspaceOpen } from './workspaceScope';
+import { defaultGithubOrigin, qualifyHostlessSource, type Repository, type RepositoryHost } from './auth/repositories';
 
 const ADD_TIMEOUT = 5 * 60_000;
 
@@ -36,11 +40,46 @@ function summary(result: ExecutionResult) {
   return redact(summarizeOutput(result)) || `exit code ${result.exitCode}`;
 }
 
+export class MarketplaceRegistrationError extends Error {
+  constructor(message: string, readonly marketplace: Marketplace, readonly registrationId: number,
+    readonly authorizationUrl?: string, readonly authenticationRepository?: Repository) {
+    super(message);
+    this.name = 'MarketplaceRegistrationError';
+  }
+}
+
+export interface MarketplaceRegistrationRecovery {
+  id: number;
+  repository: Repository;
+}
+
 const isJsonUrl = (source: string) => /^https?:\/\//i.test(source) && /\.json(?:[?#]|$)/i.test(source);
 
 /** Adds, removes, retargets, and copies marketplaces in the APM registry (user) and the root apm.yml (project). */
 export class MarketplaceManager {
   constructor(private readonly host: MarketplaceHost) {}
+  private nextRegistrationId = 0;
+  private readonly pendingUserRegistrations = new Map<number, { entry: MarketplaceEntry; replace: boolean }>();
+
+  async retryPendingUserRegistration(recovery: MarketplaceRegistrationRecovery): Promise<boolean> {
+    const pending = this.pendingUserRegistrations.get(recovery.id);
+    if (!pending) return false;
+    return await this.register(pending.entry, pending.replace, recovery.id);
+  }
+
+  pendingRegistration(hosts: readonly RepositoryHost[], id?: number): MarketplaceRegistrationRecovery | undefined {
+    const entries = id === undefined ? [...this.pendingUserRegistrations] :
+      this.pendingUserRegistrations.has(id) ? [[id, this.pendingUserRegistrations.get(id)!] as const] : [];
+    if (entries.length !== 1) return undefined;
+    const [registrationId, pending] = entries[0];
+    const repository = this.recoveryRepository(pending.entry, hosts);
+    return repository ? { id: registrationId, repository } : undefined;
+  }
+
+  private recoveryRepository(entry: MarketplaceEntry, hosts: readonly RepositoryHost[]): Repository | undefined {
+    const source = qualifyHostlessSource(entry.source, defaultGithubOrigin());
+    return marketplaceRepository({ name: entry.name ?? defaultName(entry), source }, hosts);
+  }
 
   async run(action: MarketplaceAction, scope?: MarketplaceScope, name?: string) {
     if (!vscode.workspace.isTrusted) throw new Error('Trust this workspace before changing marketplaces.');
@@ -77,7 +116,10 @@ export class MarketplaceManager {
   private assertProjectOpen(project: Scope) {
     assertWorkspaceOpen(project, 'The original marketplace project is no longer open. Reopen it and retry.');
   }
-  private async registered() { return this.host.client().getMarketplaces(); }
+  private async registered(args: readonly string[] = ['marketplace', 'list']) {
+    const client = this.host.client();
+    return client.getCommandMarketplaces?.(args) ?? client.getMarketplaces();
+  }
   private async registration(name: string) {
     const registration = (await this.registered()).find(marketplace => marketplace.name.toLowerCase() === name.toLowerCase());
     if (!registration) throw new Error(`Marketplace "${name}" is no longer registered. Refresh and retry.`);
@@ -227,19 +269,47 @@ export class MarketplaceManager {
     await this.register(entry, exists);
   }
 
-  private async register(entry: MarketplaceEntry, replace = false) {
+  private async register(entry: MarketplaceEntry, replace = false, registrationId?: number): Promise<boolean> {
     const client = this.host.client();
     const args = [...addArguments(entry), ...(replace ? ['--yes'] : [])];
     if (replace && !await client.supports(['marketplace', 'add'], ['--yes'])) throw new Error('This APM CLI cannot replace a registered marketplace non-interactively. Upgrade APM.');
     if (entry.path && !await client.supports(['marketplace', 'add'], ['--path'])) throw new Error('This APM CLI cannot preserve the registered catalog path. Upgrade APM.');
+    let executed = false;
     await this.mutate(`Registering marketplace ${entry.name}`, async () => {
-      const result = await this.execute(client, args, ADD_TIMEOUT);
-      const registered = await this.registered();
-      if (result.exitCode !== 0 || !registered.some(marketplace => matches(entry, marketplace))) {
-        throw new Error(`Could not register marketplace "${entry.name}": ${summary(result)}`);
+      const id = registrationId ?? ++this.nextRegistrationId;
+      if (registrationId !== undefined && !this.pendingUserRegistrations.has(registrationId)) return;
+      executed = true;
+      const target = (entry.name ?? defaultName(entry)).toLowerCase();
+      for (const [pendingId, pending] of this.pendingUserRegistrations) {
+        if (pendingId !== id &&
+            (pending.entry.name ?? defaultName(pending.entry)).toLowerCase() === target) {
+          this.pendingUserRegistrations.delete(pendingId);
+        }
+      }
+      this.pendingUserRegistrations.set(id, { entry: { ...entry }, replace });
+      const marketplace = {
+        name: entry.name ?? defaultName(entry), source: qualifyHostlessSource(entry.source, defaultGithubOrigin()),
+        ...(entry.ref ? { ref: entry.ref } : {}), ...(entry.path ? { path: entry.path } : {})
+      };
+      try {
+        const result = await this.execute(client, args, ADD_TIMEOUT);
+        const registered = await this.registered(args);
+        if (result.exitCode !== 0 || !registered.some(candidate => matches(entry, candidate))) {
+          const detail = summary(result);
+          if (!recoveryActions(detail).includes('authentication')) this.pendingUserRegistrations.delete(id);
+          throw new MarketplaceRegistrationError(`Could not register marketplace "${entry.name}": ${detail}`, marketplace, id);
+        }
+        this.pendingUserRegistrations.delete(id);
+      } catch (error) {
+        if (error instanceof MarketplaceRegistrationError) throw error;
+        const detail = error instanceof Error ? error.message : String(error);
+        if (!recoveryActions(detail).includes('authentication')) this.pendingUserRegistrations.delete(id);
+        const sso = repositorySsoAuthorization(error);
+        throw new MarketplaceRegistrationError(detail, marketplace, id, sso?.authorizationUrl, sso?.repository);
       }
     });
-    void vscode.window.showInformationMessage(`Registered marketplace "${entry.name}".`);
+    if (executed) void vscode.window.showInformationMessage(`Registered marketplace "${entry.name}".`);
+    return executed;
   }
 
   private execute(client: ApmClient, args: string[], timeoutMs?: number) {

@@ -70,12 +70,14 @@ export class SettingsSync {
     if (this.seedAttempted || this.state.get<boolean>(SEEDED)) return;
     this.seedAttempted = true;
     const client = this.client();
-    if ((await client.getMarketplaces()).length) { await this.state.update(SEEDED, true); return; }
+    const registered = await (client.getCommandMarketplaces?.(['marketplace', 'list']) ?? client.getMarketplaces());
+    if (registered.length) { await this.state.update(SEEDED, true); return; }
     const entry = parseEntry(DEFAULT_MARKETPLACE);
     const args = addArguments({ ...entry, name: defaultName(entry) });
     this.log(`Settings: apm ${args.join(' ')}\n`);
     const result = await client.execute(args, { timeoutMs: 5 * 60_000 });
-    if (result.exitCode !== 0 || !(await client.getMarketplaces()).length) throw new Error(summary(result));
+    const effective = await (client.getCommandMarketplaces?.(args) ?? client.getMarketplaces());
+    if (result.exitCode !== 0 || !effective.length) throw new Error(summary(result));
     await this.state.update(SEEDED, true);
   }
 

@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { applyCatalogVersions, applyUpdateRows, findInstalledPackage, getUpdateBadge, marketplaceLabel, reconcileDetailContexts, retainUpdateResults, withCatalogInfo, withInstallations } from '../../src/apm/packageState';
-import type { PackageItem, Scope, UpdateRow } from '../../src/apm/types';
+import { catalogApmHome, type PackageItem, type Scope, type UpdateRow } from '../../src/apm/types';
 
 const workspace: Scope = { kind: 'workspace', path: '/project', label: 'project' };
 const global: Scope = { kind: 'global', path: '/home/.apm', label: 'global' };
@@ -63,6 +63,24 @@ test('installed packages show the current registered marketplace name without ch
     'A registered name is kept when its own catalog is unavailable');
   assert.equal(marketplaceLabel(withCatalogInfo([recorded('old-alias')], [entry])[0]), 'old-alias',
     'Without the registry, recorded names are kept');
+});
+
+test('catalog home metadata follows catalog context before source-only matches', () => {
+  const shared = 'same-source';
+  const user: PackageItem = {
+    ...catalog, id: 'user::sample', marketplace: 'user', sourceIdentity: shared,
+    metadata: { catalogSource: 'user-source', [catalogApmHome]: '/user/apm' }
+  };
+  const project: PackageItem = {
+    ...catalog, id: 'project::sample', marketplace: 'project', sourceIdentity: shared,
+    metadata: { catalogSource: 'project-source', [catalogApmHome]: '/project/apm' }
+  };
+  const installed: PackageItem = {
+    ...catalog, id: 'installed::sample', installed: true, sourceIdentity: shared,
+    metadata: { catalogContext: 'project-source' }
+  };
+  const [result] = withCatalogInfo([installed], [user, project]);
+  assert.equal(Reflect.get(result.metadata!, catalogApmHome), '/project/apm');
 });
 
 test('activity badge counts package updates plus one CLI upgrade and clears at zero', () => {
