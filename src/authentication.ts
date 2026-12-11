@@ -40,6 +40,15 @@ function authenticationCancellation(): Error {
   return new Error('Repository authentication cancelled or changed. Retry the operation.');
 }
 
+function lockNameKey(value: string): string {
+  let hash = 0xcbf29ce484222325n;
+  for (const byte of Buffer.from(value, 'utf8')) {
+    hash ^= BigInt(byte);
+    hash = BigInt.asUintN(64, hash * 0x100000001b3n);
+  }
+  return hash.toString(16).padStart(16, '0');
+}
+
 function validateLockWait(wait?: LockWait): void {
   wait?.validate?.();
   if (wait?.signal?.aborted) throw authenticationCancellation();
@@ -321,8 +330,7 @@ export class RepositoryAuthentication implements vscode.Disposable {
     this.bindingMutations.set(key, queued);
     await previous;
     try {
-      // Stable non-secret lock filename; this value never stores or verifies credentials.
-      const lockKey = Buffer.from(`${this.namespace}:${key}`, 'utf8').toString('base64url');
+      const lockKey = lockNameKey(`${this.namespace}:${key}`);
       return await this.withFileLock(`repository-authentication-${lockKey}`, operation, wait);
     } finally {
       release();

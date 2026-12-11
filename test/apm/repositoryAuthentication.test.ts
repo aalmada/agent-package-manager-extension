@@ -507,6 +507,16 @@ test('binding mutations serialize across authentication instances sharing global
   first.state.respond = (_url, headers) => new Response('', {
     status: headers.get('Authorization') === 'Bearer token-a' ? 200 : 404
   });
+
+  test('long repository identities use bounded lock filenames', async () => {
+    const host = harness();
+    const long = `${'a'.repeat(100)}/${'b'.repeat(100)}`;
+    host.state.picks.push('Add repository token');
+    host.state.inputs.push('token-one');
+    host.state.respond = () => new Response('', { status: 200 });
+    await host.auth.manage({ provider: 'github', origin: 'https://github.com', path: long });
+    assert.equal((await host.auth.knownRepositories())[0].path, long);
+  });
   second.state.respond = (_url, headers) => new Response('', {
     status: headers.get('Authorization') === 'Bearer replacement-token' ? 200 : 404
   });
