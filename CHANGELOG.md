@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.12.3
+
+- Recover private marketplace authentication across GitHub and other Git transports, including organization authorization, expired retries, and pending marketplace registration.
+- Preserve repository credentials and installation state during sign-in retries, extension-host restarts, and concurrent repository access.
+
 ## 0.12.2
 
 - Match GitHub repository credentials case-insensitively and reconcile legacy case-variant bindings safely.
