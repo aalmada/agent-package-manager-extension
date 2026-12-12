@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.12.4
+
+- Remove the redundant scope filter from the package browser modal while preserving separate Project and User listings.
+- Normalize package, marketplace, and MCP scope terminology to **Project** and **User**, with migration support for existing scope filters.
+
 ## 0.12.3
 
 - Recover private marketplace authentication across GitHub and other Git transports, including organization authorization, expired retries, and pending marketplace registration.
