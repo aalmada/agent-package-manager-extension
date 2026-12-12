@@ -18,17 +18,21 @@ export function sectionPackages(section: BrowserSection, state: Pick<State, 'cat
 
 export type Ordering = 'name' | 'name-desc' | 'marketplace';
 export interface Filters { text: string; marketplace: string; status: string; sort: Ordering }
+type ScopeToken = 'project' | 'user' | 'workspace' | 'global';
+function scopeKind(token: ScopeToken): 'workspace' | 'global' {
+  return token === 'project' || token === 'workspace' ? 'workspace' : 'global';
+}
 
 export function filterPackages(items: PackageItem[], filters: Filters): PackageItem[] {
   let marketplace = filters.marketplace, status = filters.status, sort = filters.sort;
-  let scope = '';
+  let scope: 'workspace' | 'global' | '' = '';
   const terms: string[] = [];
   for (const token of filters.text.match(/(?:[^\s"]+|"[^"]*")+/g) ?? []) {
     if (token.startsWith('@marketplace:')) marketplace = token.slice(13).replaceAll('"', '');
     else if (token === '@installed') status = 'installed';
     else if (token === '@updates') status = 'updates';
     else if (token === '@dependencies') status = 'dependencies';
-    else if (/^@scope:(workspace|global)$/.test(token)) scope = token.slice(7);
+    else if (/^@scope:(project|user|workspace|global)$/.test(token)) scope = scopeKind(token.slice(7) as ScopeToken);
     else if (token.startsWith('@sort:')) {
       const requested = token.slice(6);
       if (['name', 'name-desc', 'marketplace'].includes(requested)) sort = requested as Ordering;
@@ -56,12 +60,19 @@ export function filterTokens(search: string): FilterTokens {
   const sort = search.match(/@sort:(\S+)/)?.[1] ?? 'name';
   return {
     marketplace: search.match(/@marketplace:("[^"]*"|\S+)/)?.[1]?.replaceAll('"', '') ?? '',
-    scope: search.match(/(?:^|\s)@scope:(workspace|global)(?=\s|$)/)?.[1] ?? '',
+    scope: scopeToken(search.match(/(?:^|\s)@scope:(project|user|workspace|global)(?=\s|$)/)?.[1] as ScopeToken | undefined),
     sort: (['name', 'name-desc', 'marketplace'].includes(sort) ? sort : 'name') as Ordering,
     installed: /(?:^|\s)@installed(?=\s|$)/.test(search),
     updates: /(?:^|\s)@updates(?=\s|$)/.test(search),
     dependencies: /(?:^|\s)@dependencies(?=\s|$)/.test(search)
   };
+}
+function scopeToken(token: ScopeToken | undefined): 'workspace' | 'global' | '' {
+  return token ? scopeKind(token) : '';
+}
+export function normalizeScopeTokens(search: string): string {
+  return (search.match(tokenPattern) ?? []).map(token => token === '@scope:workspace'
+    ? '@scope:project' : token === '@scope:global' ? '@scope:user' : token).join(' ');
 }
 export function withToken(search: string, prefix: string, value: string): string {
   const kept = (search.match(tokenPattern) ?? []).filter(token => !token.startsWith(prefix)).join(' ');

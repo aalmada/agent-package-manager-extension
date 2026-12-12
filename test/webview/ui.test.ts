@@ -39,7 +39,7 @@ test('sidebar has no duplicate scope control, onboarding or deployment sections'
     page.state.projectPresent = true;
     page.update();
     assert.equal(page.document.querySelector('#scope-selector'), null);
-    assert.doesNotMatch(page.document.body.textContent ?? '', /Workspace: project|Remote: ssh-remote/);
+    assert.doesNotMatch(page.document.body.textContent ?? '', /Project: project|Remote: ssh-remote/);
     const search = page.document.querySelector<HTMLInputElement>('#search')!;
     search.focus(); page.update();
     assert.equal(page.document.activeElement?.id, 'search');
@@ -50,7 +50,7 @@ test('sidebar has no duplicate scope control, onboarding or deployment sections'
       page.state.mode = mode; page.state.item = page.state.catalog[1]; page.update();
       assert.equal(page.document.querySelector('.target-summary'), null);
       assert.equal(page.document.querySelector('.scope-summary'), null);
-      assert.doesNotMatch(page.document.body.textContent ?? '', /Workspace: project|Remote: ssh-remote/);
+      assert.doesNotMatch(page.document.body.textContent ?? '', /Project: project|Remote: ssh-remote/);
     }
     page.state.mode = 'browser'; page.update();
     const row = page.document.querySelector<HTMLButtonElement>('.package-row')!;
@@ -64,7 +64,7 @@ test('dual installations have two catalog tags, separate scoped rows and unambig
   const page = browser();
   try {
     const workspace = page.state.scopes[0];
-    const global = { kind: 'global' as const, label: 'Global (user)', path: '/user/.apm' };
+    const global = { kind: 'global' as const, label: 'User', path: '/user/.apm' };
     page.state.scopes.push(global);
     const project = { ...page.state.installed[0], scope: workspace, direct: true };
     const user = { ...project, scope: global, version: '0.8.0' };
@@ -72,12 +72,12 @@ test('dual installations have two catalog tags, separate scoped rows and unambig
     page.state.catalog = withInstallations(page.state.catalog, page.state.installed);
     page.update();
     const catalog = page.document.querySelector('#section-body-catalog .package-row')!;
-    assert.deepEqual([...catalog.querySelectorAll('.badge')].map(badge => badge.textContent), ['Global: Update available', 'Workspace: Update available']);
+    assert.deepEqual([...catalog.querySelectorAll('.badge')].map(badge => badge.textContent), ['User: Update available', 'Project: Update available']);
     const installedRows = [...page.document.querySelectorAll<HTMLButtonElement>('#section-body-installed .package-row')];
     assert.equal(installedRows.length, 2);
     assert.equal(new Set(installedRows.map(row => row.id)).size, 2);
-    assert.deepEqual([...installedRows[0].querySelectorAll('.badge')].map(badge => badge.textContent), ['Global: Update available']);
-    assert.deepEqual([...installedRows[1].querySelectorAll('.badge')].map(badge => badge.textContent), ['Workspace: Update available']);
+    assert.deepEqual([...installedRows[0].querySelectorAll('.badge')].map(badge => badge.textContent), ['User: Update available']);
+    assert.deepEqual([...installedRows[1].querySelectorAll('.badge')].map(badge => badge.textContent), ['Project: Update available']);
     installedRows[0].click();
     assert.equal(JSON.stringify(page.messages.at(-1)), JSON.stringify({ type: 'details', id: user.id, scopeKey: 'global:/user/.apm' }));
     installedRows[1].click();
@@ -86,25 +86,25 @@ test('dual installations have two catalog tags, separate scoped rows and unambig
     const updateRows = [...page.document.querySelectorAll<HTMLButtonElement>('#section-body-updates .package-row')];
     assert.equal(updateRows.length, 2);
     assert.deepEqual(updateRows.map(row => row.querySelector('.badge')?.textContent),
-      ['Global: Update available', 'Workspace: Update available']);
+      ['User: Update available', 'Project: Update available']);
     updateRows[1].click();
     assert.equal(JSON.stringify(page.messages.at(-1)), JSON.stringify({ type: 'details', id: project.id, scopeKey: 'workspace:/project' }));
-    page.state.browserSearch = '@scope:workspace'; page.update();
+    page.state.browserSearch = '@scope:project'; page.update();
     assert.equal(page.document.querySelectorAll('#section-body-installed .package-row').length, 1);
-    page.state.browserSearch = '@dependencies @scope:workspace';
-    page.state.errors = ['Installed: Global (user): unavailable']; page.update();
+    page.state.browserSearch = '@dependencies @scope:project';
+    page.state.errors = ['Installed: User: unavailable']; page.update();
     const dependencyRow = page.document.querySelector<HTMLButtonElement>('#section-body-direct .package-row');
     assert.ok(dependencyRow, 'One scope failing must not hide dependencies from the other');
-    assert.equal([...dependencyRow.querySelectorAll('.badge')].at(-1)?.textContent, 'Workspace: Update available');
+    assert.equal([...dependencyRow.querySelectorAll('.badge')].at(-1)?.textContent, 'Project: Update available');
     dependencyRow.click();
     assert.equal(JSON.stringify(page.messages.at(-1)), JSON.stringify({ type: 'details', id: project.id, scopeKey: 'workspace:/project' }));
     page.state.errors = [];
     page.state.browserSearch = ''; page.state.mode = 'details'; page.state.item = project; page.update();
     const installationTags = [...page.document.querySelectorAll<HTMLButtonElement>('.installation-tags button')];
-    assert.deepEqual(installationTags.map(tag => tag.textContent), ['Global: Update available', 'Workspace: Update available']);
-    assert.deepEqual(installationTags.map(tag => tag.title), ['Global: 0.8.0', 'Workspace: 0.9.0']);
+    assert.deepEqual(installationTags.map(tag => tag.textContent), ['User: Update available', 'Project: Update available']);
+    assert.deepEqual(installationTags.map(tag => tag.title), ['User: 0.8.0', 'Project: 0.9.0']);
     assert.deepEqual(installationTags.map(tag => tag.getAttribute('aria-pressed')), ['false', 'true']);
-    assert.doesNotMatch(page.document.body.textContent ?? '', /Workspace: project|Scope: project/);
+    assert.doesNotMatch(page.document.body.textContent ?? '', /Project: project|Scope: project/);
     installationTags[0].click();
     assert.equal(JSON.stringify(page.messages.at(-1)), JSON.stringify({ type: 'details', id: user.id, scopeKey: 'global:/user/.apm' }));
     installationTags[1].click();
@@ -113,15 +113,15 @@ test('dual installations have two catalog tags, separate scoped rows and unambig
     page.state.mode = 'browser'; page.state.projectPresent = false; page.state.installed = [user];
     page.state.catalog = withInstallations(page.state.catalog, [user]); page.update();
     assert.ok(page.document.querySelector('#search'));
-    assert.match(page.document.querySelector('#section-body-installed')?.textContent ?? '', /Global/);
-    assert.deepEqual([...page.document.querySelectorAll('#section-body-catalog .badge')].map(badge => badge.textContent), ['Global: Update available']);
+    assert.match(page.document.querySelector('#section-body-installed')?.textContent ?? '', /User/);
+    assert.deepEqual([...page.document.querySelectorAll('#section-body-catalog .badge')].map(badge => badge.textContent), ['User: Update available']);
   } finally { page.dom.window.close(); }
 });
 test('scope tags fold installation and update-check status without repeating the scope', () => {
   const page = browser();
   try {
     const workspace = page.state.scopes[0];
-    const global = { kind: 'global' as const, label: 'Global (user)', path: '/user/.apm' };
+    const global = { kind: 'global' as const, label: 'User', path: '/user/.apm' };
     page.state.scopes.push(global);
     const project = { ...page.state.installed[0], scope: workspace, updateStatus: 'current' as const };
     const user = { ...project, scope: global, updateStatus: 'failed' as const };
@@ -130,23 +130,23 @@ test('scope tags fold installation and update-check status without repeating the
     page.update();
     const tags = (selector: string) => [...page.document.querySelectorAll(`${selector} .package-row`)]
       .map(row => [...row.querySelectorAll('.badge')].map(badge => badge.textContent));
-    assert.deepEqual(tags('#section-body-catalog'), [['Global: Could not check for updates', 'Workspace: Installed'], []]);
-    assert.deepEqual(tags('#section-body-installed'), [['Global: Could not check for updates'], ['Workspace']]);
-    page.state.browserSearch = '@scope:workspace'; page.update();
-    assert.deepEqual(tags('#section-body-catalog'), [['Workspace: Installed']]);
+    assert.deepEqual(tags('#section-body-catalog'), [['User: Could not check for updates', 'Project: Installed'], []]);
+    assert.deepEqual(tags('#section-body-installed'), [['User: Could not check for updates'], ['Project']]);
+    page.state.browserSearch = '@scope:project'; page.update();
+    assert.deepEqual(tags('#section-body-catalog'), [['Project: Installed']]);
     page.state.browserSearch = '';
     page.state.installed = [{ ...user, updateStatus: 'unchecked' }, { ...project, updateStatus: 'outdated', updateStale: true }];
     page.state.catalog = withInstallations(page.state.catalog, page.state.installed);
     page.update();
-    assert.deepEqual(tags('#section-body-catalog'), [['Global: Installed', 'Workspace: Update available (cached)'], []]);
-    assert.deepEqual(tags('#section-body-installed'), [['Global'], ['Workspace: Update available (cached)']]);
-    assert.deepEqual(tags('#section-body-updates'), [['Workspace: Update available (cached)']]);
+    assert.deepEqual(tags('#section-body-catalog'), [['User: Installed', 'Project: Update available (cached)'], []]);
+    assert.deepEqual(tags('#section-body-installed'), [['User'], ['Project: Update available (cached)']]);
+    assert.deepEqual(tags('#section-body-updates'), [['Project: Update available (cached)']]);
   } finally { page.dom.window.close(); }
 });
 test('catalog and details show both direct and marketplace installations of the same source', () => {
   const page = browser();
   try {
-    const global = { kind: 'global' as const, label: 'Global (user)', path: '/user/.apm' };
+    const global = { kind: 'global' as const, label: 'User', path: '/user/.apm' };
     page.state.scopes.push(global);
     const catalog = { ...page.state.catalog[0], installed: false, sourceIdentity: 'sample-source' };
     const direct = { ...page.state.installed[0], id: 'installed::org/plugins/sample', marketplace: '', source: 'org/plugins',
@@ -160,13 +160,13 @@ test('catalog and details show both direct and marketplace installations of the 
     assert.deepEqual(origins('installed'), [catalog.marketplace, catalog.marketplace]);
     assert.deepEqual(origins('updates'), [catalog.marketplace, catalog.marketplace]);
     assert.deepEqual([...page.document.querySelectorAll('#section-body-catalog .badge')].map(tag => tag.textContent),
-      ['Workspace: Update available', 'Global: Update available']);
-    page.state.browserSearch = '@scope:workspace'; page.update();
-    assert.deepEqual([...page.document.querySelectorAll('#section-body-catalog .badge')].map(tag => tag.textContent), ['Workspace: Update available']);
+      ['Project: Update available', 'User: Update available']);
+    page.state.browserSearch = '@scope:project'; page.update();
+    assert.deepEqual([...page.document.querySelectorAll('#section-body-catalog .badge')].map(tag => tag.textContent), ['Project: Update available']);
     page.state.mode = 'details'; page.state.item = page.state.installed[0]; page.update();
     assert.ok([...page.document.querySelectorAll('p.muted')].some(node => node.textContent === `${catalog.marketplace} • ${direct.version}`));
     const tags = [...page.document.querySelectorAll<HTMLButtonElement>('.installation-tags button')];
-    assert.deepEqual(tags.map(tag => tag.textContent), ['Workspace: Update available', 'Global: Update available']);
+    assert.deepEqual(tags.map(tag => tag.textContent), ['Project: Update available', 'User: Update available']);
     tags[1].click();
     assert.equal(JSON.stringify(page.messages.at(-1)), JSON.stringify({ type: 'details', id: user.id, scopeKey: 'global:/user/.apm' }));
     assert.ok(page.document.querySelector('#package-action-update'));
@@ -195,9 +195,9 @@ test('package details share catalog badges for current, cached and uncertain ins
       const catalog = page.document.querySelector('#section-body-catalog .package-row .badge')!;
       page.state.mode = 'details'; page.state.item = item; page.update();
       const tags = [...page.document.querySelectorAll<HTMLButtonElement>('.installation-tags .badge')];
-      assert.deepEqual(tags.map(tag => tag.textContent), [`Workspace: ${label}`]);
+      assert.deepEqual(tags.map(tag => tag.textContent), [`Project: ${label}`]);
       assert.equal(tags[0].textContent, catalog.textContent);
-      assert.doesNotMatch(page.document.body.textContent ?? '', /Workspace: project|Scope: project/);
+      assert.doesNotMatch(page.document.body.textContent ?? '', /Project: project|Scope: project/);
     }
     page.state.installed = [];
     page.state.item = { ...page.state.item!, installed: false, updateStatus: undefined, updateStale: undefined };
@@ -237,6 +237,8 @@ test('one browser view keeps search and filter controls above all sections', () 
   assert.ok(contributions.menus['webview/context'].some((entry: { command: string }) => entry.command === 'apm.filter.dependencies'));
   assert.equal(contributions.menus.commandPalette.find((entry: { command: string }) => entry.command === 'apm.filter.dependencies').when, 'false');
   assert.ok(contributions.commands.some((command: { command: string }) => command.command === 'apm.filter.scope.all'));
+  assert.equal(contributions.commands.find((command: { command: string }) => command.command === 'apm.filter.scope.workspace').title, 'Project');
+  assert.equal(contributions.commands.find((command: { command: string }) => command.command === 'apm.filter.scope.global').title, 'User');
   assert.ok(!contributions.commands.some((command: { command: string }) => command.command.startsWith('apm.filter.sort.version')));
   const allScopes = contributions.menus['apm.filter.scope'].find((entry: { command: string }) => entry.command === 'apm.filter.scope.all.checked');
   assert.equal(allScopes.when, "(apm.filter.scopeKind == '')");
@@ -460,7 +462,7 @@ test('uninitialized workspace keeps browsing and global management available', (
     assert.equal(page.document.querySelector('.sidebar-welcome'), null);
     assert.ok(page.document.querySelector('#search'));
     page.state.projectPresent = false;
-    page.state.scopes.push({ kind: 'global', label: 'Global (user)', path: '/home/.apm' });
+    page.state.scopes.push({ kind: 'global', label: 'User', path: '/home/.apm' });
     page.state.scopeKey = 'global:/home/.apm';
     page.update();
     assert.equal(page.document.querySelector('.sidebar-welcome'), null);
@@ -821,7 +823,7 @@ test('update rows show SemVer bump badges with a generic fallback for unstable v
       page.state.installed = [{ ...item, version: current, latestVersion: latest, updateStatus: 'outdated' }];
       page.update();
       const badge = page.document.querySelector<HTMLSpanElement>('#section-body-updates .badge');
-      assert.equal(badge?.textContent, `Workspace: ${label}`);
+      assert.equal(badge?.textContent, `Project: ${label}`);
       if (label !== 'Update available') assert.ok(badge?.classList.contains(`update-type-${label.split(' ')[0].toLowerCase()}`));
     }
   } finally { page.dom.window.close(); }
@@ -923,7 +925,7 @@ test('dependency mode groups current-scope packages in the browser and supports 
     page.update();
     const search = (value: string) => page.dom.window.dispatchEvent(new page.dom.window.MessageEvent('message', { data: { type: 'setSearch', search: value } }));
     search('@dependencies');
-    assert.match(page.document.querySelector('.dependency-summary')?.textContent ?? '', /Workspace — Remote: ssh-remote/);
+    assert.match(page.document.querySelector('.dependency-summary')?.textContent ?? '', /Project — Remote: ssh-remote/);
     assert.match(page.document.querySelector('.dependency-summary')?.textContent ?? '', /Installed dependencies/);
     assert.equal(page.document.querySelector('[aria-label="More APM actions"]'), null);
     assert.equal(page.document.querySelectorAll('.searchbar button').length, 2);
@@ -947,9 +949,9 @@ test('dependency mode groups current-scope packages in the browser and supports 
     assert.equal(page.document.querySelector<HTMLInputElement>('#search')?.value, 'child @sort:name-desc');
     assert.equal(page.document.querySelector('.dependency-summary'), null);
     search('@dependencies');
-    page.state.scopeKey = 'global:/user/.apm'; page.state.scopes.push({ kind: 'global', label: 'Global (user)', path: '/user/.apm' });
+    page.state.scopeKey = 'global:/user/.apm'; page.state.scopes.push({ kind: 'global', label: 'User', path: '/user/.apm' });
     page.state.installed = []; page.state.busy = true; page.update();
-    assert.match(page.document.querySelector('.dependency-summary')?.textContent ?? '', /Global — Remote: ssh-remote/);
+    assert.match(page.document.querySelector('.dependency-summary')?.textContent ?? '', /User — Remote: ssh-remote/);
     page.state.busy = false; page.state.browserSearch = '@dependencies'; page.update();
     assert.match(page.document.body.textContent ?? '', /No dependencies in this group/);
     page.state.errors = ['Installed: CLI failed'];
@@ -999,7 +1001,7 @@ test('plugin page buttons run package actions and show results in place', async 
   assert.deepEqual(page.messages.filter(m => m.type === 'packageAction').map(m => 'action' in m && m.action), ['update', 'uninstall', 'installWithOptions', 'audit']);
   click('Explain dependency');
   assert.equal(JSON.stringify(page.messages.at(-1)), JSON.stringify({ type: 'dependencyWhy', id: installed.id, scopeKey: 'workspace:/project' }));
-  click('View workspace dependencies');
+  click('View project dependencies');
   assert.equal(JSON.stringify(page.messages.at(-1)), '{"type":"dependencies"}');
 
   page.state.actionResult = { action: 'update', title: 'Update sample', status: 'running', command: 'apm update sample --yes' };
@@ -1084,7 +1086,7 @@ test('package detail actions show descriptive tooltips on hover and keyboard foc
     }
     for (const [label, description] of [
       ['Explain dependency', /why this package is required/i],
-      ['View workspace dependencies', /all installed dependencies in this scope/i]
+      ['View project dependencies', /all installed dependencies in this scope/i]
     ] as const) {
       const button = [...page.document.querySelectorAll<HTMLButtonElement>('.toolbar button')].find(node => node.textContent === label)!;
       check(button, description);
@@ -1190,7 +1192,7 @@ test('package browser manages project and global MCP servers without showing set
         { name: 'from-package', origin: 'dependency', configured: true, targets: ['copilot'], requiredBy: ['acme/plugin'] },
         { name: 'leftover', origin: 'stale', configured: true, targets: [] }
       ] },
-      global: { label: 'Global (user)', manifest: false, servers: [] }
+      global: { label: 'User', manifest: false, servers: [] }
     } });
     page.update();
     page.dom.window.dispatchEvent(new page.dom.window.MessageEvent('message', { data: { type: 'showSection', section: 'mcp' } }));
@@ -1207,7 +1209,7 @@ test('package browser manages project and global MCP servers without showing set
     assert.equal(browse.getAttribute('aria-describedby'), tooltip.id);
     browse.dispatchEvent(new page.dom.window.MouseEvent('mouseleave'));
     assert.deepEqual([...document.querySelectorAll('.marketplace-group .gallery-group-heading > span:first-child')].map(node => node.textContent),
-      ['Project MCP servers', 'Global MCP servers']);
+      ['Project MCP servers', 'User MCP servers']);
     const row = (name: string) => document.getElementById(`mcp-project-${name}`)!;
     const actions = (name: string) => [...row(name).querySelectorAll<HTMLButtonElement>('.marketplace-actions button')];
     assert.match(row('io.github.example/server').textContent!, /Registry.*1\.2\.0.*Configured for: claude, copilot/);
@@ -1236,18 +1238,18 @@ test('package browser manages project and global MCP servers without showing set
       document.querySelector<HTMLButtonElement>(`#${id}`)!.click();
       assert.equal(JSON.stringify(page.messages.at(-1)), JSON.stringify(message), id);
     }
-    assert.match(document.querySelector('#mcp-group-global')!.parentElement!.textContent!, /No global MCP servers/);
+    assert.match(document.querySelector('#mcp-group-global')!.parentElement!.textContent!, /No user MCP servers/);
     assert.equal(document.querySelector('#mcp-install-global'), null, 'Install needs a manifest');
 
-    page.state.mcpConfig = { ...page.state.mcpConfig!, global: { label: 'Global (user)', manifest: true, servers: [] } };
+    page.state.mcpConfig = { ...page.state.mcpConfig!, global: { label: 'User', manifest: true, servers: [] } };
     page.update();
     assert.ok(document.querySelector('#mcp-install-global'), 'Install stays available after the last server disappears');
 
-    page.state.mcpConfig = { ...page.state.mcpConfig!, global: { label: 'Global (user)', manifest: true, servers: [{ name: 'edited', origin: 'selfDefined', configured: true, targets: ['copilot'] }] } };
+    page.state.mcpConfig = { ...page.state.mcpConfig!, global: { label: 'User', manifest: true, servers: [{ name: 'edited', origin: 'selfDefined', configured: true, targets: ['copilot'] }] } };
     page.update();
     assert.ok(document.querySelector('#mcp-install-global'), 'Install stays available so edited declarations can be reapplied');
 
-    page.state.mcpConfig = { global: { label: 'Global (user)', manifest: true, lockfileError: 'The lockfile is invalid.', servers: [
+    page.state.mcpConfig = { global: { label: 'User', manifest: true, lockfileError: 'The lockfile is invalid.', servers: [
       { name: 'unknown', origin: 'selfDefined', configured: null, targets: [] }
     ] } };
     page.update();
@@ -1256,11 +1258,11 @@ test('package browser manages project and global MCP servers without showing set
     assert.match(document.querySelector('#mcp-group-global')!.parentElement!.textContent!, /apm\.lock\.yaml: The lockfile is invalid/);
     assert.ok(document.querySelector('#mcp-global-unknown .marketplace-actions button'));
 
-    page.state.mcpConfig = { global: { label: 'Global (user)', manifest: true, servers: [], error: 'bad yaml', lockfileError: 'bad lockfile' } };
+    page.state.mcpConfig = { global: { label: 'User', manifest: true, servers: [], error: 'bad yaml', lockfileError: 'bad lockfile' } };
     page.update();
     assert.match(document.querySelector('#mcp-group-global')!.parentElement!.textContent!, /Could not read apm\.yml: bad yaml.*apm\.lock\.yaml: bad lockfile/);
 
-    page.state.mcpConfig = { global: { label: 'Global (user)', manifest: true, servers: [], error: 'bad yaml' }, project: { label: 'project', manifest: false, servers: [] } };
+    page.state.mcpConfig = { global: { label: 'User', manifest: true, servers: [], error: 'bad yaml' }, project: { label: 'project', manifest: false, servers: [] } };
     page.update();
     assert.equal(document.querySelector('#mcp-add-project'), null);
     assert.equal(document.querySelector('#mcp-add-global'), null);
@@ -1276,7 +1278,7 @@ test('package browser shows MCP registry details in place without setting values
   try {
     const server = { name: 'io.github.example/server', origin: 'customRegistry', version: '1.2.0', configured: true, targets: ['copilot'], settings: ['API_KEY'] };
     Object.assign(page.state, { mode: 'gallery', gallery: true, browserSearch: '', mcpConfig: {
-      project: { label: 'project', manifest: true, servers: [server] }, global: { label: 'Global (user)', manifest: true, servers: [] }
+      project: { label: 'project', manifest: true, servers: [server] }, global: { label: 'User', manifest: true, servers: [] }
     } });
     page.update();
     page.dom.window.dispatchEvent(new page.dom.window.MessageEvent('message', { data: { type: 'showSection', section: 'mcp' } }));
@@ -1347,7 +1349,7 @@ test('registry discovery details work for undeclared servers without local-manif
       mode: 'gallery', gallery: true, browserSearch: '',
       scopes: [{ kind: 'workspace', label: 'project', path: '/project' }],
       scopeKey: 'workspace:/project',
-      mcpConfig: { project: { label: 'project', manifest: true, servers: [] }, global: { label: 'Global (user)', manifest: false, servers: [] } },
+      mcpConfig: { project: { label: 'project', manifest: true, servers: [] }, global: { label: 'User', manifest: false, servers: [] } },
       mcpDetail: {
         scope: 'project', projectKey: 'workspace:/project', name: 'io.github.example/unlisted', lookup: true, loading: false,
         registry: { url: 'https://registry.example', source: 'default' },
@@ -1384,7 +1386,7 @@ test('package browser searches the MCP registry in place and returns from detail
     Object.assign(page.state, {
       mode: 'gallery', gallery: true, browserSearch: '',
       scopes: [{ kind: 'workspace', label: 'project', path: '/project' }], scopeKey: 'workspace:/project',
-      mcpConfig: { project: { label: 'project', manifest: true, servers: [] }, global: { label: 'Global (user)', manifest: false, servers: [] } }
+      mcpConfig: { project: { label: 'project', manifest: true, servers: [] }, global: { label: 'User', manifest: false, servers: [] } }
     });
     page.update();
     page.dom.window.dispatchEvent(new page.dom.window.MessageEvent('message', { data: { type: 'showSection', section: 'mcp' } }));
@@ -1485,7 +1487,7 @@ test('MCP search preserves its scope across global and stale project actions', (
         { kind: 'workspace', label: 'other', path: '/other' }
       ],
       scopeKey: 'workspace:/project',
-      mcpConfig: { project: { label: 'project', manifest: true, servers: [] }, global: { label: 'Global (user)', manifest: false, servers: [] } },
+      mcpConfig: { project: { label: 'project', manifest: true, servers: [] }, global: { label: 'User', manifest: false, servers: [] } },
       mcpSearch: {
         scope: 'global', query: 'issues', results: [{ name: 'io.example/issues', remotes: [], packages: [] }],
         more: true, loading: false
@@ -1537,7 +1539,7 @@ test('MCP registry results mark only known declarations in the matching project 
       scopeKey: 'workspace:/project',
       mcpConfig: {
         project: { label: 'project', manifest: true, servers: [row('server', 'selfDefined'), row('dependency', 'dependency'), row('stale', 'stale')] },
-        global: { label: 'Global (user)', manifest: true, servers: [row('server', 'customRegistry'), row('global', 'registry')] }
+        global: { label: 'User', manifest: true, servers: [row('server', 'customRegistry'), row('global', 'registry')] }
       },
       mcpSearch: {
         scope: 'project', projectKey: 'workspace:/project', query: '',
@@ -1548,13 +1550,13 @@ test('MCP registry results mark only known declarations in the matching project 
     page.update();
     page.dom.window.dispatchEvent(new page.dom.window.MessageEvent('message', { data: { type: 'showSection', section: 'mcp' } }));
     const tags = (name: string) => [...page.document.getElementById(`mcp-result-${name}`)!.closest('li')!.querySelectorAll('.badge')].map(tag => tag.textContent);
-    assert.deepEqual(tags('server'), ['Declared: Project', 'Declared: Global']);
-    assert.deepEqual(tags('global'), ['Declared: Global']);
+    assert.deepEqual(tags('server'), ['Declared: Project', 'Declared: User']);
+    assert.deepEqual(tags('global'), ['Declared: User']);
     assert.deepEqual(tags('dependency'), []);
     assert.deepEqual(tags('stale'), []);
     page.state.scopeKey = 'workspace:/other';
     page.update();
-    assert.deepEqual(tags('server'), ['Declared: Global'], 'A changed project must not be attributed to the old search');
+    assert.deepEqual(tags('server'), ['Declared: User'], 'A changed project must not be attributed to the old search');
     page.state.mcpConfig!.global.error = 'Could not read manifest';
     page.update();
     assert.deepEqual(tags('global'), [], 'Do not claim declarations from an unreadable manifest');
@@ -1566,7 +1568,7 @@ test('MCP search filters only loaded results and retains filters across paginati
   try {
     Object.assign(page.state, {
       mode: 'gallery', gallery: true, browserSearch: '',
-      mcpConfig: { project: { label: 'project', manifest: true, servers: [] }, global: { label: 'Global (user)', manifest: false, servers: [] } },
+      mcpConfig: { project: { label: 'project', manifest: true, servers: [] }, global: { label: 'User', manifest: false, servers: [] } },
       mcpSearch: {
         scope: 'project', projectKey: 'workspace:/project', query: 'servers', more: true, loading: false,
         results: [
@@ -1625,16 +1627,16 @@ test('management pages expose workspace selection without changing header add de
     page.state.scopes = [
       { kind: 'workspace', label: 'project', path: '/project' },
       { kind: 'workspace', label: 'project', path: '/other' },
-      { kind: 'global', label: 'Global (user)', path: '/user/.apm' }
+      { kind: 'global', label: 'User', path: '/user/.apm' }
     ];
-    page.state.scopeKey = 'global:/user/.apm'; page.state.browserSearch = '@scope:global';
+    page.state.scopeKey = 'global:/user/.apm'; page.state.browserSearch = '@scope:user';
     page.state.marketplaceConfig = { user: [], project: { label: 'project', manifest: true, entries: [] } };
-    page.state.mcpConfig = { global: { label: 'Global (user)', manifest: false, servers: [] }, project: { label: 'project', manifest: true, servers: [] } };
+    page.state.mcpConfig = { global: { label: 'User', manifest: false, servers: [] }, project: { label: 'project', manifest: true, servers: [] } };
     page.update();
     for (const section of ['marketplaces', 'mcp'] as const) {
       page.dom.window.dispatchEvent(new page.dom.window.MessageEvent('message', { data: { type: 'showSection', section } }));
       const select = page.document.querySelector<HTMLSelectElement>('#gallery-workspace')!;
-      assert.ok(select.closest('label')?.textContent?.includes('Workspace folder'));
+      assert.ok(select.closest('label')?.textContent?.includes('Project folder'));
       assert.equal(select.value, 'workspace:/project');
       assert.deepEqual([...select.options].map(option => option.textContent), ['project (/project)', 'project (/other)']);
       select.value = 'workspace:/other';
@@ -1654,8 +1656,8 @@ test('package browser groups cards by marketplace, filters in place and opens de
   const page = browser();
   try {
     page.state.installed.push({ id: 'direct::tool', name: 'tool', marketplace: '', version: '3.0.0', installed: true, description: 'Direct install',
-      scope: { kind: 'global', path: '/home/.apm', label: 'Global (user)' } });
-    page.state.scopes.push({ kind: 'global', path: '/home/.apm', label: 'Global (user)' });
+      scope: { kind: 'global', path: '/home/.apm', label: 'User' } });
+    page.state.scopes.push({ kind: 'global', path: '/home/.apm', label: 'User' });
     Object.assign(page.state, { mode: 'gallery', gallery: true, browserSearch: '' });
     page.update();
     const root = page.document.querySelector<HTMLElement>('#app')!;
@@ -1687,7 +1689,7 @@ test('package browser groups cards by marketplace, filters in place and opens de
     galleryInstall!.click();
     assert.equal(JSON.stringify(page.messages.at(-1)), '{"type":"install"}');
     const headings = (selector: string) => [...page.document.querySelectorAll(`${selector} > span:first-child`)].map(node => node.textContent);
-    assert.deepEqual(headings('h2.gallery-group-heading'), ['Project packages', 'Global packages']);
+    assert.deepEqual(headings('h2.gallery-group-heading'), ['Project packages', 'User packages']);
     assert.deepEqual(headings('#gallery-scope-group-project ~ .gallery-subgroup h3'), ['one']);
     assert.deepEqual(headings('#gallery-scope-group-global ~ .gallery-subgroup h3'), ['Other sources']);
     assert.match(page.document.querySelector('#gallery-scope-group-global ~ .gallery-subgroup .package-card')!.textContent!, /tool.*3\.0\.0.*Direct install/);
@@ -1695,14 +1697,14 @@ test('package browser groups cards by marketplace, filters in place and opens de
     assert.equal(JSON.stringify(page.messages.at(-1)), '{"type":"install","scopeKey":"workspace:/project"}');
     page.document.querySelector<HTMLButtonElement>('#gallery-install-global')!.click();
     assert.equal(JSON.stringify(page.messages.at(-1)), '{"type":"install","scopeKey":"global:/home/.apm"}');
-    page.state.browserSearch = '@scope:global'; page.update();
-    assert.deepEqual(headings('h2.gallery-group-heading'), ['Project packages', 'Global packages'], 'The gallery ignores the sidebar scope filter');
+    page.state.browserSearch = '@scope:user'; page.update();
+    assert.deepEqual(headings('h2.gallery-group-heading'), ['Project packages', 'User packages'], 'The gallery ignores the sidebar scope filter');
     assert.equal(page.document.querySelector<HTMLInputElement>('#search')!.value, '');
     page.state.browserSearch = ''; page.state.loading = ['installed', 'updates']; page.update();
     assert.ok(page.document.querySelector('#gallery-scope-group-global ~ .gallery-subgroup .package-card'), 'Cached cards stay visible while refreshing');
     page.state.loading = undefined; page.update();
     page.document.querySelector<HTMLButtonElement>('#gallery-nav-updates')!.click();
-    assert.deepEqual(headings('h2.gallery-group-heading'), ['Project updates', 'Global updates']);
+    assert.deepEqual(headings('h2.gallery-group-heading'), ['Project updates', 'User updates']);
     const globalUpdates = () => page.document.querySelector('#gallery-scope-group-global')!.parentElement!.textContent!;
     assert.match(globalUpdates(), /All installed packages are up to date/);
     const globalItem = page.state.installed.find(item => item.scope?.kind === 'global')!;
@@ -1710,13 +1712,13 @@ test('package browser groups cards by marketplace, filters in place and opens de
     assert.match(globalUpdates(), /some packages could not be checked/, 'A failed check is not reported as up to date');
     globalItem.updateStatus = undefined; page.state.errors = ['Updates: project: offline']; page.update();
     assert.match(globalUpdates(), /All installed packages are up to date/, 'Another scope\'s update error does not affect this group');
-    page.state.errors = ['Updates: Global (user): offline']; page.update();
+    page.state.errors = ['Updates: User: offline']; page.update();
     assert.match(globalUpdates(), /Could not check for updates/);
     globalItem.updateStatus = 'current';
     const projectItem = page.state.installed.find(item => item.scope?.kind === 'workspace') ?? page.state.installed[0];
     projectItem.updateStatus = 'current';
     page.state.errors = ['Updates: project: offline']; page.update();
-    assert.deepEqual(headings('h2.gallery-group-heading'), ['Project updates', 'Global updates'], 'All-current results keep both scope groups');
+    assert.deepEqual(headings('h2.gallery-group-heading'), ['Project updates', 'User updates'], 'All-current results keep both scope groups');
     assert.match(page.document.querySelector('#gallery-scope-group-project')!.parentElement!.textContent!, /Could not check for updates/);
     assert.match(globalUpdates(), /All installed packages are up to date/);
     page.state.errors = [];
@@ -1768,7 +1770,7 @@ test('package browser groups cards by marketplace, filters in place and opens de
 test('gallery filter panel and ordering combine with text and stay synchronized with shared search', () => {
   const page = browser();
   try {
-    const workspace = page.state.scopes[0], global = { kind: 'global' as const, path: '/home/.apm', label: 'Global (user)' };
+    const workspace = page.state.scopes[0], global = { kind: 'global' as const, path: '/home/.apm', label: 'User' };
     const item = page.state.installed[0];
     const installed = [
       { ...item, id: 'one::alpha', name: 'alpha', scope: workspace, direct: true, description: 'shared helper' },
@@ -1801,7 +1803,7 @@ test('gallery filter panel and ordering combine with text and stay synchronized 
     page.document.querySelector<HTMLButtonElement>('#dependency-view-list')!.click();
     assert.equal(page.document.querySelectorAll('#gallery-sort input:disabled').length, 0);
 
-    page.state.browserSearch = 'helper @scope:global @sort:marketplace';
+    page.state.browserSearch = 'helper @scope:user @sort:marketplace';
     page.update();
     assert.equal(page.document.querySelector<HTMLInputElement>('#search')!.value, 'helper @sort:marketplace');
     assert.equal(page.document.querySelector<HTMLInputElement>('#gallery-marketplace input:checked')!.value, '');
@@ -1829,7 +1831,7 @@ test('gallery filter panel keeps workspace selection without a scope filter', ()
   const page = browser();
   try {
     const other = { kind: 'workspace' as const, path: '/other', label: 'Other project' };
-    Object.assign(page.state, { mode: 'gallery', gallery: true, browserSearch: '@scope:workspace' });
+    Object.assign(page.state, { mode: 'gallery', gallery: true, browserSearch: '@scope:project' });
     page.state.scopes.push(other);
     page.update();
     const select = page.document.querySelector<HTMLSelectElement>('#gallery-workspace')!;
@@ -1840,7 +1842,7 @@ test('gallery filter panel keeps workspace selection without a scope filter', ()
     assert.equal(page.document.querySelector<HTMLSelectElement>('#gallery-workspace')!.value, 'workspace:/other');
     assert.equal(page.document.querySelector('#gallery-scope'), null);
 
-    Object.assign(page.state, { scopes: [{ kind: 'global', path: '/home/.apm', label: 'Global (user)' }], scopeKey: 'global:/home/.apm', browserSearch: '' });
+    Object.assign(page.state, { scopes: [{ kind: 'global', path: '/home/.apm', label: 'User' }], scopeKey: 'global:/home/.apm', browserSearch: '' });
     page.update();
     assert.equal(page.document.querySelector('#gallery-workspace'), null);
     assert.equal(page.document.querySelector('#gallery-scope'), null);
@@ -1852,7 +1854,7 @@ test('gallery filter panel keeps workspace selection without a scope filter', ()
 test('package browser dependencies page lists parents and loads an accessible tree only on request', () => {
   const page = browser();
   try {
-    const workspace = page.state.scopes[0], global = { kind: 'global' as const, path: '/home/.apm', label: 'Global (user)' };
+    const workspace = page.state.scopes[0], global = { kind: 'global' as const, path: '/home/.apm', label: 'User' };
     const parent = { id: 'one::parent', name: 'parent', marketplace: 'one', version: '1.0.0', installed: true, direct: true, scope: workspace,
       metadata: { lockIdentity: 'team/parent' } };
     const child = { id: 'two::child', name: 'child', marketplace: 'two', version: '2.0.0', installed: true, direct: false, scope: workspace,
@@ -1870,7 +1872,7 @@ test('package browser dependencies page lists parents and loads an accessible tr
     assert.equal(page.document.querySelector('#dependency-view-tree')!.getAttribute('aria-pressed'), 'true');
     assert.equal(page.document.querySelector('[role="tree"]'), null);
     assert.ok(!messages().some(message => message.includes('dependencyTree')), 'Choosing the tree view does not run APM');
-    assert.deepEqual([...page.document.querySelectorAll<HTMLOptionElement>('#dependency-tree-scope option')].map(option => option.textContent), ['Workspace', 'Global']);
+    assert.deepEqual([...page.document.querySelectorAll<HTMLOptionElement>('#dependency-tree-scope option')].map(option => option.textContent), ['Project', 'User']);
     page.document.querySelector<HTMLButtonElement>('#dependency-tree-load')!.click();
     assert.equal(messages().at(-1), '{"type":"dependencyTree","scopeKey":"workspace:/project"}');
 
@@ -1923,7 +1925,7 @@ test('package browser dependencies page lists parents and loads an accessible tr
       'Transitive dependency required by parent, team/missing — update its parent to change the pin.');
     page.document.querySelector<HTMLButtonElement>('.dependency-relation .link-button')!.click();
     assert.equal(messages().at(-1), '{"type":"details","id":"one::parent","scopeKey":"workspace:/project"}');
-    [...page.document.querySelectorAll('button')].find(button => button.textContent === 'View workspace dependencies')!.click();
+    [...page.document.querySelectorAll('button')].find(button => button.textContent === 'View project dependencies')!.click();
     assert.equal(messages().at(-1), '{"type":"back"}', 'The window shows dependencies on its own page');
 
     Object.assign(page.state, { mode: 'browser', gallery: false, item: undefined, browserSearch: '@dependencies' }); page.update();

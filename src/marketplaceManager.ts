@@ -149,7 +149,7 @@ export class MarketplaceManager {
 
   private async destination(project: Scope | undefined): Promise<MarketplaceScope | undefined> {
     const choice = await vscode.window.showQuickPick([
-      { label: 'User', description: 'APM marketplace registry', detail: 'Available in every project on this machine.', scope: 'user' as const },
+      { label: 'User', description: 'APM marketplace registry', detail: 'Available to you in every project on this host.', scope: 'user' as const },
       ...(project ? [{ label: 'Project', description: `${project.label}/apm.yml`, detail: 'Shared with everyone who uses this project; takes precedence over a user marketplace with the same name.', scope: 'project' as const }] : [])
     ], { title: 'Add marketplace', placeHolder: 'Where should this marketplace be configured?' });
     return choice?.scope;

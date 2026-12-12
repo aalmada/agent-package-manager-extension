@@ -82,7 +82,7 @@ Account bindings are kept per extension host. SecretStorage is managed by VS Cod
 
 ## CLI authentication compatibility
 
-Separate marketplace registrations and refreshes can use different credentials, even for two repositories in the same organization. Workspace operations use project marketplace declarations in preference to same-named user registrations; global operations use user registrations. Remote contents, descriptions, and READMEs use the actual plugin repository's credentials.
+Separate marketplace registrations and refreshes can use different credentials, even for two repositories in the same organization. Project operations use project marketplace declarations in preference to same-named user registrations; user operations use user registrations. Remote contents, descriptions, and READMEs use the actual plugin repository's credentials.
 
 APM does not provide enforceable per-repository credential routing for extension-managed tokens across its whole resolver. For operations involving sources outside GitHub.com, the extension uses APM's own authentication instead. For GitHub.com-only operations, it blocks conflicting managed credentials before starting the CLI, rather than retrying an install or update with another account after files may have changed.
 

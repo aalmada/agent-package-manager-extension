@@ -9,7 +9,7 @@ APM declares MCP servers in the `dependencies.mcp` list of an `apm.yml` and conf
 | Group | Declared in | Applies to |
 | --- | --- | --- |
 | **Project MCP servers** | The root `apm.yml` of the selected workspace folder | Everyone who uses the project |
-| **Global MCP servers** | Your user manifest, `~/.apm/apm.yml` | Your agents in every project |
+| **User MCP servers** | Your user manifest, `~/.apm/apm.yml` | Your agents in every project |
 
 Open the **MCP servers** section from any of these places:
 
@@ -19,9 +19,9 @@ Open the **MCP servers** section from any of these places:
 | Command Palette | Run **APM: Manage MCP Servers**. |
 | More APM Actions | Choose **Manage MCP Servers**. |
 
-The project group uses the selected workspace folder, or the first workspace folder while the global scope is selected. In a multi-root workspace, use **Workspace folder** on this page to switch projects; changing folders refreshes package and marketplace data and may use the network. The MCP lists themselves read only local `apm.yml` and `apm.lock.yaml` files and do not query the MCP registry. Changes require a trusted workspace.
+The project group uses the selected workspace folder, or the first workspace folder while the user scope is selected. In a multi-root workspace, use **Project folder** on this page to switch projects; changing folders refreshes package and marketplace data and may use the network. The MCP lists themselves read only local `apm.yml` and `apm.lock.yaml` files and do not query the MCP registry. Changes require a trusted workspace.
 
-![Project and global MCP servers with compact action buttons](images/mcp-servers.png)
+![Project and user MCP servers with compact action buttons](images/mcp-servers.png)
 
 Each row shows the server name and badges:
 
@@ -47,7 +47,7 @@ Below the name, a row can show the command or URL, the agents it is configured f
 | Command Palette | Run **APM: Add MCP Server**. |
 | More APM Actions | Choose **Add MCP Server**. |
 
-1. Choose a destination when you did not use a group's **+** button: the selected project, another initialized workspace folder, or **Global (user)**. The view's scope filter does not affect this choice.
+1. Choose a destination when you did not use a group's **+** button: the selected project, another initialized workspace folder, or **User**. The view's scope filter does not affect this choice.
 2. Choose the kind of server and enter its details:
 
    | Kind | Details | APM command |
@@ -58,7 +58,7 @@ Below the name, a row can show the command or URL, the agents it is configured f
 
 3. Review the command in the notification and choose **Add**.
 
-Leave the registry version empty to use APM's latest version. Global servers add `--global`. The result opens in a read-only document. Only add servers you trust: a local command runs on your computer whenever an agent starts it. Do not put secrets in commands or URLs; APM saves them in `apm.yml`. To limit accidental exposure, the confirmation, APM Output, and server rows show local commands with option values masked (for example `--port [redacted]`), except after flags such as `-y` that take no value.
+Leave the registry version empty to use APM's latest version. User servers add `--global`. The result opens in a read-only document. Only add servers you trust: a local command runs on your computer whenever an agent starts it. Do not put secrets in commands or URLs; APM saves them in `apm.yml`. To limit accidental exposure, the confirmation, APM Output, and server rows show local commands with option values masked (for example `--port [redacted]`), except after flags such as `-y` that take no value.
 
 If an MCP server needs a value such as an API key, your editor asks for it in a hidden input box. Values already set as environment variables are used without asking. See [MCP server values](managing-packages.md#mcp-server-values).
 
@@ -111,9 +111,9 @@ Choose **Search MCP registry** (the magnifier) in the **MCP servers** section to
 | **Open APM report** | Runs `apm mcp search`, or `apm mcp list` for an empty query, and opens its report in a read-only document whose title names the query and registry. Nonzero output is preserved with a warning notification. |
 | **Registry settings** | Opens [`apm.config.mcpRegistryUrl`](#use-a-private-registry). |
 
-Search uses the registry APM resolves for the selected workspace folder, or for the global scope when no folder is open: `MCP_REGISTRY_URL`, then `apm.config.mcpRegistryUrl`, then the public registry. It respects `PROXY_REGISTRY_ONLY`, sends anonymous `/v0.1/servers` requests without credentials, and reuses identical pages for five minutes. The page names the registry and when results were retrieved. Choose **Back to MCP servers** or another section to leave it.
+Search uses the registry APM resolves for the selected workspace folder, or for the user scope when no folder is open: `MCP_REGISTRY_URL`, then `apm.config.mcpRegistryUrl`, then the public registry. It respects `PROXY_REGISTRY_ONLY`, sends anonymous `/v0.1/servers` requests without credentials, and reuses identical pages for five minutes. The page names the registry and when results were retrieved. Choose **Back to MCP servers** or another section to leave it.
 
-Results also mark names declared in the selected project's or global manifest. A declaration can use a different registry or be self-defined; the label does not mean that server is installed.
+Results also mark names declared in the selected project's or user manifest. A declaration can use a different registry or be self-defined; the label does not mean that server is installed.
 
 The result count is the number loaded so far, not a registry-wide total. If the 500-result limit stops pagination, refine the search to find other servers.
 

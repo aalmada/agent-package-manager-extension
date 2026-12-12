@@ -59,7 +59,7 @@ const theme = `:root {
 
 const workspace: Scope = { kind: 'workspace', label: 'contoso-web', path: '/projects/contoso-web' };
 const secondWorkspace: Scope = { kind: 'workspace', label: 'contoso-api', path: '/projects/contoso-api' };
-const global: Scope = { kind: 'global', label: 'Global (user)', path: '/home/user/.apm' };
+const global: Scope = { kind: 'global', label: 'User', path: '/home/user/.apm' };
 const marketplaces = [
   { name: 'contoso-agents', source: 'contoso/agent-plugins' },
   { name: 'team-skills', source: 'contoso/team-skills' }
@@ -189,13 +189,13 @@ const shots: Shot[] = [
         { name: 'fetch', origin: 'selfDefined', transport: 'stdio', detail: 'npx -y @modelcontextprotocol/server-fetch', configured: true, targets: ['copilot'] },
         { name: 'docs-search', origin: 'dependency', transport: 'http', detail: 'https://mcp.contoso.example/docs', configured: true, targets: ['copilot'], requiredBy: ['contoso/agent-plugins'] }
       ] },
-      global: { label: 'Global (user)', manifest: true, servers: [
+      global: { label: 'User', manifest: true, servers: [
         { name: 'notes', origin: 'selfDefined', transport: 'stdio', detail: 'uvx notes-mcp', settings: ['NOTES_DIR'], configured: true, targets: ['claude'] }
       ] }
     } }) },
   { file: 'package-browser-dependency-tree.png', width: 1100, height: 560, saved: { gallerySection: 'dependencies', dependencyView: 'tree' },
     state: browserState({ mode: 'gallery', gallery: true, browserSearch: '', dependencyTrees: { [`workspace:${workspace.path}`]: { root: workspaceTree } } }) },
-  { file: 'search-filters.png', width: 340, height: 360, state: browserState(), search: '@installed @scope:workspace' },
+  { file: 'search-filters.png', width: 340, height: 360, state: browserState(), search: '@installed @scope:project' },
   { file: 'dependencies.png', width: 340, height: 480, state: browserState(), search: '@dependencies' },
   { file: 'initialize-project.png', width: 340, height: 300, search: '@installed',
     state: browserState({ projectPresent: false, installed: installed.filter(item => item.scope === global), catalog: withInstallations(catalogEntries, installed.filter(item => item.scope === global)) }) },

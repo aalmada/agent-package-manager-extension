@@ -6,9 +6,9 @@ Inspect what APM installed and why, trace deployed files back to their packages,
 
 Dependency actions use the view's current scope:
 
-- By default, this is the first workspace folder, or **Global (user)** when no folder is open.
-- In a multi-root workspace, choose **Scope** > **Workspace** in the filter menu, or **Workspace folder** in the package browser window's left filter panel, to pick another folder.
-- **View global dependencies** on a global package's page switches to the global scope; **View workspace dependencies** switches to that package's workspace folder.
+- By default, this is the first workspace folder, or **User** when no folder is open.
+- In a multi-root workspace, choose **Scope** > **Project** in the filter menu, or **Project folder** in the package browser window's left filter panel, to pick another folder.
+- **View user dependencies** on a user package's page switches to the user scope; **View project dependencies** switches to that package's project folder.
 
 ## Browse dependencies
 
@@ -20,7 +20,7 @@ Dependency mode groups installed packages by how they were installed.
 | --- | --- |
 | APM view | Choose **Dependencies** in the filter (funnel) menu, or type `@dependencies` in the search box. |
 | [Package browser window](package-browser.md#package-browser-window) | Select **Dependencies** on the left. |
-| Package page | Choose **View workspace dependencies** or **View global dependencies**. In the package browser window, this opens the **Dependencies** page. |
+| Package page | Choose **View project dependencies** or **View user dependencies**. In the package browser window, this opens the **Dependencies** page. |
 
 **Installed** then shows **Direct dependencies**, **Transitive dependencies**, and, when APM cannot classify an entry, **Unclassified dependencies**. Search, marketplace filters, sorting, scope filters, and package navigation keep working. Choose **Back to packages** to leave dependency mode. In the package browser window, the **Dependencies** page shows the same groups under **List**; select another page on the left to leave it.
 
@@ -43,13 +43,13 @@ When a parent cannot be matched to an installed package, its lockfile key is sho
 | Command Palette | Run **APM: View Dependency Tree**. |
 | More APM Actions | Choose **View Dependency Tree**. |
 
-The extension runs `apm deps tree` (with `--global` for the global scope) only when you choose one of these actions; it never runs the tree report automatically. The package browser window shows the tree in place; the other actions open it in a read-only document.
+The extension runs `apm deps tree` (with `--global` for the user scope) only when you choose one of these actions; it never runs the tree report automatically. The package browser window shows the tree in place; the other actions open it in a read-only document.
 
 ### Tree in the package browser window
 
-![The Dependencies page of the package browser window showing the workspace dependency tree with code-review requiring markdown-lint](images/package-browser-dependency-tree.png)
+![The Dependencies page of the package browser window showing the project dependency tree with code-review requiring markdown-lint](images/package-browser-dependency-tree.png)
 
-- Choose **Workspace** or **Global** to pick the scope.
+- Choose **Project** or **User** to pick the scope.
 - Each package shows its name, version, and, when it differs from the name, APM's dependency key. Rows such as **2 skills** summarize a package's contents. **Circular** marks a dependency cycle, and **Not placed: run apm install** marks a dependency APM could not place in the tree.
 - Search text and **Marketplace** in the left filter panel keep matching packages and the packages that lead to them. **Order by** is disabled for trees to preserve APM's dependency order.
 - Select an installed package, or press `Enter` or `Space`, to open its details in the window; **Back to packages** returns to the tree. Use `Up` and `Down` to move, `Right` and `Left` to expand, collapse, or move between parent and child, and `Home` and `End` to jump to the first or last row.
@@ -87,7 +87,7 @@ Run **APM: Dependency Reports** from the Command Palette or **More APM Actions**
 | Report | What it does |
 | --- | --- |
 | **Check outdated dependencies (network)** | Runs `apm outdated` for the current scope. It uses the network and does not change cached update results in the view. |
-| **View SBOM in editor** | Generates a CycloneDX JSON or SPDX JSON SBOM from the workspace or global lockfile and opens it in a read-only document. |
+| **View SBOM in editor** | Generates a CycloneDX JSON or SPDX JSON SBOM from the project or user lockfile and opens it in a read-only document. |
 | **Save SBOM to file...** | Generates the same SBOM and saves it to a location you pick. The extension asks for confirmation (**Write SBOM**) before writing, then offers **Open SBOM**. |
 
 Reports that exit with a nonzero code still open, together with a warning notification, so you can review the findings.

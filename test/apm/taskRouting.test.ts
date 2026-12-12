@@ -131,7 +131,7 @@ function harness(options: { failStart?: boolean; finishDuringStart?: boolean; fi
       commands.push(id);
       if (id === 'setContext' && key) contexts.set(key, value);
     } },
-    Task, ProcessExecution, TaskScope: { Workspace: 1, Global: 2 }, ViewColumn: { Active: 1 },
+    Task, ProcessExecution, TaskScope: { Project: 1, User: 2 }, ViewColumn: { Active: 1 },
     TaskRevealKind: { Always: 1 }, TaskPanelKind: { Dedicated: 2 }, ProgressLocation: { Notification: 1 },
     QuickPickItemKind: { Separator: -1 },
     Uri: {
@@ -223,7 +223,7 @@ function harness(options: { failStart?: boolean; finishDuringStart?: boolean; fi
     state: { scopeKey: `workspace:${root}`, installed: [], catalog: [], marketplaces: options.marketplaces ?? [], scopes: [
       { kind: 'workspace', label: 'project', path: root },
       { kind: 'workspace', label: 'other', path: '/other' },
-      { kind: 'global', label: 'Global (user)', path: '/home/test/.apm' }
+      { kind: 'global', label: 'User', path: '/home/test/.apm' }
     ] },
     nativeOperations: new Set(), results: new Map(), search: '', refreshNotices: new Set(), readmeNotices: new Set(),
     catalogSnapshots: new Map(), marketplaceRecovery: new Map(), updateSnapshots: new Map(), probeSnapshots: new Map(), walkthroughContext: new Map(),
@@ -930,7 +930,7 @@ test('refresh publishes cached catalogs, individual marketplaces, installations 
     const recovery: Map<string, { marketplace: Marketplace; scope: string }> = Reflect.get(host.extension, 'marketplaceRecovery');
     assert.equal(recovery.get('two: network unavailable')?.marketplace.name, 'two');
     assert.equal(recovery.get('two: network unavailable')?.scope, 'user');
-    assert.ok(host.extension.state.errors.some(error => error.startsWith('Updates: Global')));
+    assert.ok(host.extension.state.errors.some(error => error.startsWith('Updates: User')));
     assert.equal(host.extension.state.loading, undefined);
     assert.equal(host.extension.state.busy, false);
     for (const snapshot of published) {
@@ -1714,7 +1714,7 @@ test('policy explanations and read-only trust reports bypass the contract mutati
   assert.equal(explanation.confirmations.length, 0);
   assert.match(explanation.previews[0].content, /Effective decision: denied/);
 
-  const globalScope: Scope = { kind: 'global', label: 'Global (user)', path: '/home/test/.apm' };
+  const globalScope: Scope = { kind: 'global', label: 'User', path: '/home/test/.apm' };
   const globalExplanation = harness({
     scope: globalScope, installed: [{ ...packageItem, scope: globalScope }], picks: [0],
     output: () => ({ stdout: 'Global decision: allowed', stderr: '', exitCode: 0 })
@@ -1727,7 +1727,7 @@ test('policy explanations and read-only trust reports bypass the contract mutati
   assert.deepEqual(Array.from(globalExplanation.capabilityChecks[0].flags), ['--global']);
 
   const unsupported = harness({ scope: globalScope, installed: [{ ...packageItem, scope: globalScope }], picks: [0], supported: false });
-  await assert.rejects(unsupported.extension.workflow('policy'), /cannot explain global package policy/);
+  await assert.rejects(unsupported.extension.workflow('policy'), /cannot explain user package policy/);
   assert.equal(unsupported.argv.length, 0);
 
   const report = harness({
@@ -1749,7 +1749,7 @@ test('policy explanations and read-only trust reports bypass the contract mutati
 });
 
 test('executable trust changes preserve package scope and confirm the personal destination', async () => {
-  const globalScope: Scope = { kind: 'global', label: 'Global (user)', path: '/home/test/.apm' };
+  const globalScope: Scope = { kind: 'global', label: 'User', path: '/home/test/.apm' };
   const packageItem: PackageItem = {
     id: 'owner/repo', name: 'repo', marketplace: '', version: 'v1', source: 'owner/repo', installed: true, scope: globalScope
   };
@@ -1768,7 +1768,7 @@ test('executable trust changes preserve package scope and confirm the personal d
 });
 
 test('executable trust reports preserve global scope without a workspace', async () => {
-  const global: Scope = { kind: 'global', label: 'Global (user)', path: '/home/test/.apm' };
+  const global: Scope = { kind: 'global', label: 'User', path: '/home/test/.apm' };
   for (const [index, args] of [
     [0, ['policy', 'status', '--json', '--global']],
     [1, ['approve', '--pending', '--global']],
@@ -1782,14 +1782,14 @@ test('executable trust reports preserve global scope without a workspace', async
     await host.extension.reviewExecutableTrust();
     assert.deepEqual(Array.from(host.argv[0]), [...args]);
     assert.equal(host.executionScopes[0]?.kind, 'global');
-    assert.match(host.previews[0].title, /Global \(user\)/);
+    assert.match(host.previews[0].title, /User/);
     assert.ok(host.capabilityChecks[0].flags.includes('--global'));
     assert.equal(host.confirmations.length, 0);
   }
 
   const unsupported = harness({ scope: global, picks: [1], supported: false });
   unsupported.extension.state.scopes = [global];
-  await assert.rejects(unsupported.extension.reviewExecutableTrust(), /cannot report global executable trust/);
+  await assert.rejects(unsupported.extension.reviewExecutableTrust(), /cannot report user executable trust/);
   assert.equal(unsupported.argv.length, 0);
 });
 
@@ -1826,7 +1826,7 @@ test('marketplace health offers explicit offline checks and preserves failing re
 });
 
 test('marketplace health offers registered reports without a workspace and selects projects only for authoring checks', async () => {
-  const global: Scope = { kind: 'global', label: 'Global (user)', path: '/home/test/.apm' };
+  const global: Scope = { kind: 'global', label: 'User', path: '/home/test/.apm' };
   const noWorkspace = harness({
     scope: global, picks: [0, 0], registeredMarketplaces: [{ name: 'central', source: '/catalog' }],
     output: () => ({ stdout: 'Valid marketplace.', stderr: '', exitCode: 0 })
@@ -2060,7 +2060,7 @@ test('MCP commands delegate to the manager and run mutations serialized with pro
   await host.extension.handle({ type: 'mcp', action: 'remove', scope: 'global', name: 'fetch' }, { mode: 'gallery', gallery: true, extra: {} });
   assert.deepEqual(runs, [['add'], ['remove', 'global', 'fetch', undefined]]);
 
-  const global: Scope = { kind: 'global', label: 'Global (user)', path: '/home/test/.apm' };
+  const global: Scope = { kind: 'global', label: 'User', path: '/home/test/.apm' };
   const execute: (scope: Scope, title: string, args: string[]) => Promise<{ exitCode: number }> = Reflect.get(host.extension, 'executeMutation').bind(host.extension);
   const result = await execute(global, 'Adding MCP server fetch', ['install', '--mcp', 'fetch', '--global']);
   assert.equal(result.exitCode, 0);
@@ -2559,12 +2559,12 @@ test('dependency restore selects and captures an initialized destination and rep
     await mkdir(global);
     await Promise.all([writeFile(join(root, 'apm.yml'), 'name: project\n'), writeFile(join(global, 'apm.yml'), 'name: user\n')]);
     const project: Scope = { kind: 'workspace', label: 'project', path: root };
-    const user: Scope = { kind: 'global', label: 'Global (user)', path: global };
+    const user: Scope = { kind: 'global', label: 'User', path: global };
     const normal = harness({ root, picks: [0], output: () => ({ stdout: 'Restored', stderr: '', exitCode: 0 }) });
     normal.extension.state.scopes = [project, user];
     normal.extension.state.scopeKey = `global:${global}`;
     await normal.extension.restoreDependencies(false);
-    assert.deepEqual(normal.choices[0].labels, ['Workspace: project', 'Global (user)']);
+    assert.deepEqual(normal.choices[0].labels, ['Project: project', 'User']);
     assert.deepEqual(Array.from(normal.argv[0]), ['install', '--no-frozen']);
     assert.deepEqual(JSON.parse(JSON.stringify(normal.capabilityChecks[0])), { command: ['install'], flags: ['--no-frozen'] });
     assert.equal(normal.executionScopes[0]?.path, root);
@@ -2704,7 +2704,7 @@ test('lifecycle trust changes and forced initialization use confirmed APM mutati
 test('dependency reports check outdated packages and export SBOMs in both formats and scopes', async () => {
   const outdated = harness({
     picks: [0],
-    scope: { kind: 'global', label: 'Global (user)', path: '/home/test/.apm' },
+    scope: { kind: 'global', label: 'User', path: '/home/test/.apm' },
     output: () => ({ stdout: 'repo  v1  v2  git', stderr: '', exitCode: 0 })
   });
   await outdated.extension.dependencyReports();
@@ -2725,14 +2725,14 @@ test('dependency reports check outdated packages and export SBOMs in both format
   const saved = harness({
     picks: [2, 1],
     savePath: '/home/test/.apm/reports/apm-sbom.spdx.json',
-    scope: { kind: 'global', label: 'Global (user)', path: '/home/test/.apm' },
+    scope: { kind: 'global', label: 'User', path: '/home/test/.apm' },
     output: () => ({ stdout: 'Wrote SPDX SBOM.', stderr: '', exitCode: 0 })
   });
   await saved.extension.dependencyReports();
   assert.deepEqual(Array.from(saved.argv[0]), [
     'lock', 'export', '--global', '--format', 'spdx', '--output', '/home/test/.apm/reports/apm-sbom.spdx.json'
   ]);
-  assert.match(saved.confirmations[0], /Write the spdx SBOM from Global \(user\) to/);
+  assert.match(saved.confirmations[0], /Write the spdx SBOM from User to/);
   assert.match(saved.previews[0].content, /Wrote SPDX SBOM/);
   assert.equal(saved.counts().refreshes, 0, 'SBOM export does not trigger an unrelated package refresh');
 
@@ -2806,7 +2806,7 @@ test('explicit outdated reports serialize with marketplace updates without chang
 });
 
 test('dependency tree and why reports stay in the selected package scope', async () => {
-  const global: Scope = { kind: 'global', label: 'Global (user)', path: '/home/test/.apm' };
+  const global: Scope = { kind: 'global', label: 'User', path: '/home/test/.apm' };
   const host = harness({
     scope: global,
     output: args => args[1] === 'tree'
@@ -2945,7 +2945,7 @@ test('walkthrough context keys follow detected CLI, project, and installed state
 });
 
 test('More APM actions hides project-only workflows without hiding global reports', async () => {
-  const global: Scope = { kind: 'global', label: 'Global (user)', path: '/home/test/.apm' };
+  const global: Scope = { kind: 'global', label: 'User', path: '/home/test/.apm' };
   const withWorkspace = harness({ scope: global });
   await withWorkspace.extension.moreActions();
   assert.ok(withWorkspace.choices[0].labels.includes('Find File Owner'));
@@ -3115,7 +3115,7 @@ test('script execution uses the selected folder opt-in in a multi-root workspace
     await mkdir(other);
     await writeFile(join(root, 'apm.yml'), 'name: first\nscripts:\n  check: echo first\n');
     await writeFile(join(other, 'apm.yml'), 'name: second\nscripts:\n  check: echo second\n');
-    const global: Scope = { kind: 'global', label: 'Global (user)', path: '/home/test/.apm' };
+    const global: Scope = { kind: 'global', label: 'User', path: '/home/test/.apm' };
     const tasks = [{ definition: { workflow: 'script', script: 'check' }, scope: { uri: { fsPath: other } } }];
     const enabled = harness({
       root, scope: global, scriptsEnabled: false, scriptsEnabledByRoot: { [other]: true }, picks: [1, 0], tasks
@@ -3160,7 +3160,7 @@ test('development dependency preview retains the chosen scope and ref when appli
     const host = harness({ root, picks: [1, 0], catalog: [item], marketplaces: [{ name: 'one', source: 'org/one' }] });
     host.panel.mode = 'details'; host.panel.item = item; host.panel.scope = host.extension.state.scopes[0];
     await host.extension.packageAction('installDev', host.panel);
-    assert.deepEqual(host.choices[0].labels, ['Workspace: project', 'Global (user)']);
+    assert.deepEqual(host.choices[0].labels, ['Project: project', 'User']);
     assert.deepEqual(host.choices[1].labels, ['Preview development dependency', 'Install development dependency']);
     assert.deepEqual(Array.from(host.argv[1]), ['install', '--dry-run', '--dev', '--global', 'sample@one#v2']);
     assert.equal(host.executionScopes[1]?.kind, 'global');
@@ -3171,7 +3171,7 @@ test('development dependency preview retains the chosen scope and ref when appli
     await host.extension.packageAction('applyPreview', host.panel);
     assert.deepEqual(Array.from(host.argv[2]), ['install', '--dev', '--global', 'sample@one#v2']);
     assert.equal(host.executionScopes[2]?.kind, 'global');
-    assert.match(host.confirmations[0], /development dependency.*Scope: Global \(user\)/);
+    assert.match(host.confirmations[0], /development dependency.*Scope: User/);
     assert.match(host.confirmations[0], /move an existing declaration from dependencies to devDependencies/);
     assert.equal(host.prompts.length, 2, 'Applying does not ask for a different scope or operation');
   } finally { await rm(root, { recursive: true, force: true }); }
@@ -3241,11 +3241,11 @@ test('install asks destination first, defaults to an initialized workspace and h
       const host = harness({ root, picks: [index, 0], inputs: ['org/example'] });
       await host.extension.installPackage();
       assert.equal(host.prompts[0], 'Install APM package: destination');
-      assert.deepEqual(host.choices[0].labels, ['Workspace: project', 'Global (user)']);
+      assert.deepEqual(host.choices[0].labels, ['Project: project', 'User']);
       assert.equal(host.executionScopes[0]?.kind, index === 0 ? 'workspace' : 'global');
       assert.equal(host.executionScopes[0]?.path, index === 0 ? root : '/home/test/.apm');
       assert.equal(host.argv[0].includes('--global'), index === 1);
-      assert.match(host.confirmations[0], index === 0 ? /Scope: project/ : /Scope: Global \(user\)/);
+      assert.match(host.confirmations[0], index === 0 ? /Scope: project/ : /Scope: User/);
     }
     const cancelled = harness({ root });
     await cancelled.extension.installPackage();
@@ -3260,7 +3260,7 @@ test('without a manifest installation defaults to global and does not initialize
   try {
     const host = harness({ root, picks: [0, 0], inputs: ['org/example'] });
     await host.extension.installPackage();
-    assert.deepEqual(host.choices[0].labels, ['Global (user)']);
+    assert.deepEqual(host.choices[0].labels, ['User']);
     assert.deepEqual(Array.from(host.argv[0]), ['install', '--global', 'org/example']);
     await assert.rejects(readFile(join(root, 'apm.yml')), { code: 'ENOENT' });
   } finally { await rm(root, { recursive: true, force: true }); }
@@ -3325,7 +3325,7 @@ test('install choices and package previews resolve the destination marketplace a
     missing.panel.mode = 'details';
     missing.panel.scope = missing.extension.state.scopes[0];
     missing.panel.item = entry(projectSource);
-    await assert.rejects(missing.extension.packageAction('previewInstall', missing.panel), /not available in Global/);
+    await assert.rejects(missing.extension.packageAction('previewInstall', missing.panel), /not available in User/);
     assert.equal(missing.argv.length, 0);
   } finally { await rm(root, { recursive: true, force: true }); await rm(other, { recursive: true, force: true }); }
 });
@@ -3417,7 +3417,7 @@ test('refresh lists and checks both scopes independently and keeps global result
     await writeFile(join(root, 'apm.yml'), 'name: project\n');
     failGlobal = true;
     await prototype.doRefresh.call(host.extension);
-    assert.ok(host.extension.state.errors.some(error => /Installed: Global.*unavailable/.test(error)));
+    assert.ok(host.extension.state.errors.some(error => /Installed: User.*unavailable/.test(error)));
     assert.equal(host.extension.state.installed.find(item => item.scope?.kind === 'workspace')?.updateStatus, 'current');
     assert.equal(host.extension.state.installed.find(item => item.scope?.kind === 'global')?.updateStale, true);
     failGlobal = false;
@@ -3702,7 +3702,7 @@ test('Update All runs once per outdated scope with one explicit confirmation', a
   assert.deepEqual(host.argv.map(args => Array.from(args)), [['update', '--yes'], ['update', '--yes', '--global']]);
   assert.deepEqual(host.executionScopes.map(scope => scope?.path), [workspace.path, global.path]);
   assert.equal(host.confirmations.length, 1);
-  assert.match(host.confirmations[0], /project, Global \(user\)/);
+  assert.match(host.confirmations[0], /project, User/);
   assert.equal(host.panel.extra.actionResult?.title, 'Update All');
   assert.equal(host.panel.extra.actionResult?.status, 'success');
   assert.match(host.panel.extra.actionResult?.summary ?? '', /completed in 2 scopes/);
@@ -3715,7 +3715,7 @@ test('Update All respects the scope filter and cancellation prevents mutations',
   const item: PackageItem = { id: 'installed::sample', name: 'sample', marketplace: '', version: '1', installed: true,
     scope: workspace, updateStatus: 'outdated', latestVersion: '2' };
   host.extension.state.installed = [item, { ...item, id: 'global::sample', scope: global }];
-  Reflect.set(host.extension, 'search', '@scope:global');
+  Reflect.set(host.extension, 'search', '@scope:user');
   host.panel.mode = 'browser';
   refreshUpdatedScope(host);
 
@@ -3727,7 +3727,7 @@ test('Update All respects the scope filter and cancellation prevents mutations',
   const only = harness();
   only.extension.state.installed = [{ ...item, scope: only.extension.state.scopes.find(scope => scope.kind === 'workspace' && scope.path === '/project')! },
     { ...item, id: 'global::sample', scope: only.extension.state.scopes.find(scope => scope.kind === 'global')! }];
-  Reflect.set(only.extension, 'search', '@scope:global');
+  Reflect.set(only.extension, 'search', '@scope:user');
   only.panel.mode = 'gallery';
   refreshUpdatedScope(only);
   await only.extension.handle({ type: 'updateAll', scopeKey: 'workspace:/project' }, only.panel);
@@ -3758,7 +3758,7 @@ test('Update All reports partial failures without skipping other outdated scopes
 
   assert.equal(host.argv.length, 2);
   assert.equal(host.panel.extra.actionResult?.status, 'failed');
-  assert.match(host.panel.extra.actionResult?.summary ?? '', /Failed: Global \(user\)/);
+  assert.match(host.panel.extra.actionResult?.summary ?? '', /Failed: User/);
   assert.match(host.errors[0] ?? '', /Updated 1 of 2 scopes/);
 });
 

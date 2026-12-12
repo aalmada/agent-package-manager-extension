@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { filterPackages, filterTokens, withStatus, withToken } from '../../src/webview/filter';
+import { filterPackages, filterTokens, normalizeScopeTokens, withStatus, withToken } from '../../src/webview/filter';
 import type { PackageItem } from '../../src/apm/types';
 const packages: PackageItem[] = [
   { id: 'b::sample', name: 'sample', marketplace: 'b', version: '1.9.0', installed: true, updateStatus: 'outdated', description: 'Code review' },
@@ -38,17 +38,19 @@ test('filter token helpers back the native filter menu', () => {
   assert.equal(withStatus('@updates kanban', ''), 'kanban');
   assert.equal(withStatus('kanban @updates', '@dependencies'), 'kanban @dependencies');
   assert.equal(withStatus('kanban @dependencies', '@installed'), 'kanban @installed');
+  assert.equal(normalizeScopeTokens('@scope:workspace @scope:global'), '@scope:project @scope:user');
 });
 
 test('scope filters match installations without borrowing update status from the other scope', () => {
   const workspace: PackageItem = { ...packages[0], scope: { kind: 'workspace', label: 'project', path: '/project' } };
   const global: PackageItem = { ...packages[0], updateStatus: 'current', scope: { kind: 'global', label: 'Global', path: '/user/.apm' } };
   const catalog: PackageItem = { ...packages[0], installations: [global, workspace] };
-  assert.deepEqual(filterPackages([global, workspace], { ...base, text: '@scope:workspace' }), [workspace]);
-  assert.deepEqual(filterPackages([global, workspace], { ...base, text: '@scope:global' }), [global]);
-  assert.equal(filterPackages([catalog], { ...base, text: '@updates @scope:global' }).length, 0);
-  assert.equal(filterPackages([catalog], { ...base, text: '@updates @scope:workspace' }).length, 1);
-  assert.equal(filterTokens('@scope:global').scope, 'global');
-  assert.equal(withToken('@scope:global @updates', '@scope:', ''), '@updates');
-  assert.equal(filterTokens(withToken('@scope:global @updates', '@scope:', '')).scope, '');
+  assert.deepEqual(filterPackages([global, workspace], { ...base, text: '@scope:project' }), [workspace]);
+  assert.deepEqual(filterPackages([global, workspace], { ...base, text: '@scope:user' }), [global]);
+  assert.equal(filterPackages([catalog], { ...base, text: '@updates @scope:user' }).length, 0);
+  assert.equal(filterPackages([catalog], { ...base, text: '@updates @scope:project' }).length, 1);
+  assert.equal(filterTokens('@scope:user').scope, 'global');
+  assert.equal(filterTokens('@scope:global').scope, 'global', 'Legacy scope tokens remain compatible');
+  assert.equal(withToken('@scope:user @updates', '@scope:', ''), '@updates');
+  assert.equal(filterTokens(withToken('@scope:user @updates', '@scope:', '')).scope, '');
 });

@@ -69,7 +69,7 @@ test('marketplace icon actions keep details readable and accessible at narrow wi
   };
   await postMessage(page, { type: 'state', state });
   await page.locator('#gallery-nav-marketplaces').click();
-  const workspace = page.getByLabel('Workspace folder');
+  const workspace = page.getByLabel('Project folder');
   await expect(workspace).toHaveValue('workspace:/project');
   await workspace.selectOption('workspace:/other');
   await expect(page.locator('html')).toHaveAttribute('data-last-message', '{"type":"scope","key":"workspace:/other"}');
@@ -148,11 +148,11 @@ test('marketplace icon actions keep details readable and accessible at narrow wi
 
   state.mcpConfig = {
     project: { label: 'project', manifest: true, servers: [] },
-    global: { label: 'Global (user)', manifest: false, servers: [] }
+    global: { label: 'User', manifest: false, servers: [] }
   };
   await postMessage(page, { type: 'state', state });
   await page.locator('#gallery-nav-mcp').click();
-  await expect(page.getByLabel('Workspace folder')).toBeVisible();
+  await expect(page.getByLabel('Project folder')).toBeVisible();
   await page.getByRole('button', { name: 'Search MCP registry' }).hover();
   await expect(tooltip).toBeVisible();
   await expect(tooltip).toHaveText('Search MCP registry (may use network)');
@@ -252,7 +252,7 @@ for (const theme of ['dark', 'light', 'high-contrast']) {
     const state: State = {
       mode: 'browser', trusted: true, busy: false, errors: [], version: '0.35.0',
       host: 'Remote: ssh-remote', projectPresent: true,
-      scopes: [{ kind: 'workspace', label: 'My agent project', path: '/project' }, { kind: 'global', label: 'Global (user)', path: '/home/user/.apm' }],
+      scopes: [{ kind: 'workspace', label: 'My agent project', path: '/project' }, { kind: 'global', label: 'User', path: '/home/user/.apm' }],
       scopeKey: 'workspace:/project', commands: descriptors, availableCommands: ['install', 'marketplace'],
       marketplaces: [{ name: 'copilot-plugins', source: 'github/copilot-plugins' }, { name: 'team-skills', source: 'example/team-skills' }],
       checkedAt: '2026-11-05T10:00:00Z',
@@ -302,14 +302,14 @@ for (const theme of ['dark', 'light', 'high-contrast']) {
     await postMessage(page, { type: 'state', state: mixed });
     await expect(page.locator('.count-badge')).toHaveText(['2', '2', '2']);
     await expect(page.locator('#section-body-catalog .package-row').first().locator('.badge'))
-      .toHaveText(['Global: Major update', 'Workspace: Minor update']);
+      .toHaveText(['User: Major update', 'Project: Minor update']);
     const installedRows = page.locator('#section-body-installed .package-row');
     const updateRows = page.locator('#section-body-updates .package-row');
-    await expect(installedRows.nth(0).locator('.badge')).toHaveText(['Global: Major update']);
+    await expect(installedRows.nth(0).locator('.badge')).toHaveText(['User: Major update']);
     await expect(installedRows.nth(0).locator('.badge')).toHaveClass(/update-type-major/);
-    await expect(installedRows.nth(1).locator('.badge')).toHaveText(['Workspace: Minor update']);
+    await expect(installedRows.nth(1).locator('.badge')).toHaveText(['Project: Minor update']);
     await expect(installedRows.nth(1).locator('.badge')).toHaveClass(/update-type-minor/);
-    await expect(updateRows.locator('.badge')).toHaveText(['Global: Major update', 'Workspace: Minor update']);
+    await expect(updateRows.locator('.badge')).toHaveText(['User: Major update', 'Project: Minor update']);
     const majorColor = await installedRows.nth(0).locator('.badge').evaluate(element => getComputedStyle(element).backgroundColor);
     const minorColor = await installedRows.nth(1).locator('.badge').evaluate(element => getComputedStyle(element).backgroundColor);
     expect(majorColor).not.toBe(minorColor);
@@ -327,15 +327,15 @@ for (const theme of ['dark', 'light', 'high-contrast']) {
     await expect(page.locator('html')).toHaveAttribute('data-last-message', JSON.stringify({
       type: 'details', id: workspace.id, scopeKey: 'workspace:/project'
     }));
-    await page.locator('#search').fill('@scope:global');
+    await page.locator('#search').fill('@scope:user');
     await expect(page.locator('.count-badge')).toHaveText(['1', '1', '1']);
     await page.locator('#search').fill('');
     await postMessage(page, { type: 'state', state: { ...mixed, projectPresent: false, installed: [global],
       catalog: withInstallations(state.catalog, [global]) } });
     await expect(page.locator('#search')).toBeVisible();
     await expect(page.locator('.count-badge')).toHaveText(['2', '1', '1']);
-    await expect(page.locator('#section-body-installed .badge')).toHaveText(['Global: Major update']);
-    await expect(page.locator('#section-body-catalog').getByText(/^Workspace:/)).toHaveCount(0);
+    await expect(page.locator('#section-body-installed .badge')).toHaveText(['User: Major update']);
+    await expect(page.locator('#section-body-catalog').getByText(/^Project:/)).toHaveCount(0);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
     const crowded = { ...state, catalog: Array.from({ length: 60 }, (_, i) => ({ ...state.catalog[0], id: `catalog-${i}`, name: `Package ${i}` })) };
     await postMessage(page, { type: 'state', state: crowded });
@@ -408,7 +408,7 @@ for (const theme of ['dark', 'light', 'high-contrast']) {
     await postMessage(page, { type: 'setSearch', search: '@dependencies' });
     await expect(page.getByRole('heading', { name: 'Installed dependencies', exact: true })).toBeVisible();
     await expect(page.getByLabel('More APM actions')).toHaveCount(0);
-    await expect(page.locator('.dependency-summary')).toContainText('Workspace — Remote: ssh-remote');
+    await expect(page.locator('.dependency-summary')).toContainText('Project — Remote: ssh-remote');
     await page.getByRole('button', { name: 'View dependency tree' }).click();
     await expect(page.locator('html')).toHaveAttribute('data-last-message', '{"type":"dependencyTree"}');
     await expect(page.locator('.package-row')).toHaveCount(2);
@@ -534,7 +534,7 @@ for (const theme of ['dark', 'light', 'high-contrast']) {
     await expect(page.locator('.detail-tag.badge')).toHaveText(['azure', 'cost-management', 'monitoring']);
     await expect(page.locator('.installation-tags')).toHaveCount(0);
     await expect(page.locator('.scope-summary')).toHaveCount(0);
-    await expect(page.locator('#app')).not.toContainText('Workspace — Local');
+    await expect(page.locator('#app')).not.toContainText('Project — Local');
     await expect(page.locator('#app')).not.toContainText('My project');
     await expect(page.locator('.content-item')).toHaveCount(2);
     await expect(page.getByText('Review Azure costs and forecasts.')).toBeVisible();
@@ -562,7 +562,7 @@ for (const theme of ['dark', 'light', 'high-contrast']) {
     await page.getByRole('link', { name: 'Example author' }).click();
     await expect(page.locator('html')).toHaveAttribute('data-last-message', '{"type":"external","url":"https://example.com/author"}');
 
-    state.scopes.push({ kind: 'global', label: 'Global (user)', path: '/home/user/.apm' });
+    state.scopes.push({ kind: 'global', label: 'User', path: '/home/user/.apm' });
     state.installed = [
       { ...item, id: 'installed::microsoft/azure-dev-tools/plugins/cost-health', marketplace: '', source: 'microsoft/azure-dev-tools',
         installed: true, scope: state.scopes[0], updateStatus: 'outdated', updateStale: true },
@@ -571,9 +571,9 @@ for (const theme of ['dark', 'light', 'high-contrast']) {
     state.item = state.installed[0];
     await postMessage(page, { type: 'state', state });
     const installationTags = page.getByRole('group', { name: 'Package installations' }).getByRole('button');
-    await expect(installationTags).toHaveText(['Workspace: Update available (cached)', 'Global: Installed']);
+    await expect(installationTags).toHaveText(['Project: Update available (cached)', 'User: Installed']);
     await expect(installationTags.first()).toHaveAttribute('aria-pressed', 'true');
-    await expect(installationTags.last()).toHaveAttribute('title', 'Global: 0.4.4');
+    await expect(installationTags.last()).toHaveAttribute('title', 'User: 0.4.4');
     await expect(installationTags.first()).toHaveCSS('border-radius', '10px');
     await expect(page.locator('.detail-tag').first()).toHaveCSS('border-radius', '10px');
     await expectBorderlessBadges(page);
@@ -601,7 +601,7 @@ for (const theme of ['dark', 'light', 'high-contrast']) {
     await expect(installationTags.last()).toHaveCSS('font-weight', '600');
     await expect(installationTags.first()).not.toHaveCSS('font-weight', '600');
     await expect(page.locator('.scope-summary')).toHaveCount(0);
-    await expect(page.locator('#app')).not.toContainText('Global — Local');
+    await expect(page.locator('#app')).not.toContainText('User — Local');
     await page.emulateMedia({ forcedColors: 'active' });
     for (const badge of await page.locator('.badge, .content-count').all()) {
       await expect(badge).toHaveCSS('border-width', '1px');
@@ -675,7 +675,7 @@ for (const theme of ['dark', 'light', 'high-contrast']) {
     const [first, second] = [(await cards.nth(0).boundingBox())!, (await cards.nth(1).boundingBox())!];
     expect(second.y).toBe(first.y);
     expect(second.x).toBeGreaterThan(first.x + first.width);
-    await expect(cards.first().locator('.badge')).toHaveText(['Workspace: Installed']);
+    await expect(cards.first().locator('.badge')).toHaveText(['Project: Installed']);
     expect(await cards.first().locator('.description').evaluate(element => element.scrollWidth <= element.clientWidth
       && element.getBoundingClientRect().height > parseFloat(getComputedStyle(element).lineHeight) * 1.5)).toBe(true);
     await expectBorderlessBadges(page);

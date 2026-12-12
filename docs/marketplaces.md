@@ -11,7 +11,7 @@ Marketplaces are configured in two places, and the **Marketplaces** section of t
 | Scope | Stored in | Applies to |
 | --- | --- | --- |
 | **Project marketplaces** | The `marketplaces:` list in the workspace folder's root `apm.yml` | Everyone who uses the project. A project marketplace takes precedence over a user marketplace with the same name. |
-| **User marketplaces** | APM's marketplace registry (`apm marketplace add`) | Every project on this machine or remote host. |
+| **User marketplaces** | APM's user marketplace registry (`apm marketplace add`) | Every project for your user on this local or remote host. |
 
 Open the **Marketplaces** section from any of these places:
 
@@ -23,7 +23,7 @@ Open the **Marketplaces** section from any of these places:
 
 When APM has no user marketplaces, the extension attempts to register the default `netfabric/intelligentium` marketplace on GitHub.com as `intelligentium` during its first trusted synchronization, unless it finds a saved retired marketplace setting or a previous synchronization record. It uses GitHub.com even when `GITHUB_HOST` is set. If registration fails, a full refresh, successful CLI setup, or a new session retries it. Once the registry has been seeded or an existing marketplace was found, the extension does not re-add the default if you remove it.
 
-The project group uses the selected workspace folder, or the first workspace folder while the global scope is selected. In a multi-root workspace, use **Workspace folder** on this page to switch projects. Changing folders refreshes package and marketplace data and may use the network. Changes require a trusted workspace.
+The project group uses the selected workspace folder, or the first workspace folder while the user scope is selected. In a multi-root workspace, use **Project folder** on this page to switch projects. Changing folders refreshes package and marketplace data and may use the network. Changes require a trusted workspace.
 
 ![Project and user marketplaces with compact action buttons](images/marketplaces.png)
 
@@ -83,18 +83,18 @@ Each supported repository row shows its provider and repository. Choose **Check 
 | Local path | `/path/to/marketplace`, `~/marketplaces/team` |
 
 - `marketplace.json` URLs do not take a ref.
-- Project marketplaces must use an absolute or `~/` local path; APM rejects relative paths in `apm.yml`. For user marketplaces, a relative path is resolved against the workspace folder used for the action: the selected project, or the first workspace folder when global scope is selected. Without an open workspace folder, use an absolute or `~/` path.
+- Project marketplaces must use an absolute or `~/` local path; APM rejects relative paths in `apm.yml`. For user marketplaces, a relative path is resolved against the workspace folder used for the action: the selected project, or the first workspace folder when user scope is selected. Without an open workspace folder, use an absolute or `~/` path.
 - Do not put credentials in URLs; SSH usernames are allowed. Use [private repository authentication](private-repositories.md) instead.
 
 Package details follow APM's routing for hostless plugin sources in a catalog: `owner/repo` naming the catalog's own repository uses the catalog's host, and any other `owner/repo` uses `GITHUB_HOST` (GitHub.com when unset). Explicit hosts are kept. Approve a custom host before its details can load.
 
 For Remote Development, Git credentials and local marketplace paths must be available on the remote host.
 
-For remote project catalogs, the extension reads APM's identity-scoped cache and never substitutes a same-named user catalog. Packages can appear after APM loads the project catalog during an install or update. Global installations use the user marketplace even when a project overrides its name.
+For remote project catalogs, the extension reads APM's identity-scoped cache and never substitutes a same-named user catalog. Packages can appear after APM loads the project catalog during an install or update. User installations use the user marketplace even when a project overrides its name.
 
 For SSH and other Git-backed project catalogs, APM may cache multiple revisions without recording which one belongs to a mutable ref. If the extension cannot identify the checkout, pin the marketplace ref to a commit SHA.
 
-If the project's marketplace declarations are invalid, the **Marketplaces** page shows the error and the project's catalog is unavailable until `apm.yml` is fixed. User marketplaces and global installations can still refresh.
+If the project's marketplace declarations are invalid, the **Marketplaces** page shows the error and the project's catalog is unavailable until `apm.yml` is fixed. User marketplaces and user installations can still refresh.
 
 ### The retired `apm.marketplaces` setting
 
@@ -117,7 +117,7 @@ To show packages from a single marketplace, open the filter (funnel) menu and ch
 | **Validate a user-registered marketplace (network)** | Checks the structure and plugin schema of a marketplace from the user registry. |
 | **Audit user-registered marketplace dependencies (network)** | Checks whether plugin dependencies resolve through a marketplace from the user registry. |
 
-Authoring checks use the project selected when the command opens, or ask you to choose one if the current scope is global. They need an authored `marketplace:` block in `apm.yml` or a legacy `marketplace.yml`; a consumer `marketplaces:` list is not enough. Validation and audit use the selected user-registered source, even when a project declares a different marketplace with the same name. They read the registry from `APM_HOME` when set, otherwise from `~/.apm`; use an absolute, relative, or current-user `~` path for `APM_HOME`. Project-only marketplaces are not available for these reports. Network and offline variants are labeled separately. Reports open in read-only documents. A report that exits with a nonzero code still opens, together with a warning notification, so you can review the findings.
+Authoring checks use the project selected when the command opens, or ask you to choose one if the current scope is user. They need an authored `marketplace:` block in `apm.yml` or a legacy `marketplace.yml`; a consumer `marketplaces:` list is not enough. Validation and audit use the selected user-registered source, even when a project declares a different marketplace with the same name. They read the registry from `APM_HOME` when set, otherwise from `~/.apm`; use an absolute, relative, or current-user `~` path for `APM_HOME`. Project-only marketplaces are not available for these reports. Network and offline variants are labeled separately. Reports open in read-only documents. A report that exits with a nonzero code still opens, together with a warning notification, so you can review the findings.
 
 ## Private marketplaces
 

@@ -18,7 +18,7 @@ import { assertWorkspaceOpen } from './workspaceScope';
 import { declaredMcpRegistryReference, describeMcpServers } from './config/mcpServers';
 import { fetchMcpServer, searchMcpServers, type McpSearchPage, mcpRegistryCommandEnvironment, needsMcpRegistryConfig, readConfiguredMcpRegistry, resolveMcpRegistry, type McpRegistry, type McpServerDetail } from './apm/mcpRegistry';
 import { webviewHtml } from './views/html';
-import { filterTokens, withStatus, withToken, type Ordering } from './webview/filter';
+import { filterTokens, normalizeScopeTokens, withStatus, withToken, type Ordering } from './webview/filter';
 import { renderMarkdown } from './views/markdown';
 import { containsUrlCredentials, redact, redactApmCommand, safePayload } from './apm/redact';
 import { detectInstallation, selfUpdateCommand, type InstallMethod } from './apm/installation';
@@ -168,7 +168,11 @@ class ApmExtension implements vscode.Disposable {
       return { marketplaces: [...registered, ...declared] };
     });
     this.subscriptions.push(this.authentication);
-    this.search = context.workspaceState.get<string>('browserSearch', '');
+    const savedSearch = context.workspaceState.get<string>('browserSearch', '');
+    this.search = normalizeScopeTokens(savedSearch);
+    if (this.search !== savedSearch) {
+      void Promise.resolve(context.workspaceState.update('browserSearch', this.search)).catch(error => this.report(error));
+    }
     this.state.hiddenSections = context.workspaceState.get<PackageSection[]>('hiddenSections', []);
     this.rebuildScopes();
     this.settingsSync = new SettingsSync(
@@ -260,7 +264,7 @@ class ApmExtension implements vscode.Disposable {
     const previous = this.state.scopeKey || this.context.workspaceState.get<string>('scopeKey');
     this.state.scopes = [
       ...(vscode.workspace.workspaceFolders ?? []).filter(f => f.uri.scheme === 'file').map(f => ({ kind: 'workspace' as const, path: f.uri.fsPath, label: f.name })),
-      { kind: 'global', path: join(homedir(), '.apm'), label: 'Global (user)' }
+      { kind: 'global', path: join(homedir(), '.apm'), label: 'User' }
     ];
     this.state.scopeKey = this.state.scopes.some(s => scopeKey(s) === previous) ? previous! : scopeKey(this.state.scopes[0]);
     this.state.marketplaceConfig = undefined; this.state.mcpConfig = undefined;
@@ -961,7 +965,7 @@ class ApmExtension implements vscode.Disposable {
   showOutput() { this.output.show(); }
   async chooseAnyScope() {
     const picked = await vscode.window.showQuickPick(this.state.scopes.map(scope => ({
-      label: scope.kind === 'global' ? '$(globe) Global (user)' : `$(folder) ${scope.label}`,
+      label: scope.kind === 'global' ? '$(account) User' : `$(folder) Project: ${scope.label}`,
       description: scope.path, detail: `${this.hostLabel()}${scopeKey(scope) === this.state.scopeKey ? ' — Current scope' : ''}`, scope
     })), { title: 'APM package scope', placeHolder: 'Choose where packages are installed' });
     if (picked) await this.selectScope(scopeKey(picked.scope));
@@ -1013,7 +1017,7 @@ class ApmExtension implements vscode.Disposable {
       if (!item) return;
       const packageName = this.checkedInstalledIdentity(item);
       if (scope.kind === 'global' && !await this.client(scope).supports(['policy', 'explain'], ['--global'])) {
-        throw new Error('This APM CLI cannot explain global package policy. Upgrade APM.');
+        throw new Error('This APM CLI cannot explain user package policy. Upgrade APM.');
       }
       await this.showPolicyReport(scope, `Executable trust policy: ${packageName} — ${scope.label}`,
         ['policy', 'explain', ...(scope.kind === 'global' ? ['--global'] : []), packageName]);
@@ -1088,7 +1092,7 @@ class ApmExtension implements vscode.Disposable {
     const args = [...picked.args, ...(scope.kind === 'global' ? ['--global'] : [])];
     if (scope.kind === 'global' && !await this.client(scope).supports(
       picked.args.filter(arg => !arg.startsWith('--')), args.filter(arg => arg.startsWith('--'))
-    )) throw new Error('This APM CLI cannot report global executable trust. Upgrade APM.');
+    )) throw new Error('This APM CLI cannot report user executable trust. Upgrade APM.');
     await this.showPolicyReport(scope, `${picked.title} — ${scope.label}`, args, picked.json);
   }
   async marketplaceHealth() {
@@ -1229,7 +1233,7 @@ class ApmExtension implements vscode.Disposable {
       { label: 'Check Marketplace Health', description: 'Check marketplace packages and dependency health', run: () => this.marketplaceHealth() },
       { label: 'Discover MCP Servers', description: 'Search the configured MCP registry', run: () => this.discoverMcpServers() },
       { label: 'Add MCP Server', description: 'Add a registry, local command, or remote MCP server', run: () => this.installMcpServer() },
-      { label: 'Manage MCP Servers', description: 'Review project and global MCP servers in the package browser', run: () => this.openPackageBrowser('mcp') },
+      { label: 'Manage MCP Servers', description: 'Review project and user MCP servers in the package browser', run: () => this.openPackageBrowser('mcp') },
       ...(hasWorkspace ? [{ label: 'Manage Lifecycle Workflows', description: 'Inspect and manage APM lifecycle scripts', run: () => this.lifecycleWorkflows() }] : []),
       { label: 'Restore Dependencies', description: 'Install all declared dependencies', run: () => this.restoreDependencies(false) },
       { label: 'Restore Dependencies (Frozen)', description: 'Require the lockfile to match the manifest', run: () => this.restoreDependencies(true) },
@@ -1339,7 +1343,7 @@ class ApmExtension implements vscode.Disposable {
   async manageExecutableTrust() {
     this.requireTrust();
     const selectedScope = await vscode.window.showQuickPick(this.state.scopes.map(scope => ({
-      label: scope.kind === 'global' ? 'Global (user)' : scope.label,
+      label: scope.kind === 'global' ? 'User' : `Project: ${scope.label}`,
       description: scope.path,
       detail: scopeKey(scope) === this.state.scopeKey ? 'Current package scope' : undefined,
       scope
@@ -1588,7 +1592,7 @@ class ApmExtension implements vscode.Disposable {
     if (!scope) {
       const candidates = (await Promise.all(this.state.scopes.map(async candidate =>
         await hasProjectManifest(candidate.path) ? candidate : undefined))).filter((candidate): candidate is Scope => !!candidate);
-      if (!candidates.length) throw new Error('No workspace or global apm.yml is available to restore.');
+      if (!candidates.length) throw new Error('No project or user apm.yml is available to restore.');
       const picked = await vscode.window.showQuickPick(candidates.map(candidate => ({
         label: scopeLabel(candidate), description: candidate.path,
         detail: `${this.hostLabel()}${scopeKey(candidate) === this.state.scopeKey ? ' — Current scope' : ''}`, scope: candidate
@@ -1687,7 +1691,7 @@ class ApmExtension implements vscode.Disposable {
       label: scopeLabel(scope),
       description: isSameScope(scope, defaultScope) ? 'Default' : undefined,
       detail: `${scope.path} — ${this.hostLabel()}`, scope
-    })), { title: 'Install APM package: destination', placeHolder: 'Choose global or workspace installation' });
+    })), { title: 'Install APM package: destination', placeHolder: 'Choose project or user installation' });
     return picked ? { ...picked.scope } : undefined;
   }
   private async runProjectScript(scope: Scope) {
@@ -1773,9 +1777,9 @@ class ApmExtension implements vscode.Disposable {
     this.broadcast();
   }
   private setSearch(search: string) {
-    this.search = search; this.updateFilterContext();
-    void Promise.resolve(this.context.workspaceState.update('browserSearch', search)).catch(error => this.report(error));
-    if (this.sidebar) void this.sidebar.webview?.postMessage({ type: 'setSearch', search });
+    this.search = normalizeScopeTokens(search); this.updateFilterContext();
+    void Promise.resolve(this.context.workspaceState.update('browserSearch', this.search)).catch(error => this.report(error));
+    if (this.sidebar) void this.sidebar.webview?.postMessage({ type: 'setSearch', search: this.search });
     this.broadcast();
   }
   toggleStatus(status: '@installed' | '@updates' | '@dependencies') {
@@ -1800,13 +1804,15 @@ class ApmExtension implements vscode.Disposable {
     let target: Scope | undefined;
     if (kind === 'workspace') {
       const folders = this.state.scopes.filter(s => s.kind === 'workspace');
-      if (!folders.length) { void vscode.window.showInformationMessage('Open a workspace folder to manage workspace packages.'); return; }
+      if (!folders.length) { void vscode.window.showInformationMessage('Open a project folder to manage project packages.'); return; }
       target = folders.length === 1 ? folders[0] : (await vscode.window.showQuickPick(
         folders.map(f => ({ label: f.label, description: f.path, detail: scopeKey(f) === this.state.scopeKey ? 'Current scope' : undefined, scope: f })),
-        { title: 'Select Workspace Folder', placeHolder: 'Show and install packages for this folder' }))?.scope;
+        { title: 'Select Project Folder', placeHolder: 'Show and install packages for this project' }))?.scope;
     }
     if (target && scopeKey(target) !== this.state.scopeKey) await this.selectScope(scopeKey(target));
-    this.setSearch(withToken(this.search, '@scope:', filterTokens(this.search).scope === kind ? '' : kind));
+    const selected = filterTokens(this.search).scope === kind;
+    this.setSearch(withToken(this.search, '@scope:', selected || kind === ''
+      ? '' : kind === 'workspace' ? 'project' : 'user'));
   }
   private async selectScope(key: string) {
     this.epoch++; this.refreshController?.abort(); if (this.refreshing) this.refreshAgain = true;
@@ -2186,7 +2192,7 @@ class ApmExtension implements vscode.Disposable {
       case 'dependencies': {
         this.requireTrust();
         const scope = this.scope(context);
-        if (!this.state.scopes.some(candidate => isSameScope(candidate, scope))) throw new Error('This package scope is no longer available. Select a current workspace or global scope.');
+        if (!this.state.scopes.some(candidate => isSameScope(candidate, scope))) throw new Error('This package scope is no longer available. Select a current project or user scope.');
         if (scopeKey(scope) !== this.state.scopeKey) await this.selectScope(scopeKey(scope));
         this.showPackageList(context);
         this.setSearch('@dependencies');
@@ -2195,7 +2201,7 @@ class ApmExtension implements vscode.Disposable {
       }
       case 'dependencyTree': case 'dependencyTreeText': {
         const scope = message.scopeKey === undefined ? this.scope(context) : this.state.scopes.find(candidate => scopeKey(candidate) === message.scopeKey);
-        if (!scope) throw new Error('This package scope is no longer available. Select a current workspace or global scope.');
+        if (!scope) throw new Error('This package scope is no longer available. Select a current project or user scope.');
         if (message.type === 'dependencyTreeText') await this.showDependencyTreeText(context, scope);
         else if (context.gallery && message.scopeKey !== undefined) await this.loadDependencyTree(context, scope);
         else await this.refreshDependencyTree(scope);
@@ -2498,7 +2504,7 @@ class ApmExtension implements vscode.Disposable {
         break;
       }
       case 'audit': {
-        if (global) throw new Error('APM audit scans a project. Select a workspace folder.');
+        if (global) throw new Error('APM audit scans a project. Select a project folder.');
         if (!installed) throw new Error(`${item.name} is not installed in ${scope.label}.`);
         const json = await this.client(scope).supports(['audit'], ['--format']);
         await this.runPackageCommand(context, action, `Audit ${item.name}`, 'audit', { package: packageIdentity(item, installed, false) }, json ? { '--format': 'json' } : {}, false, stdout => {
@@ -2695,10 +2701,10 @@ class ApmExtension implements vscode.Disposable {
     }
     const secretFields = Object.keys(message.args).concat(Object.keys(options)).some(k => /token|password|secret|credential|(?:api|access|private)[_-]?key/i.test(k));
     if (secretFields) throw new Error('Supply secrets through APM authentication in a terminal, not command fields or arguments.');
-    if (scope.kind === 'workspace' && options['--global'] === true) throw new Error('Select Global in the scope selector instead of overriding --global.');
+    if (scope.kind === 'workspace' && options['--global'] === true) throw new Error('Select User in the scope selector instead of overriding --global.');
     if (scope.kind === 'global' && descriptor.global) options['--global'] = true;
     if (scope.kind === 'global' && !descriptor.global && ['init', 'install', 'uninstall', 'update', 'outdated', 'view', 'deps', 'prune', 'compile', 'run', 'pack', 'unpack', 'publish', 'plugin', 'lifecycle', 'list', 'preview', 'targets', 'lock', 'audit', 'policy'].includes(descriptor.command[0])) {
-      throw new Error('This command does not support global scope. Select a workspace folder.');
+      throw new Error('This command does not support user scope. Select a project folder.');
     }
     if (scope.kind === 'global' && descriptor.command[0] === 'marketplace' && ['init', 'migrate', 'check', 'outdated', 'package'].includes(descriptor.command[1])) {
       throw new Error('Marketplace authoring requires an explicitly selected workspace folder.');

@@ -29,7 +29,7 @@ Most operations have more than one entry point. Use whichever fits your workflow
 - [Marketplaces](marketplaces.md): add marketplaces, source formats, and marketplace health checks.
 - [APM projects](projects.md): initialize, edit manifests, compile, validate, audit, targets, tasks, and lifecycle scripts.
 - [Dependencies](dependencies.md): dependency mode, required-by parents, the dependency tree, explanations, file owners, and SBOMs.
-- [MCP servers](mcp-servers.md): manage project and global MCP servers, discover servers in the registry, and use a private registry.
+- [MCP servers](mcp-servers.md): manage project and user MCP servers, discover servers in the registry, and use a private registry.
 - [Private repositories](private-repositories.md): GitHub accounts, tokens, enterprise hosts, and rate limits.
 - [Security and trust](security-and-trust.md): Workspace Trust, confirmations, executable trust, and privacy.
 - [Settings](settings.md): every setting and how it synchronizes with APM.

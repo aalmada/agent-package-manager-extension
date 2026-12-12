@@ -32,7 +32,7 @@ The **Get Started with APM** walkthrough covers the steps on this page with acti
 | Open a project folder | You choose **Open Folder**. Shown only without a workspace folder. |
 | Initialize a project | The selected workspace folder has an `apm.yml`. Shown only with a workspace folder. |
 | Add marketplaces | You open **Manage Marketplaces**. |
-| Install a package | At least one package is installed in the workspace or global scope. |
+| Install a package | At least one package is installed in the workspace or user scope. |
 | Add MCP servers | You open **Manage MCP Servers**, discover servers, or add one. |
 | Connect private repositories | You sign in or manage repository accounts. Skip it for public sources. |
 | Compile agent instructions | You preview or run compilation. Shown only with a workspace folder. |
@@ -74,7 +74,7 @@ Choose **Add marketplace**, pick **User** or **Project**, and enter the source. 
 
 ## Initialize a project
 
-You can browse the catalog and install packages globally without a project. To install packages into the current workspace, it needs an `apm.yml` manifest. When the workspace has none, the view shows **Initialize APM project**.
+You can browse the catalog and install packages for your user without a project. To install packages into the current project, it needs an `apm.yml` manifest. When the workspace has none, the view shows **Initialize APM project**.
 
 ![The APM view with the Initialize APM project button above the package lists](images/initialize-project.png)
 
@@ -90,7 +90,7 @@ See [Initialize a project](projects.md#initialize-a-project) for the steps.
 
 1. Select a package in the **Catalog** to open its page.
 2. Choose **Install**.
-3. Pick a destination: an initialized workspace folder or **Global (user)**.
+3. Pick a destination: an initialized workspace folder or **User**.
 4. Confirm the notification.
 
 You can also run **APM: Install Package** from the Command Palette and enter a package source directly. See [Managing packages](managing-packages.md#install-a-package).

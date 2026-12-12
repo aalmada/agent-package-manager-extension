@@ -79,7 +79,7 @@ test('real workspace audit renders its JSON as a readable report', { skip: !exec
 test('real global listing works without a workspace or global manifest', { skip: !executable, timeout: 30_000 }, async () => {
   const home = await mkdtemp(join(tmpdir(), 'apm-global-list-'));
   try {
-    const scope = { kind: 'global' as const, label: 'Global (user)', path: join(home, '.apm') };
+    const scope = { kind: 'global' as const, label: 'User', path: join(home, '.apm') };
     const client = new ApmClient({ executable: executable!, cwd: home, home });
     assert.deepEqual(await client.getInstalled(scope), []);
     await mkdir(scope.path);

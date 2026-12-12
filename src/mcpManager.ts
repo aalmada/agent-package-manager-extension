@@ -71,7 +71,7 @@ export class McpManager {
   }
   private scope(scope: McpScope | undefined): Scope {
     if (scope === 'global') return this.host.global();
-    if (scope !== 'project') throw new Error('Choose project or global MCP servers.');
+    if (scope !== 'project') throw new Error('Choose project or user MCP servers.');
     const project = this.host.project();
     if (!project) throw new Error('Open a local workspace folder to manage project MCP servers.');
     return project;
@@ -97,7 +97,7 @@ export class McpManager {
       .filter((scope): scope is Scope => !!scope);
     const choice = await vscode.window.showQuickPick([
       ...initialized.map(scope => ({ label: `Project: ${scope.label}`, description: `${scope.label}/apm.yml`, detail: 'Shared with everyone who uses this project.', scope })),
-      { label: 'Global (user)', description: '~/.apm/apm.yml', detail: 'Configured for your agents in every project on this computer.', scope: this.host.global() }
+      { label: 'User', description: '~/.apm/apm.yml', detail: 'Configured for your agents in every project on this computer.', scope: this.host.global() }
     ], { title: server ? `Add MCP server ${server}` : 'Add MCP server', placeHolder: 'Where should this MCP server be declared?' });
     return choice ? { ...choice.scope } : undefined;
   }

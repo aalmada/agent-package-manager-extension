@@ -95,7 +95,7 @@ function harness(project: Scope | undefined, global: Scope, options: { picks?: s
 async function fixture(manifest = 'name: demo\n') {
   const root = await mkdtemp(join(tmpdir(), 'apm-mcp-manager-'));
   const project: Scope = { kind: 'workspace', label: 'demo', path: join(root, 'demo') };
-  const global: Scope = { kind: 'global', label: 'Global (user)', path: join(root, '.apm') };
+  const global: Scope = { kind: 'global', label: 'User', path: join(root, '.apm') };
   await Promise.all([mkdir(project.path), mkdir(global.path)]);
   await writeFile(join(project.path, 'apm.yml'), manifest);
   return { root, project, global };
@@ -106,7 +106,7 @@ test('adding builds the canonical install command for each server kind and desti
   try {
     const registry = harness(project, global, { picks: ['Project: demo', 'From the MCP registry'], inputs: ['io.github.example/server', ''] });
     await registry.manager.run('add');
-    assert.deepEqual(plain(registry.choices[0]), ['Project: demo', 'Global (user)']);
+    assert.deepEqual(plain(registry.choices[0]), ['Project: demo', 'User']);
     assert.deepEqual(plain(registry.commands[0]), { scope: project, args: ['install', '--mcp', 'io.github.example/server'] });
     assert.match(registry.warnings[0], /Add MCP server "io\.github\.example\/server" to demo\/apm\.yml\?/);
 
@@ -127,9 +127,9 @@ test('adding offers only initialized projects, honors a dismissed confirmation, 
   const { root, project, global } = await fixture();
   try {
     await rm(join(project.path, 'apm.yml'));
-    const declined = harness(project, global, { picks: ['Global (user)', 'From the MCP registry'], inputs: ['server', ''], confirm: false });
+    const declined = harness(project, global, { picks: ['User', 'From the MCP registry'], inputs: ['server', ''], confirm: false });
     await declined.manager.run('add');
-    assert.deepEqual(plain(declined.choices[0]), ['Global (user)']);
+    assert.deepEqual(plain(declined.choices[0]), ['User']);
     assert.equal(declined.commands.length, 0, 'Dismissing the confirmation does not run APM');
 
     const failed = harness(project, global, { picks: ['From the MCP registry'], inputs: ['server', ''], exitCode: 1 });
@@ -170,7 +170,7 @@ test('registry server installs can pin a version without bypassing scope or capa
 test('adding a preset registry server asks only for the destination and version', async () => {
   const { root, project, global } = await fixture();
   try {
-    const preset = harness(project, global, { picks: ['Global (user)'], inputs: ['2.0.0'] });
+    const preset = harness(project, global, { picks: ['User'], inputs: ['2.0.0'] });
     await preset.manager.run('add', undefined, 'io.github.example/server', 'https://registry.example.com');
     assert.equal(preset.choices.length, 1, 'Only the destination is chosen');
     assert.deepEqual(plain(preset.commands[0]), { scope: global, args: ['install', '--mcp', 'io.github.example/server', '--mcp-version', '2.0.0', '--registry', 'https://registry.example.com', '--global'] });
@@ -184,7 +184,7 @@ test('registry-detail adds revalidate the destination registry after confirmatio
   try {
     let validated: Scope | undefined;
     let confirmedBeforeValidation = false;
-    const changed = harness(project, global, { picks: ['Global (user)'], inputs: [''] });
+    const changed = harness(project, global, { picks: ['User'], inputs: [''] });
     await assert.rejects(changed.manager.run('add', undefined, 'io.github.example/server', undefined, async scope => {
       validated = scope;
       confirmedBeforeValidation = changed.warnings.length === 1;
@@ -196,7 +196,7 @@ test('registry-detail adds revalidate the destination registry after confirmatio
     assert.equal(changed.commands.length, 0, 'Do not install after the reviewed registry changes');
 
     let current: Scope | undefined;
-    const valid = harness(project, global, { picks: ['Global (user)'], inputs: [''] });
+    const valid = harness(project, global, { picks: ['User'], inputs: [''] });
     await valid.manager.run('add', undefined, 'io.github.example/server', undefined, async scope => { current = scope; });
     assert.deepEqual(plain(current), plain(global));
     assert.equal(valid.commands.length, 1);

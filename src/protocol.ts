@@ -250,8 +250,8 @@ export function scopeKey(scope: Scope): string { return `${scope.kind}:${scope.p
 export function isSameScope(a: Scope, b: Scope): boolean { return scopeKey(a) === scopeKey(b); }
 /** True only when the item carries a scope equal to `scope`; unscoped items never match. */
 export function inScope(item: { scope?: Scope }, scope: Scope): boolean { return !!item.scope && isSameScope(item.scope, scope); }
-export function scopeKindLabel(scope: Scope): string { return scope.kind === 'global' ? 'Global' : 'Workspace'; }
-/** `compact` drops the "(user)" qualifier for tags and buttons. */
+export function scopeKindLabel(scope: Scope): string { return scope.kind === 'global' ? 'User' : 'Project'; }
+/** `compact` controls whether a project name is included. */
 export function scopeLabel(scope: Scope, compact = false): string {
-  return scope.kind === 'global' ? compact ? 'Global' : 'Global (user)' : `Workspace: ${scope.label}`;
+  return scope.kind === 'global' ? 'User' : compact ? 'Project' : `Project: ${scope.label}`;
 }

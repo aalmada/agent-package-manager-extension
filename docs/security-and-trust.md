@@ -45,13 +45,13 @@ APM policy decides whether a package's executable primitives may run. The extens
 
 | Command | What it does |
 | --- | --- |
-| **APM: Review Executable Trust** | In the current project or global scope, open a read-only report: **Policy status** (discovery source, cache, and effective rules), **Pending executable approvals**, or **Effective trust decisions**. |
-| **APM: Explain Package Policy** | Pick an installed package in the current project or global scope and open its effective policy decision. Error notifications about policy also offer **Explain Policy**. |
+| **APM: Review Executable Trust** | In the current project or user scope, open a read-only report: **Policy status** (discovery source, cache, and effective rules), **Pending executable approvals**, or **Effective trust decisions**. |
+| **APM: Explain Package Policy** | Pick an installed package in the current project or user scope and open its effective policy decision. Error notifications about policy also offer **Explain Policy**. |
 | **APM: Manage Executable Trust** | Approve or deny a package's executable primitives. |
 
 **APM: Manage Executable Trust** asks for:
 
-1. The package scope: a workspace folder or **Global (user)**.
+1. The package scope: a project folder or **User**.
 2. An installed package in that scope.
 3. **Approve executable primitives** or **Deny executable primitives**. A deny takes precedence.
 4. Where to store the decision: **Shared project policy** (`apm.yml`, offered for initialized workspaces) or **Personal policy** (`~/.apm/config.json`). The package scope does not change.

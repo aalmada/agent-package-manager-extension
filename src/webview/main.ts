@@ -8,7 +8,7 @@ import { marketplaceLabel, samePackage } from '../apm/packageState';
 import { versionUpdateKind } from '../apm/versions';
 import { externalLink, renderActionResult, renderDetailSections } from './details';
 import { countHeading, el, setRoleLabel } from './dom';
-import { filterPackages, filterTokens, sectionPackages, withStatus, withToken, type Filters } from './filter';
+import { filterPackages, filterTokens, normalizeScopeTokens, sectionPackages, withStatus, withToken, type Filters } from './filter';
 import type { Workflow } from '../apm/workflows';
 import { scopeKey, scopeKindLabel, validMcpSearchQuery } from '../protocol';
 
@@ -248,7 +248,10 @@ function render() {
 }
 function filters(): Filters { return { text: search, marketplace: '', status: '', sort: 'name' }; }
 function withoutScopeFilter(value: string) { return withToken(value, '@scope:', ''); }
-function acceptedSearch(value: string) { return isGallery() ? withoutScopeFilter(value) : value; }
+function acceptedSearch(value: string) {
+  const normalized = normalizeScopeTokens(value);
+  return isGallery() ? withoutScopeFilter(normalized) : normalized;
+}
 function applySearch(value: string) {
   search = acceptedSearch(value); limits = {}; save();
   const input = document.getElementById('search') as HTMLInputElement | null;
@@ -276,8 +279,8 @@ function searchBar(showMenu = true) {
   const searchbar = el('div', 'searchbar');
   const input = el('input'); input.type = 'text'; input.id = 'search'; input.placeholder = 'Search packages or @filters'; input.title = 'Search by name or description. Filters: @marketplace:<name>, @installed, @updates, @dependencies, @sort:<order>.'; input.setAttribute('aria-label', 'Filter packages by text or use @marketplace:<name>, @installed, @updates, @dependencies, or @sort:<order>'); input.value = search;
   if (showMenu) {
-    input.title += ' Scope filters: @scope:workspace, @scope:global.';
-    input.setAttribute('aria-label', `${input.getAttribute('aria-label')}, @scope:workspace, or @scope:global`);
+    input.title += ' Scope filters: @scope:project, @scope:user.';
+    input.setAttribute('aria-label', `${input.getAttribute('aria-label')}, @scope:project, or @scope:user`);
   }
   input.addEventListener('input', () => {
     search = acceptedSearch(input.value);
@@ -318,7 +321,7 @@ function renderBrowserContents() {
   if (filterTokens(search).dependencies) {
     const summary = el('div', 'dependency-summary');
     summary.append(el('h2', '', 'Installed dependencies'), el('p', 'muted', scopeSummary()),
-      el('p', 'muted', 'Global and current workspace dependencies. Use @scope:global or @scope:workspace to filter.'),
+      el('p', 'muted', 'User and current project dependencies. Use @scope:user or @scope:project to filter.'),
       button('View dependency tree', () => send({ type: 'dependencyTree' }), 'secondary'),
       button('Back to packages', () => applySearch(withStatus(search, '')), 'secondary'));
     container.append(summary);
@@ -563,9 +566,9 @@ function openPackage(item: PackageItem) {
 }
 const galleryHeadings: Record<GallerySection, [string, string, string]> = {
   catalog: ['Catalog', 'Browse packages', 'Discover agent packages from your registered marketplaces.'],
-  installed: ['Installed', 'Installed packages', 'Packages installed globally and in the current workspace.'],
+  installed: ['Installed', 'Installed packages', 'Packages installed in the current project and for your user.'],
   updates: ['Updates', 'Package updates', 'Installed packages with a newer version available.'],
-  dependencies: ['Dependencies', 'Dependencies', 'Direct and transitive packages installed globally and in the current workspace.'],
+  dependencies: ['Dependencies', 'Dependencies', 'Direct and transitive packages installed in the current project and for your user.'],
   marketplaces: ['Marketplaces', 'Marketplaces', 'Catalogs APM resolves plugin@marketplace references from, for you and for this project.'],
   mcp: ['MCP servers', 'MCP servers', 'Model Context Protocol servers APM configures for your agents, for you and for this project.']
 };
@@ -798,7 +801,7 @@ function renderMarketplaces(content: HTMLElement) {
       project.error ? [] : project.entries.map(row => marketplaceRow('project', row, true)), empty, project.manifest && !project.error ? 'project' : undefined);
   }
   const projectAvailable = !!project?.manifest && !project.error;
-  marketplaceGroup(content, 'user', 'User marketplaces', 'Registered with APM on this machine and available in every project.',
+  marketplaceGroup(content, 'user', 'User marketplaces', 'Registered with APM for your user and available to you in every project on this host.',
     config.userError ? [] : config.user.map(row => marketplaceRow('user', row, projectAvailable)),
     [el('p', config.userError ? 'empty error' : 'empty', config.userError ? `Could not read registered marketplaces: ${config.userError}` : 'No user marketplaces registered.')], 'user');
 }
@@ -851,10 +854,11 @@ function mcpRow(scope: McpScope, row: McpServerRow) {
 function mcpGroup(content: HTMLElement, scope: McpScope, title: string, description: string, group: McpServerGroup | undefined, empty: HTMLElement[], canAdd: boolean) {
   const rows = group && !group.error ? group.servers.map(row => mcpRow(scope, row)) : [];
   const { section, heading } = managementGroup(`mcp-group-${scope}`, title, rows.length, description);
-  if (canAdd) heading.append(managementAdd(`mcp-add-${scope}`, `Add ${scope} MCP server`, () => mcpSend('add', scope)));
+  const scopeLabel = scope === 'global' ? 'user' : 'project';
+  if (canAdd) heading.append(managementAdd(`mcp-add-${scope}`, `Add ${scopeLabel} MCP server`, () => mcpSend('add', scope)));
   if (canAdd && group?.manifest && !group.error) {
-    heading.append(managementControl(`mcp-install-${scope}`, `Install declared ${scope} MCP servers`, 'cloudDownload', () => mcpSend('install', scope),
-      `Install declared servers: restore all dependencies${scope === 'global' ? ' in the global scope' : ''} so agent configurations match apm.yml.`));
+    heading.append(managementControl(`mcp-install-${scope}`, `Install declared ${scopeLabel} MCP servers`, 'cloudDownload', () => mcpSend('install', scope),
+      `Install declared servers: restore all dependencies${scope === 'global' ? ' in the user scope' : ''} so agent configurations match apm.yml.`));
   }
   const lockfileError = group?.lockfileError && el('p', 'empty error', `Could not determine MCP installation state from apm.lock.yaml: ${group.lockfileError}`);
   appendListOrEmpty(section, heading, rows, lockfileError && !rows.length ? [...(group?.error ? empty : []), lockfileError] : empty);
@@ -880,8 +884,8 @@ function renderMcpServers(content: HTMLElement) {
     mcpGroup(content, 'project', 'Project MCP servers', `Declared in ${project.label}/apm.yml and shared with everyone who uses the project.`, project, empty, project.manifest && !project.error);
   }
   const global = config.global;
-  mcpGroup(content, 'global', 'Global MCP servers', 'Declared in your user manifest (~/.apm/apm.yml) and configured for your agents in every project.', global,
-    [global.error ? manifestError(global.error) : el('p', 'empty', 'No global MCP servers.')], !global.error);
+  mcpGroup(content, 'global', 'User MCP servers', 'Declared in your user manifest (~/.apm/apm.yml) and configured for your agents in every project.', global,
+    [global.error ? manifestError(global.error) : el('p', 'empty', 'No user MCP servers.')], !global.error);
 }
 const mcpSearchSend = (action: McpSearchAction, query?: string, projectKey?: string, useCurrentProject = true) => {
   const destination = useCurrentProject ? managementProjectKey() : projectKey;
@@ -896,7 +900,7 @@ function mcpSearchRow(view: McpSearchView, server: McpServerSummary, blocked: st
   for (const type of server.remotes) { const tag = badge(type); attachTooltip(tag, 'Remote transport'); title.append(tag); }
   for (const type of server.packages) { const tag = badge(type); attachTooltip(tag, 'Package registry'); title.append(tag); }
   const project = view.scope !== 'project' || view.projectKey === managementProjectKey() ? state.mcpConfig?.project : undefined;
-  for (const [label, group] of [['Project', project], ['Global', state.mcpConfig?.global]] as const) {
+  for (const [label, group] of [['Project', project], ['User', state.mcpConfig?.global]] as const) {
     if (group && !group.error && group.servers.some(row => row.name === server.name && row.origin !== 'dependency' && row.origin !== 'stale')) {
       const tag = badge(`Declared: ${label}`);
       attachTooltip(tag, `A server with this name is declared in the ${label.toLowerCase()} manifest. Its source may differ; this does not indicate installation.`);
@@ -1074,7 +1078,7 @@ function renderMcpDetail(content: HTMLElement, detail: McpDetailView) {
   const registryActions = detail.lookup && !stale;
   const row = stale ? undefined : project?.servers.find(candidate => candidate.name === detail.name &&
     ['registry', 'customRegistry'].includes(candidate.origin));
-  const where = detail.scope === 'global' ? 'Global (~/.apm/apm.yml)' : `Project${project ? ` (${project.label}/apm.yml)` : ''}`;
+  const where = detail.scope === 'global' ? 'User (~/.apm/apm.yml)' : `Project${project ? ` (${project.label}/apm.yml)` : ''}`;
   const status = el('dl', 'detail-fields mcp-local');
   const field = (term: string, value: string | HTMLElement) => { const dd = el('dd'); dd.append(value); status.append(el('dt', '', term), dd); };
   field('Declared in', row ? `${where}${row.dev ? ' — devDependencies' : ''}` : stale ? 'The selected project changed.' :
@@ -1096,7 +1100,7 @@ function renderMcpDetail(content: HTMLElement, detail: McpDetailView) {
     toolbar.append(node);
   };
   control('Add to…', () => mcpSend('add', undefined, detail.name), '', detail.registryChanged
-    ? 'The MCP registry changed after these details loaded. Refresh details first.' : 'Declare this registry server in another project or the global manifest.', !server || !!detail.registryChanged);
+    ? 'The MCP registry changed after these details loaded. Refresh details first.' : 'Declare this registry server in another project or the user manifest.', !server || !!detail.registryChanged);
   control('Show in apm.yml', () => mcpSend('reveal', detail.scope, detail.name));
   control('Remove', () => mcpSend('remove', detail.scope, detail.name));
   control('Open APM report', () => mcpSend('report', detail.scope, detail.name), 'secondary', 'Run apm mcp show and open its report in a read-only editor. Uses the network.', !row && !registryActions);
@@ -1220,11 +1224,11 @@ function renderScopeGroups(content: HTMLElement, section: 'installed' | 'updates
     const kind = scope.kind === 'global' ? 'global' : 'project';
     const scoped = items.filter(item => (item.scope ?? selected)?.kind === scope.kind);
     const node = el('section', 'gallery-group marketplace-group');
-    const heading = countHeading('h2', `${kind === 'global' ? 'Global' : 'Project'} ${section === 'updates' ? 'updates' : 'packages'}`,
+    const heading = countHeading('h2', `${kind === 'global' ? 'User' : 'Project'} ${section === 'updates' ? 'updates' : 'packages'}`,
       scoped.length, 'gallery-nav-count', 'gallery-group-heading');
     heading.id = `gallery-scope-group-${kind}`;
     const command = section === 'installed'
-      ? iconButton(`Install plugin in ${kind === 'global' ? 'global scope' : scope.label}`, 'add', () => send({ type: 'install', scopeKey: scopeKey(scope) }), 'marketplace-add')
+      ? iconButton(`Install plugin in ${kind === 'global' ? 'user scope' : scope.label}`, 'add', () => send({ type: 'install', scopeKey: scopeKey(scope) }), 'marketplace-add')
       : iconButton(`Update all ${kind} packages`, 'cloudDownload', () => send({ type: 'updateAll', scopeKey: scopeKey(scope) }), 'marketplace-add');
     command.id = `gallery-${section === 'installed' ? 'install' : 'update'}-${kind}`;
     command.disabled = blocked || (section === 'updates' && !scoped.some(item => item.updateStatus === 'outdated'))
@@ -1276,7 +1280,7 @@ function renderDependencies(content: HTMLElement) {
   })), () => state.installed.length ? [el('p', 'empty', 'No dependencies match your filters.')]
     : [el('p', 'empty', 'No dependencies installed.'), button('Install a package', () => send({ type: 'install' }))]);
 }
-/** The tree runs in the current workspace or global scope selected by the tree controls. */
+/** The tree runs in the current project or user scope selected by the tree controls. */
 function dependencyScopes(): Scope[] {
   const workspace = state.scopes.find(scope => scope.kind === 'workspace' && scopeKey(scope) === state.scopeKey) ?? state.scopes.find(scope => scope.kind === 'workspace');
   const global = state.scopes.find(scope => scope.kind === 'global');
@@ -1442,13 +1446,13 @@ function workspaceSelector() {
   const folders = state.scopes.filter(scope => scope.kind === 'workspace');
   if (folders.length < 2) return undefined;
   const label = el('label', 'gallery-workspace');
-  label.append(el('span', '', 'Workspace folder'));
+  label.append(el('span', '', 'Project folder'));
   const select = el('select'); select.id = 'gallery-workspace';
   select.append(...folders.map(folder => new Option(
     folders.some(other => other !== folder && other.label === folder.label) ? `${folder.label} (${folder.path})` : folder.label, scopeKey(folder))));
   select.value = scopeKey(folders.find(folder => scopeKey(folder) === state.scopeKey) ?? folders[0]);
   select.disabled = state.busy;
-  select.title = 'Changing the workspace folder refreshes packages and marketplaces and may use the network.';
+  select.title = 'Changing the project folder refreshes packages and marketplaces and may use the network.';
   select.addEventListener('change', () => send({ type: 'scope', key: select.value }));
   label.append(select);
   return label;
@@ -1554,7 +1558,7 @@ function renderDetails(container: HTMLElement) {
       toolbar.append(explain);
     }
     const scope = state.scopes.find(scope => `${scope.kind}:${scope.path}` === state.scopeKey);
-    const dependencies = button(scope?.kind === 'global' ? 'View global dependencies' : 'View workspace dependencies', () => {
+    const dependencies = button(scope?.kind === 'global' ? 'View user dependencies' : 'View project dependencies', () => {
       // The package browser window shows dependencies on its own page instead of the sidebar.
       if (state.gallery) { dependencyScope = state.scopeKey; selectGallerySection('dependencies'); }
       else send({ type: 'dependencies' });
@@ -1615,7 +1619,8 @@ let filtersReported = false;
 const isGalleryState = (value?: State) => value?.mode === 'gallery' || !!value?.gallery;
 const sharesSearch = (value?: State) => value?.mode === 'browser' || isGalleryState(value);
 function acceptedStateSearch(value: State, search: string) {
-  return isGalleryState(value) ? withoutScopeFilter(search) : search;
+  const normalized = normalizeScopeTokens(search);
+  return isGalleryState(value) ? withoutScopeFilter(normalized) : normalized;
 }
 window.addEventListener('message', (event: MessageEvent<{ type: string; state?: State; search?: string; section?: string }>) => {
   const shown = event.data?.section;

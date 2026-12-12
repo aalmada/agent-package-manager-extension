@@ -289,22 +289,22 @@
       },
       {
         "command": "apm.filter.scope.workspace",
-        "title": "Workspace",
+        "title": "Project",
         "category": "APM Filter"
       },
       {
         "command": "apm.filter.scope.workspace.checked",
-        "title": "✓ Workspace",
+        "title": "✓ Project",
         "category": "APM Filter"
       },
       {
         "command": "apm.filter.scope.global",
-        "title": "Global (user)",
+        "title": "User",
         "category": "APM Filter"
       },
       {
         "command": "apm.filter.scope.global.checked",
-        "title": "✓ Global (user)",
+        "title": "✓ User",
         "category": "APM Filter"
       },
       {

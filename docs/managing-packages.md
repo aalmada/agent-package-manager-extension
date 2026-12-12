@@ -6,10 +6,10 @@ Install, preview, update, uninstall, and audit APM packages from a package page 
 
 Packages can be installed in two scopes:
 
-- **Workspace**: an initialized workspace folder with an `apm.yml` manifest. [Initialize a project](projects.md#initialize-a-project) first if the folder has none.
-- **Global (user)**: your user-level APM installation, available without a workspace manifest.
+- **Project**: an initialized workspace folder with an `apm.yml` manifest. [Initialize a project](projects.md#initialize-a-project) first if the folder has none.
+- **User**: your user-level APM installation, available without a workspace manifest.
 
-Every install, install preview, and [MCP server installation](mcp-servers.md#add-an-mcp-server) asks for a destination first. The picker defaults to an initialized workspace when one is available, and to **Global (user)** otherwise. The view's scope filter does not choose the destination. Package choices and details use the destination's marketplaces, including any project overrides.
+Every install, install preview, and [MCP server installation](mcp-servers.md#add-an-mcp-server) asks for a destination first. The picker defaults to an initialized workspace when one is available, and to **User** otherwise. The view's scope filter does not choose the destination. Package choices and details use the destination's marketplaces, including any project overrides.
 
 A package installed in both scopes appears as two separate entries, each with its own version, status, and actions. Once an operation starts, it keeps the scope it started with.
 
@@ -19,7 +19,7 @@ A package installed in both scopes appears as two separate entries, each with it
 | --- | --- |
 | Package page | Select a catalog package, then choose **Install**. |
 | APM view | Select **Install plugin** in the **Installed** header, or choose **Install a package** when the list is empty. |
-| Package browser window | Select **Install plugin** on the **Installed** page, or select the install button on the **Project packages** or **Global packages** group to install directly into that scope. |
+| Package browser window | Select **Install plugin** on the **Installed** page, or select the install button on the **Project packages** or **User packages** group to install directly into that scope. |
 | Command Palette | Run **APM: Install Package**. |
 
 **APM: Install Package** asks for:
@@ -32,7 +32,7 @@ When installation finishes, choose **Open Package** in the notification to open 
 
 APM validates source formats, including repositories hosted outside GitHub. If it rejects a Git URL with an embedded subpath, the notification explains how to declare `git:`, `path:`, and `ref:` separately in `apm.yml`, or use APM-supported host-qualified shorthand. **Show APM Output** preserves the CLI's original diagnostic and examples. The extension does not guess the branch or rewrite your source.
 
-To install a package that is already installed in one scope into another, choose **Install in…** on its page. Select a **Workspace** or **Global** installation badge to switch between existing installations; hover over a badge to see its installed version.
+To install a package that is already installed in one scope into another, choose **Install in…** on its page. Select a **Project** or **User** installation badge to switch between existing installations; hover over a badge to see its installed version.
 
 Installs leave target selection to APM and the project's `apm.yml`; the extension does not pass target overrides. To change the default targets, see [Deployment targets](projects.md#deployment-targets).
 
@@ -52,9 +52,9 @@ Choose a destination, then choose **Preview development dependency** or **Instal
 | --- | --- |
 | Command Palette | Run **APM: Restore Dependencies** or **APM: Restore Dependencies (Frozen)**. |
 | More APM Actions | Choose **Restore Dependencies** or **Restore Dependencies (Frozen)**. |
-| Package browser | On **MCP servers**, choose **Install declared servers** for the project or global group. |
+| Package browser | On **MCP servers**, choose **Install declared servers** for the project or user group. |
 
-Choose a project or global manifest independently of the view's scope filter, then confirm. Normal restore runs `apm install --no-frozen`; frozen restore runs `apm install --frozen` and fails if the lockfile is missing or out of sync. Global restore also uses `--global`. Both may download dependencies, change deployed files and agent configurations, and execute trusted lifecycle scripts. The result opens in a read-only document.
+Choose a project or user manifest independently of the view's scope filter, then confirm. Normal restore runs `apm install --no-frozen`; frozen restore runs `apm install --frozen` and fails if the lockfile is missing or out of sync. User restore also uses `--global`. Both may download dependencies, change deployed files and agent configurations, and execute trusted lifecycle scripts. The result opens in a read-only document.
 
 After upgrading to APM 0.39.4, run a normal restore once to re-render sibling-skill links; otherwise APM may report them as audit drift.
 
@@ -88,9 +88,9 @@ APM's dry-run output is a plan, not a file-by-file diff. Offline plans can be in
 | --- | --- |
 | Package page | Choose **Update**. It appears when an update is available. |
 | APM view | Choose **Update All** in **Updates**, or open an outdated package to update it individually. |
-| Package browser window | On the **Updates** page, select the update button on the **Project updates** or **Global updates** group to update only that scope. |
+| Package browser window | On the **Updates** page, select the update button on the **Project updates** or **User updates** group to update only that scope. |
 
-**Update All** in the APM view runs `apm update` once in each scope that has an available update. APM refreshes all dependencies in each affected scope, not just package rows left after text filtering. Use `@scope:workspace` or `@scope:global` to limit which scopes are updated. In the package browser window, each group's update button updates only its own scope. The confirmation lists the affected scopes.
+**Update All** in the APM view runs `apm update` once in each scope that has an available update. APM refreshes all dependencies in each affected scope, not just package rows left after text filtering. Use `@scope:project` or `@scope:user` to limit which scopes are updated. In the package browser window, each group's update button updates only its own scope. The confirmation lists the affected scopes.
 
 Packages pinned to a tag move to the latest tag reported by APM. The extension runs `apm install <package>#<tag>` to change the manifest pin. Other packages use `apm update` with the canonical lockfile identity, which can differ in casing from the installed directory. **Preview update** uses the same package identity as **Update**.
 
@@ -116,7 +116,7 @@ For Gemini and Codex with APM 0.39.4, make referenced variables available when s
 
 ## Audit a package
 
-Choose **Audit** on the page of a package installed in a workspace. APM audits scan a project, so global installations cannot be audited.
+Choose **Audit** on the page of a package installed in a workspace. APM audits scan a project, so user installations cannot be audited.
 
 ![A package page showing an audit summary with critical and warning findings and Open finding buttons](images/package-audit.png)
 
@@ -131,4 +131,4 @@ To audit the whole workspace and publish findings to the **Problems** panel, see
 ## Other package actions
 
 - **Explain dependency** shows why APM installed the package. See [Explain a dependency](dependencies.md#explain-a-dependency).
-- **View workspace dependencies** or **View global dependencies** switches the view to [dependency mode](dependencies.md#browse-dependencies).
+- **View project dependencies** or **View user dependencies** switches the view to [dependency mode](dependencies.md#browse-dependencies).
