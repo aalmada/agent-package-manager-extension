@@ -30,14 +30,14 @@ The top-right toolbar of the view has:
 
 When the side bar is too small to scan many packages, select **Open Package Browser** in the view toolbar, or run **APM: Open Package Browser** from the Command Palette. The browser opens as a large modal window over the editor, similar to the editor's customization windows; use its title bar to maximize or close it, or press `Escape` to close it.
 
-![The package browser window with page navigation and Order by, Scope, and Marketplace radio groups on the left, and packages in two columns](images/package-browser-window.png)
+![The package browser window with page navigation and Order by and Marketplace radio groups on the left, and packages in two columns](images/package-browser-window.png)
 
 - The left side lists **Catalog**, **Installed**, **Updates**, and **Dependencies** with the number of matching packages, **Marketplaces** with the number of configured marketplaces, and **MCP servers** with the number of project and global MCP servers. Select one to show it, or use the arrow keys. **Marketplaces** manages project and user marketplaces; see [Marketplaces](marketplaces.md#manage-marketplaces). **MCP servers** manages project and global MCP servers; see [MCP servers](mcp-servers.md#manage-mcp-servers).
-- Below the page navigation, **Filters** shows matching radio-button groups: **Order by**, **Scope**, then **Marketplace**. Select **All scopes** or **All marketplaces** to remove that restriction. In multi-root workspaces, **Workspace folder** selects the current project.
+- Below the page navigation, **Filters** shows matching **Order by** and **Marketplace** radio-button groups. Select **All marketplaces** to remove that restriction. In multi-root workspaces, **Workspace folder** selects the current project; it changes the project data rather than filtering package scopes.
 - **Order by** offers **Name (A-Z)**, **Name (Z-A)**, and **Marketplace**. Name ordering applies within each group; dependency trees keep APM's order, so the ordering choices are disabled in **Tree**.
 - The controls share the same search and `@` tokens as the APM view. Typing a filter updates its selected choice, and **Clear** resets the search, filters, and order. The window uses visible controls instead of a funnel menu; the compact APM view keeps its funnel.
 - **Catalog** groups packages by marketplace, in as many columns as fit, with their full descriptions. Packages without a marketplace, such as direct Git installations that no single marketplace lists, appear under **Other sources**.
-- **Installed** and **Updates** show separate **Project** and **Global** groups, like **Marketplaces** and **MCP servers**. Each group has its own install or update-all button that targets that scope without asking for a destination; **Installed** further groups each scope's packages by marketplace. A `@scope:` filter hides the other group.
+- **Installed** and **Updates** show separate **Project** and **Global** groups, like **Marketplaces** and **MCP servers**. Each group has its own install or update-all button that targets that scope without asking for a destination; **Installed** further groups each scope's packages by marketplace.
 - **Dependencies** groups installed packages into direct and transitive dependencies under **List**, and shows each transitive package's **Required by** parents. **Tree** loads APM's dependency tree in the window after you choose **Load dependency tree**. See [Tree in the package browser window](dependencies.md#tree-in-the-package-browser-window).
 - Select a package to open its [details](#package-details) in the same window. Select the back arrow (**Back to packages**) to return to the list at the same position.
 
@@ -60,7 +60,7 @@ Type in the search box to match package names, descriptions, and marketplaces. T
 | One marketplace | **Marketplace** > **Choose Marketplace...**; **All Marketplaces** clears it | `@marketplace:<name>` |
 | Sort order | **Sort By** > **Name (A-Z)**, **Name (Z-A)**, or **Marketplace** | `@sort:name`, `@sort:name-desc`, or `@sort:marketplace` |
 
-In the funnel menu, choosing the active scope again clears the scope filter; choosing **Workspace** in a multi-root workspace also asks for the current folder. In the window's panel, use **All scopes** to clear the filter and **Workspace folder** to change projects. Scope filters only change what you see; installing always asks for a destination separately.
+In the funnel menu, choosing the active scope again clears the scope filter; choosing **Workspace** in a multi-root workspace also asks for the current folder. Scope filters apply to the APM view and its package actions; the package browser window always shows its separate Project and Global listings. In the window, **Workspace folder** changes the current project. Installing always asks for a destination separately unless a listing's action already targets its group.
 
 ## Badges
 
@@ -72,7 +72,7 @@ Package lists and details pages use the same scope/status badges. An update or u
 | **Installed** | **Workspace**, **Global** | **Workspace: Minor update**, **Global: Minor update** |
 | **Updates** | | **Workspace: Minor update**, **Global: Minor update** |
 
-A package installed in both scopes has two badges in **Catalog**, and a separate entry for each scope in **Installed** and **Updates**. When a project overrides a marketplace with a different source, installations are matched against the catalog for their own scope. When a scope filter is active, **Catalog** shows only the badge for that scope. Update status is conveyed by text, not an extra border.
+A package installed in both scopes has two badges in **Catalog**, and a separate entry for each scope in **Installed** and **Updates**. When a project overrides a marketplace with a different source, installations are matched against the catalog for their own scope. In the APM view, an active scope filter makes **Catalog** show only the badge for that scope. The package browser window always shows both. Update status is conveyed by text, not an extra border.
 
 For stable SemVer versions, update badges are colored and labeled **Patch update** (blue), **Minor update** (green), or **Major update** (amber) based on the version component that changed. A major update may include incompatible changes, so package details show a warning and recommend reviewing release notes. The label describes only the version bump, not the exact release contents. For `0.x`, pre-release, or unparseable versions, the badge stays **Update available** rather than guessing. The text label remains visible so the meaning does not rely on color alone.
 

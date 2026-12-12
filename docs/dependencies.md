@@ -49,7 +49,7 @@ The extension runs `apm deps tree` (with `--global` for the global scope) only w
 
 ![The Dependencies page of the package browser window showing the workspace dependency tree with code-review requiring markdown-lint](images/package-browser-dependency-tree.png)
 
-- Choose **Workspace** or **Global** to pick the scope. A `@scope:` filter limits the tree to that scope.
+- Choose **Workspace** or **Global** to pick the scope.
 - Each package shows its name, version, and, when it differs from the name, APM's dependency key. Rows such as **2 skills** summarize a package's contents. **Circular** marks a dependency cycle, and **Not placed: run apm install** marks a dependency APM could not place in the tree.
 - Search text and **Marketplace** in the left filter panel keep matching packages and the packages that lead to them. **Order by** is disabled for trees to preserve APM's dependency order.
 - Select an installed package, or press `Enter` or `Space`, to open its details in the window; **Back to packages** returns to the tree. Use `Up` and `Down` to move, `Right` and `Left` to expand, collapse, or move between parent and child, and `Home` and `End` to jump to the first or last row.

@@ -1696,7 +1696,8 @@ test('package browser groups cards by marketplace, filters in place and opens de
     page.document.querySelector<HTMLButtonElement>('#gallery-install-global')!.click();
     assert.equal(JSON.stringify(page.messages.at(-1)), '{"type":"install","scopeKey":"global:/home/.apm"}');
     page.state.browserSearch = '@scope:global'; page.update();
-    assert.deepEqual(headings('h2.gallery-group-heading'), ['Global packages'], 'The scope filter hides the other group');
+    assert.deepEqual(headings('h2.gallery-group-heading'), ['Project packages', 'Global packages'], 'The gallery ignores the sidebar scope filter');
+    assert.equal(page.document.querySelector<HTMLInputElement>('#search')!.value, '');
     page.state.browserSearch = ''; page.state.loading = ['installed', 'updates']; page.update();
     assert.ok(page.document.querySelector('#gallery-scope-group-global ~ .gallery-subgroup .package-card'), 'Cached cards stay visible while refreshing');
     page.state.loading = undefined; page.update();
@@ -1781,14 +1782,14 @@ test('gallery filter panel and ordering combine with text and stay synchronized 
     const names = () => [...page.document.querySelectorAll('.package-card strong')].map(node => node.textContent);
     const check = (key: string, value: string) => page.document.querySelector<HTMLInputElement>(`#gallery-${key} input[value="${value}"]`)!.click();
     const order = () => page.document.querySelector<HTMLInputElement>('#gallery-sort input:checked')!.value;
-    check('scope', 'workspace'); check('marketplace', 'one'); check('sort', 'name-desc');
-    assert.deepEqual(names(), ['zulu', 'alpha']);
-    assert.equal(JSON.stringify(page.messages.at(-1)), '{"type":"filters","search":"helper @scope:workspace @marketplace:one @sort:name-desc"}');
-    assert.equal(page.document.querySelector('#gallery-nav-catalog .gallery-nav-count')!.textContent, '2');
+    assert.equal(page.document.querySelector('#gallery-scope'), null);
+    check('marketplace', 'one'); check('sort', 'name-desc');
+    assert.deepEqual(names(), ['zulu', 'global', 'alpha']);
+    assert.equal(JSON.stringify(page.messages.at(-1)), '{"type":"filters","search":"helper @marketplace:one @sort:name-desc"}');
+    assert.equal(page.document.querySelector('#gallery-nav-catalog .gallery-nav-count')!.textContent, '3');
     for (const section of ['installed', 'updates', 'dependencies']) {
       page.document.querySelector<HTMLButtonElement>(`#gallery-nav-${section}`)!.click();
-      assert.equal(page.document.querySelectorAll('.package-card').length, 2);
-      assert.equal(page.document.querySelector<HTMLInputElement>('#gallery-scope input:checked')!.value, 'workspace');
+      assert.equal(page.document.querySelectorAll('.package-card').length, 3);
       assert.equal(order(), 'name-desc');
     }
     page.document.querySelector<HTMLButtonElement>('#dependency-view-tree')!.click();
@@ -1802,12 +1803,12 @@ test('gallery filter panel and ordering combine with text and stay synchronized 
 
     page.state.browserSearch = 'helper @scope:global @sort:marketplace';
     page.update();
+    assert.equal(page.document.querySelector<HTMLInputElement>('#search')!.value, 'helper @sort:marketplace');
     assert.equal(page.document.querySelector<HTMLInputElement>('#gallery-marketplace input:checked')!.value, '');
-    assert.equal(page.document.querySelector<HTMLInputElement>('#gallery-scope input:checked')!.value, 'global');
     assert.equal(order(), 'marketplace');
-    assert.deepEqual(names(), ['global']);
+    assert.deepEqual(names(), ['alpha', 'zulu', 'global', 'beta']);
     page.document.querySelector<HTMLButtonElement>('#gallery-nav-catalog')!.click();
-    check('scope', ''); check('sort', 'name');
+    check('sort', 'name');
     assert.deepEqual(names(), ['alpha', 'global', 'zulu', 'beta']);
     assert.equal(JSON.stringify(page.messages.at(-1)), '{"type":"filters","search":"helper"}');
 
@@ -1819,13 +1820,12 @@ test('gallery filter panel and ordering combine with text and stay synchronized 
     assert.equal(JSON.stringify(page.messages.at(-1)), '{"type":"filters","search":"helper @sort:name-desc"}');
     page.document.querySelector<HTMLButtonElement>('[aria-label="Clear search and filters"]')!.click();
     assert.equal(order(), 'name');
-    assert.equal(page.document.querySelector<HTMLInputElement>('#gallery-scope input:checked')!.value, '');
     assert.equal((page.saved() as { search: string }).search, '');
     assert.ok(page.messages.every(message => message.type === 'ready' || message.type === 'filters'), 'Filtering and sorting never run APM');
   } finally { page.dom.window.close(); }
 });
 
-test('gallery filter panel supports workspace selection and global-only browsing', () => {
+test('gallery filter panel keeps workspace selection without a scope filter', () => {
   const page = browser();
   try {
     const other = { kind: 'workspace' as const, path: '/other', label: 'Other project' };
@@ -1838,14 +1838,12 @@ test('gallery filter panel supports workspace selection and global-only browsing
     assert.equal(JSON.stringify(page.messages.at(-1)), '{"type":"scope","key":"workspace:/other"}');
     page.state.scopeKey = 'workspace:/other'; page.update();
     assert.equal(page.document.querySelector<HTMLSelectElement>('#gallery-workspace')!.value, 'workspace:/other');
-    assert.equal(page.document.querySelector<HTMLInputElement>('#gallery-scope input:checked')!.value, 'workspace');
+    assert.equal(page.document.querySelector('#gallery-scope'), null);
 
     Object.assign(page.state, { scopes: [{ kind: 'global', path: '/home/.apm', label: 'Global (user)' }], scopeKey: 'global:/home/.apm', browserSearch: '' });
     page.update();
     assert.equal(page.document.querySelector('#gallery-workspace'), null);
-    assert.equal(page.document.querySelector<HTMLInputElement>('#gallery-scope input[value="workspace"]')!.disabled, true);
-    page.document.querySelector<HTMLInputElement>('#gallery-scope input[value="global"]')!.click();
-    assert.equal(JSON.stringify(page.messages.at(-1)), '{"type":"filters","search":"@scope:global"}');
+    assert.equal(page.document.querySelector('#gallery-scope'), null);
     page.state.trusted = false; page.update();
     assert.equal(page.document.querySelector('.gallery-filters'), null);
   } finally { page.dom.window.close(); }

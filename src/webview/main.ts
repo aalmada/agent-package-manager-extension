@@ -247,8 +247,10 @@ function render() {
   }
 }
 function filters(): Filters { return { text: search, marketplace: '', status: '', sort: 'name' }; }
+function withoutScopeFilter(value: string) { return withToken(value, '@scope:', ''); }
+function acceptedSearch(value: string) { return isGallery() ? withoutScopeFilter(value) : value; }
 function applySearch(value: string) {
-  search = value; limits = {}; save();
+  search = acceptedSearch(value); limits = {}; save();
   const input = document.getElementById('search') as HTMLInputElement | null;
   if (input) input.value = search;
   const clear = document.querySelector<HTMLButtonElement>('.searchbar .icon-button');
@@ -273,9 +275,15 @@ function welcome(className: string) {
 function searchBar(showMenu = true) {
   const searchbar = el('div', 'searchbar');
   const input = el('input'); input.type = 'text'; input.id = 'search'; input.placeholder = 'Search packages or @filters'; input.title = 'Search by name or description. Filters: @marketplace:<name>, @installed, @updates, @dependencies, @sort:<order>.'; input.setAttribute('aria-label', 'Filter packages by text or use @marketplace:<name>, @installed, @updates, @dependencies, or @sort:<order>'); input.value = search;
-  input.title += ' Scope filters: @scope:workspace, @scope:global.';
-  input.setAttribute('aria-label', `${input.getAttribute('aria-label')}, @scope:workspace, or @scope:global`);
-  input.addEventListener('input', () => { search = input.value; limits = {}; save(); render(); reportFilters(); });
+  if (showMenu) {
+    input.title += ' Scope filters: @scope:workspace, @scope:global.';
+    input.setAttribute('aria-label', `${input.getAttribute('aria-label')}, @scope:workspace, or @scope:global`);
+  }
+  input.addEventListener('input', () => {
+    search = acceptedSearch(input.value);
+    if (input.value !== search) input.value = search;
+    limits = {}; save(); render(); reportFilters();
+  });
   const clear = iconButton('Clear Search Results and Filters', 'clearAll', () => { applySearch(''); document.getElementById('search')?.focus(); });
   clear.setAttribute('aria-label', 'Clear search and filters'); clear.disabled = !search;
   searchbar.append(input, clear);
@@ -1200,7 +1208,6 @@ function renderScopeGroups(content: HTMLElement, section: 'installed' | 'updates
     content.append(empty);
     return;
   }
-  const filter = filterTokens(search).scope;
   const selected = state.scopes.find(scope => scopeKey(scope) === state.scopeKey);
   const project = selected?.kind === 'workspace' ? selected : state.scopes.find(scope => scope.kind === 'workspace');
   const global = state.scopes.find(scope => scope.kind === 'global') ?? items.find(item => item.scope?.kind === 'global')?.scope;
@@ -1209,7 +1216,7 @@ function renderScopeGroups(content: HTMLElement, section: 'installed' | 'updates
   const key = `gallery:${section}`, limit = limits[key] ?? 200;
   let remaining = limit;
   for (const scope of [project, global]) {
-    if (!scope || (filter && filter !== scope.kind)) continue;
+    if (!scope) continue;
     const kind = scope.kind === 'global' ? 'global' : 'project';
     const scoped = items.filter(item => (item.scope ?? selected)?.kind === scope.kind);
     const node = el('section', 'gallery-group marketplace-group');
@@ -1269,12 +1276,11 @@ function renderDependencies(content: HTMLElement) {
   })), () => state.installed.length ? [el('p', 'empty', 'No dependencies match your filters.')]
     : [el('p', 'empty', 'No dependencies installed.'), button('Install a package', () => send({ type: 'install' }))]);
 }
-/** The tree runs per scope: the current workspace and global, narrowed by an `@scope:` filter. */
+/** The tree runs in the current workspace or global scope selected by the tree controls. */
 function dependencyScopes(): Scope[] {
-  const filter = filterTokens(search).scope;
   const workspace = state.scopes.find(scope => scope.kind === 'workspace' && scopeKey(scope) === state.scopeKey) ?? state.scopes.find(scope => scope.kind === 'workspace');
   const global = state.scopes.find(scope => scope.kind === 'global');
-  return [workspace, global].filter((scope): scope is Scope => !!scope && (!filter || scope.kind === filter));
+  return [workspace, global].filter((scope): scope is Scope => !!scope);
 }
 function renderDependencyTree(content: HTMLElement) {
   const scopes = dependencyScopes();
@@ -1415,7 +1421,7 @@ function activateTreeItem(entry: HTMLElement, key: string) {
   if (entry.dataset.id) { galleryFocus = treeFocus = entry.id; send({ type: 'details', id: entry.dataset.id, scopeKey: key }); }
   else toggleTreeItem(entry);
 }
-function galleryFilterGroup(title: string, key: 'sort' | 'scope' | 'marketplace', options: { label: string; value: string; disabled?: boolean }[], current: string) {
+function galleryFilterGroup(title: string, key: 'sort' | 'marketplace', options: { label: string; value: string; disabled?: boolean }[], current: string) {
   const group = el('fieldset', 'gallery-filter-group');
   group.id = `gallery-${key}`;
   group.append(el('legend', '', title));
@@ -1458,15 +1464,8 @@ function galleryFilterPanel(section: GallerySection) {
   order.disabled = section === 'dependencies' && dependencyView === 'tree';
   if (order.disabled) order.title = 'Dependency trees keep APM dependency order. Switch to List to sort packages.';
   panel.append(order);
-  const folders = state.scopes.filter(scope => scope.kind === 'workspace');
-  const scope = galleryFilterGroup('Scope', 'scope', [
-    { label: 'All scopes', value: '' },
-    { label: 'Workspace', value: 'workspace', disabled: !folders.length },
-    { label: 'Global', value: 'global', disabled: !state.scopes.some(scope => scope.kind === 'global') }
-  ], tokens.scope);
   const workspace = workspaceSelector();
-  if (workspace) scope.append(workspace);
-  panel.append(scope);
+  if (workspace) panel.append(workspace);
   const names = [...new Set(state.marketplaces.map(marketplace => marketplace.name))].sort((a, b) => a.localeCompare(b));
   if (tokens.marketplace && !names.includes(tokens.marketplace)) names.push(tokens.marketplace);
   panel.append(galleryFilterGroup('Marketplace', 'marketplace', [
@@ -1613,7 +1612,11 @@ root.addEventListener('click', event => {
   if (link) { event.preventDefault(); if (link.href) send({ type: 'external', url: link.href }); }
 });
 let filtersReported = false;
-const sharesSearch = (value?: State) => value?.mode === 'browser' || !!value?.gallery;
+const isGalleryState = (value?: State) => value?.mode === 'gallery' || !!value?.gallery;
+const sharesSearch = (value?: State) => value?.mode === 'browser' || isGalleryState(value);
+function acceptedStateSearch(value: State, search: string) {
+  return isGalleryState(value) ? withoutScopeFilter(search) : search;
+}
 window.addEventListener('message', (event: MessageEvent<{ type: string; state?: State; search?: string; section?: string }>) => {
   const shown = event.data?.section;
   if (event.data?.type === 'showSection' && (shown === 'marketplaces' || shown === 'mcp')) {
@@ -1627,7 +1630,7 @@ window.addEventListener('message', (event: MessageEvent<{ type: string; state?: 
   if (event.data?.type !== 'state' || !event.data.state) return;
   if (sharesSearch(event.data.state) && event.data.state.browserSearch !== undefined) {
     if (search !== event.data.state.browserSearch) limits = {};
-    search = event.data.state.browserSearch;
+    search = acceptedStateSearch(event.data.state, event.data.state.browserSearch);
   }
   if (event.data.state.mode === 'browser' && !filtersReported) {
     filtersReported = true; send({ type: 'filters', search });

@@ -686,10 +686,11 @@ for (const theme of ['dark', 'light', 'high-contrast']) {
     expect(filterBox.x + filterBox.width).toBeLessThan(main.x);
     expect(filterBox.y).toBeGreaterThan(nav.y + nav.height);
     const order = filters.getByRole('group', { name: 'Order by', exact: true });
-    await expect(filters.locator('legend')).toHaveText(['Order by', 'Scope', 'Marketplace']);
+    await expect(filters.locator('legend')).toHaveText(['Order by', 'Marketplace']);
+    await expect(filters.getByRole('group', { name: 'Scope', exact: true })).toHaveCount(0);
     await expect(order.getByRole('radio')).toHaveCount(3);
-    const orderBox = (await order.boundingBox())!, scopeBox = (await filters.getByRole('group', { name: 'Scope', exact: true }).boundingBox())!;
-    expect(orderBox.y + orderBox.height).toBeLessThan(scopeBox.y);
+    const orderBox = (await order.boundingBox())!, marketplaceBox = (await filters.getByRole('group', { name: 'Marketplace', exact: true }).boundingBox())!;
+    expect(orderBox.y + orderBox.height).toBeLessThan(marketplaceBox.y);
     expect(orderBox.x + orderBox.width).toBeLessThan(main.x);
     await expect(page.locator('.gallery-controls select')).toHaveCount(0);
     await expect(page.locator('.filter-button')).toHaveCount(0);
@@ -708,8 +709,6 @@ for (const theme of ['dark', 'light', 'high-contrast']) {
     await expect(filters.getByRole('radio', { name: 'copilot-plugins', exact: true })).toBeChecked();
     await expect(filters.getByRole('radio', { name: 'copilot-plugins', exact: true })).toBeFocused();
     await expect(cards.first().locator('strong')).toHaveText('package-22');
-    await filters.getByRole('radio', { name: 'Workspace', exact: true }).check();
-    await expect(cards).toHaveCount(1);
     await page.getByRole('button', { name: 'Clear search and filters', exact: true }).click();
     await expect(cards).toHaveCount(24);
     await expect(order.getByRole('radio', { name: 'Name (A-Z)', exact: true })).toBeChecked();

@@ -90,7 +90,7 @@ APM's dry-run output is a plan, not a file-by-file diff. Offline plans can be in
 | APM view | Choose **Update All** in **Updates**, or open an outdated package to update it individually. |
 | Package browser window | On the **Updates** page, select the update button on the **Project updates** or **Global updates** group to update only that scope. |
 
-**Update All** runs `apm update` once in each scope that has an available update. APM refreshes all dependencies in each affected scope, not just package rows left after text filtering. Use `@scope:workspace` or `@scope:global` to limit which scopes are updated; a group's update button in the package browser window updates only its own scope regardless of the filter. The confirmation lists the affected scopes.
+**Update All** in the APM view runs `apm update` once in each scope that has an available update. APM refreshes all dependencies in each affected scope, not just package rows left after text filtering. Use `@scope:workspace` or `@scope:global` to limit which scopes are updated. In the package browser window, each group's update button updates only its own scope. The confirmation lists the affected scopes.
 
 Packages pinned to a tag move to the latest tag reported by APM. The extension runs `apm install <package>#<tag>` to change the manifest pin. Other packages use `apm update` with the canonical lockfile identity, which can differ in casing from the installed directory. **Preview update** uses the same package identity as **Update**.
 
