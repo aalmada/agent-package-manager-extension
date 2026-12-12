@@ -1,5 +1,10 @@
 # APM - Agent Package Manager
 
+[![Validate extension](https://github.com/aalmada/agent-package-manager-extension/actions/workflows/ci.yml/badge.svg)](https://github.com/aalmada/agent-package-manager-extension/actions/workflows/ci.yml)
+[![VS Code Marketplace](https://img.shields.io/visual-studio-marketplace/v/antao-almada.apm-package-manager?label=VS%20Code%20Marketplace&logo=visualstudiocode)](https://marketplace.visualstudio.com/items?itemName=antao-almada.apm-package-manager)
+[![Open VSX](https://img.shields.io/open-vsx/v/antao-almada/apm-package-manager?label=Open%20VSX)](https://open-vsx.org/extension/antao-almada/apm-package-manager)
+[![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
+
 **APM for your editor**
 
 Share a code-review skill across your team's AI coding agents without copying files or asking anyone to switch editors.
@@ -10,16 +15,26 @@ Browse agent packages, preview what an install will change, and update your tool
 
 This extension is independently developed and is not part of the APM project.
 
-[Explore the extension](https://antaoalmada.dev/agent-package-manager-extension/) | [Install from VS Code Marketplace](https://marketplace.visualstudio.com/items?itemName=antao-almada.apm-package-manager) | [Get it on Open VSX](https://open-vsx.org/extension/antao-almada/apm-package-manager)
+[Explore the extension](https://antaoalmada.dev/agent-package-manager-extension/) | [VS Code Marketplace](https://marketplace.visualstudio.com/items?itemName=antao-almada.apm-package-manager) | [Open VSX](https://open-vsx.org/extension/antao-almada/apm-package-manager) | [Discussions](https://github.com/aalmada/agent-package-manager-extension/discussions)
+
+## Quick start
+
+1. Install **APM - Agent Package Manager** from the VS Code Marketplace or Open VSX.
+2. Open a trusted workspace and select the **APM** icon in the Activity Bar.
+3. Browse a marketplace, select a package, preview the install, and choose **Project** or **User** as the destination.
 
 <img src="docs/images/package-browser.png" width="340" alt="The APM view listing catalog, installed, and update packages with search and filters">
+
+### See it in action
+
+![Browse packages, inspect installed packages, and open package details in the APM extension](docs/images/apm-demo.gif)
 
 ## Highlights
 
 - **Get the APM CLI ready:** install or upgrade it from the extension, or point the extension to an existing executable.
 - **Browse and inspect packages:** search and filter marketplace catalogs, then explore package contents and documentation.
-- **Install with confidence:** preview changes, select versions, and install packages to a workspace or global user scope. Update or remove them from the same interface.
-- **See what needs updating:** view installed packages and available updates, separately for workspace and global scopes.
+- **Install with confidence:** preview changes, select versions, and install packages to a Project or User scope. Update or remove them from the same interface.
+- **See what needs updating:** view installed packages and available updates separately for Project and User scopes.
 - **Manage APM projects:** initialize projects, edit `apm.yml` and lockfiles with IntelliSense and local validation, and run project validation, compilation, and audits.
 - **Manage sources and access:** configure user and project marketplaces, connect to private repositories, and manage MCP servers.
 - **Use security and dependency tools:** inspect dependencies, export SBOMs, manage executable trust, and check marketplace health.
@@ -46,7 +61,7 @@ In your editor's **Extensions** view, search for **APM - Agent Package Manager**
 1. Open a trusted workspace and select the **APM** icon in the Activity Bar.
 2. If the APM CLI is unavailable, choose **Install APM CLI**. To upgrade it, run **APM: Install or Upgrade CLI**; to use an existing executable, set `apm.executablePath`.
 3. Browse the catalog. To add a user or project marketplace, choose **Add marketplace** in the view or run **APM: Manage Marketplaces**.
-4. Select a package and choose **Install**, then pick a workspace or global destination and confirm.
+4. Select a package and choose **Install**, then pick a Project or User destination and confirm.
 
 To install into a workspace that has no `apm.yml`, first choose **Initialize APM project** in the view or run **APM: Initialize Project**.
 
@@ -74,5 +89,6 @@ Browser-only editors and virtual workspaces are not supported. Package changes r
 - [APM documentation](https://microsoft.github.io/apm/).
 - [Report an issue](https://github.com/aalmada/agent-package-manager-extension/issues).
 - [Contributing](CONTRIBUTING.md).
+- [Discussions](https://github.com/aalmada/agent-package-manager-extension/discussions).
 - [Code of conduct](CODE_OF_CONDUCT.md).
 - [Security policy and private reporting](SECURITY.md).

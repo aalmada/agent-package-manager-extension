@@ -39,7 +39,7 @@ test('site loads from a project Pages path with working assets, anchors, and ins
     const href = await link.getAttribute('href');
     await expect(page.locator(href!)).toHaveCount(1);
   }
-  await expect(page.locator('.hero-screen img')).toHaveJSProperty('naturalWidth', 2200);
+  await expect(page.locator('.hero-screen img')).toHaveJSProperty('naturalWidth', 1200);
   await expect(page.getByRole('link', { name: 'Install from Marketplace' })).toHaveCount(2);
   await expect(page.getByRole('link', { name: 'Install from Marketplace' }).first()).toHaveAttribute('href', 'https://marketplace.visualstudio.com/items?itemName=antao-almada.apm-package-manager');
   await expect(page.getByRole('link', { name: 'Get it on Open VSX' }).first()).toHaveAttribute('href', 'https://open-vsx.org/extension/antao-almada/apm-package-manager');

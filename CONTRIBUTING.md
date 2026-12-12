@@ -7,10 +7,16 @@ Thanks for helping improve APM for VS Code. Keep changes focused, include tests 
 - Follow the [code of conduct](CODE_OF_CONDUCT.md).
 - Search [existing issues](https://github.com/aalmada/agent-package-manager-extension/issues) before submitting a [bug report or feature request](https://github.com/aalmada/agent-package-manager-extension/issues/new/choose).
 - Report vulnerabilities privately using the [security policy](SECURITY.md), not a public issue.
-- For a substantial feature or design change, open an issue to agree on scope before implementing it. Small fixes and documentation improvements can go straight to a pull request.
+- For questions and support, start in [Q&A](https://github.com/aalmada/agent-package-manager-extension/discussions/categories/q-a). For a substantial feature or UX idea, start in [Ideas](https://github.com/aalmada/agent-package-manager-extension/discussions/categories/ideas), then convert it to an issue once the scope is clear. Small fixes and documentation improvements can go straight to a pull request.
 - Look for [`good first issue`](https://github.com/aalmada/agent-package-manager-extension/labels/good%20first%20issue) or [`help wanted`](https://github.com/aalmada/agent-package-manager-extension/labels/help%20wanted) labels. Comment before starting an existing issue to avoid duplicating work.
 
 APM owns package resolution and mutations; this repository supplies the VS Code interface and adapters. If a problem reproduces directly in the CLI, check [APM's issues](https://github.com/microsoft/apm/issues).
+
+## Good first contribution
+
+Start with an issue labeled [`good first issue`](https://github.com/aalmada/agent-package-manager-extension/labels/good%20first%20issue). Comment on it with your intended approach, then wait for a maintainer to confirm the scope. For a larger change, use an early draft pull request and keep the patch focused.
+
+When an issue is unclear, ask in [Discussions Q&A](https://github.com/aalmada/agent-package-manager-extension/discussions/categories/q-a) instead of guessing requirements. Use [Ideas](https://github.com/aalmada/agent-package-manager-extension/discussions/categories/ideas) for proposals that are not yet implementation-ready.
 
 ## Development setup
 
@@ -131,4 +137,4 @@ The following settings are managed on GitHub, not by these files. Recheck them w
 - Keep the default Actions token read-only and prevent Actions from creating or approving pull requests. Review workflows from forks before allowing them to run; never execute untrusted pull request code through `pull_request_target` with privileged credentials.
 - Automatically delete merged branches. Apply `bug`, `enhancement`, `documentation`, `good first issue`, and `help wanted` labels as appropriate; issue-form labels must already exist.
 
-Discussions, funding links, automatic merging, and additional bots are optional. Add them only when there is a clear use and capacity to maintain them; inactive-issue automation can discourage contributors.
+Discussions are enabled for Q&A, ideas, polls, and community examples. Keep implementation-ready work in Issues and direct feature proposals to Ideas before opening an issue. Funding links, automatic merging, and additional bots remain optional; add them only when there is a clear use and capacity to maintain them. Avoid inactive-issue automation that can discourage contributors.

@@ -34,7 +34,7 @@ body:
     id: environment
     attributes:
       label: Environment
-      description: Include the OS and architecture where the extension runs, local or Remote Development (SSH, WSL, container), and workspace or global package scope if relevant.
+      description: Include the OS and architecture where the extension runs, local or Remote Development (SSH, WSL, container), and Project or User package scope if relevant.
     validations:
       required: true
   - type: textarea

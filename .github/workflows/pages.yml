@@ -7,6 +7,7 @@ on:
     paths:
       - site/**
       - scripts/build-site.mjs
+      - docs/images/apm-demo.gif
       - docs/images/package-browser-window.png
       - docs/images/package-details.png
       - docs/images/mcp-registry-search.png
