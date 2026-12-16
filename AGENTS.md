@@ -21,6 +21,15 @@ This TypeScript VS Code extension provides the interface and adapters for Agent 
 - Load `apm-extension-features` for APM product behavior that spans multiple folders.
 - Load `codebase-memory-exploration` for structural discovery and source relationship checks.
 
+## APM command output
+
+- Route every extension-exposed APM result through the shared result presenter in `src/apm/presentation.ts`.
+- Prefer APM JSON or another machine-readable format. Treat missing or malformed structured output as an explicit error with raw output preserved.
+- Render normalized summaries, tables, trees, diagnostics, scope, command, and exit status in the read-only result. Keep exact stdout and stderr in a collapsible raw-output section and the APM Output channel.
+- Use concise notifications for outcomes and a relevant **Open** or **Show Output** action; never put multiline CLI output in a notification.
+- Keep interactive commands in a dedicated VS Code task/terminal. Do not normalize terminal prompts, live streams, or project script output as completed reports.
+- Preserve specialized UIs for audits, Problems, dependency trees, package details, targets, and MCP discovery; feed them the same validated output model where practical.
+
 ## Development
 
 Use Node.js 22. Install dependencies from `package-lock.json` and run commands from the repository root.

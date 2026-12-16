@@ -78,7 +78,7 @@ Find which APM package deployed a file in the project.
 | Command Palette | Run **APM: Find File Owner** for the active editor's file. With no active file, the extension asks you to pick one. |
 | More APM Actions | Choose **Find File Owner**. |
 
-The extension runs `apm find` and opens the result in a read-only document. The file must be inside an APM project folder, and APM identifies only files it tracks.
+The extension runs `apm find`, shows a success notification, and opens tracked ownership results in a read-only document. The file must be inside an APM project folder. If no installed package owns the file, or APM cannot inspect ownership, the extension reports an explanatory error notification because APM identifies only files it tracks.
 
 ## Dependency reports
 

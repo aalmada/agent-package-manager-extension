@@ -122,17 +122,18 @@ async function steps() {
   await vscode.commands.executeCommand('apm.validate', manifestUri);
   assert.ok(!vscode.window.tabGroups.all.flatMap(group => group.tabs).some(tab => tab.label === 'APM Tools'));
   await vscode.commands.executeCommand('apm.previewCompile', manifestUri);
-  const previewDocument = vscode.workspace.textDocuments.find(document => document.uri.scheme === 'apm-result');
+  const previewDocument = vscode.workspace.textDocuments.find(document =>
+    document.uri.scheme === 'apm-result' && document.getText().includes('# Compilation preview'));
   assert.ok(previewDocument, 'Compilation preview uses the native read-only document provider');
   assert.match(previewDocument.getText(), /Compilation preview/);
   assert.equal(previewDocument.isDirty, false);
   await vscode.commands.executeCommand('workbench.action.closeActiveEditor');
   await vscode.commands.executeCommand('apm.auditWorkspace', manifestUri);
   const auditDocument = vscode.workspace.textDocuments.find(document =>
-    document.uri.scheme === 'apm-result' && document.getText().startsWith('Workspace audit - '));
+    document.uri.scheme === 'apm-result' && document.getText().includes('# Workspace audit - '));
   assert.ok(auditDocument, 'Workspace audit opens a read-only report');
   assert.match(auditDocument.getText(), /Result:[\s\S]*Scan coverage:[\s\S]*Findings returned:/);
-  assert.doesNotMatch(auditDocument.getText(), /"passed"\s*:/);
+  assert.doesNotMatch(auditDocument.getText().split('## Raw output')[0], /"passed"\s*:/);
   assert.equal(auditDocument.isDirty, false);
   await vscode.commands.executeCommand('workbench.action.closeActiveEditor');
   const manifestDocument = await vscode.workspace.openTextDocument(manifestUri);

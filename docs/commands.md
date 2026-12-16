@@ -2,6 +2,10 @@
 
 Every extension command starts with **APM:** in the Command Palette (**View** > **Command Palette**, or `Ctrl+Shift+P` / `Cmd+Shift+P`). Many commands are also available from the APM view, context menus, the editor title bar, or **More APM Actions**. This page lists where to find each one.
 
+## Command output
+
+APM commands use a consistent read-only result view with a summary, status, scope, command, parsed tables or JSON, diagnostics, and an expandable raw-output section. Concise notifications report the outcome without duplicating multiline CLI output. Interactive commands and project scripts remain in a VS Code terminal, while audits, dependency trees, targets, and MCP discovery retain their specialized views.
+
 ## Command Palette commands
 
 "Trusted" means the command appears only in a trusted workspace. "Folder" means it also needs an open workspace folder.

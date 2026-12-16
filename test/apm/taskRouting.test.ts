@@ -69,6 +69,7 @@ interface Harness {
   lifecycleWorkflows(): Promise<void>;
   dependencyReports(): Promise<void>;
   explainDependency(target?: unknown, scope?: Scope): Promise<void>;
+  findDependencyFile(target?: unknown): Promise<void>;
   moreActions(): Promise<void>;
   openPackageBrowser(): Promise<void>;
   resolvePackageBrowser(panel: object): void;
@@ -91,6 +92,7 @@ function harness(options: { failStart?: boolean; finishDuringStart?: boolean; fi
   supported?: boolean; rejectWithResult?: boolean;
   waitForVersions?: boolean; versionRef?: string;
   savePath?: string;
+  activeFile?: string;
   scope?: Scope } = {}) {
   const processListeners = new Set<(event: { execution: Execution; exitCode?: number }) => void>();
   const endListeners = new Set<(event: { execution: Execution }) => void>();
@@ -134,13 +136,17 @@ function harness(options: { failStart?: boolean; finishDuringStart?: boolean; fi
     Task, ProcessExecution, TaskScope: { Project: 1, User: 2 }, ViewColumn: { Active: 1 },
     TaskRevealKind: { Always: 1 }, TaskPanelKind: { Dedicated: 2 }, ProgressLocation: { Notification: 1 },
     QuickPickItemKind: { Separator: -1 },
-    Uri: {
-      file: (path: string) => ({ scheme: 'file', fsPath: path }),
-      parse: (value: string) => ({ toString: () => value, scheme: new URL(value).protocol.slice(0, -1) })
+    Uri: class {
+      private constructor(readonly scheme: string, readonly fsPath: string) {}
+      static file(path: string) { return new this('file', path); }
+      static from(value: { scheme: string; path: string }) { return new this(value.scheme, value.path); }
+      static parse(value: string) { return { toString: () => value, scheme: new URL(value).protocol.slice(0, -1) }; }
     },
+    FileType: { File: 1 },
     workspace: {
       isTrusted: options.trusted !== false,
       workspaceFolders: [root, '/other'].map(path => ({ uri: { scheme: 'file', fsPath: path } })),
+      fs: { stat: async () => ({ type: 1 }) },
       getConfiguration: (_section?: string, resource?: { fsPath: string }) => ({
         get: (key: string) => key === 'tasks.includeScripts'
           ? (resource && options.scriptsEnabledByRoot?.[resource.fsPath]) ?? options.scriptsEnabled ?? false : 'apm'
@@ -149,6 +155,9 @@ function harness(options: { failStart?: boolean; finishDuringStart?: boolean; fi
       openTextDocument: async (uri: { fsPath: string }) => { opened.push(uri.fsPath); return { uri, getText: () => readFileSync(uri.fsPath, 'utf8') }; }
     },
     window: {
+      activeTextEditor: options.activeFile
+        ? { document: { uri: { scheme: 'file', fsPath: options.activeFile } } }
+        : undefined,
       createWebviewPanel: () => assert.fail('Native commands must never create a Tools webview'),
       showTextDocument: async () => {},
       showInputBox: async (input: { title: string; validateInput?: (value: string) => string | undefined }) => {
@@ -1672,8 +1681,8 @@ test('native validation, previews and doctor execute without command forms or un
     assert.deepEqual(Array.from(host.argv[0]), [...args]);
     assert.equal(host.confirmations.length, 0);
     assert.equal(host.executions.length, 0);
-    assert.equal(host.previews.length, workflow === 'validate' ? 0 : 1);
-    assert.equal(host.notices.length, workflow === 'validate' ? 1 : 0);
+    assert.equal(host.previews.length, 1);
+    assert.equal(host.notices.length, 1);
     assert.equal(host.counts().serializations, 0);
   }
   const failed = harness({ output: () => ({ stdout: '', stderr: 'Validation failed', exitCode: 2 }) });
@@ -2916,6 +2925,59 @@ test('More APM actions picker exposes recently added workflows', async () => {
   Reflect.set(dev.extension, 'installPackage', async (...args: unknown[]) => { devArgs = args; });
   await dev.extension.moreActions();
   assert.deepEqual(devArgs, [undefined, false, false, true]);
+});
+
+test('Find File Owner reports an untracked file as a clear error', async () => {
+  const host = harness({
+    activeFile: '/project/.gitignore',
+    output: args => {
+      assert.deepEqual(Array.from(args), ['find', '.gitignore', '--path', '--source']);
+      return { stdout: '', stderr: "[x] '.gitignore' is not tracked by any installed package in apm.lock.yaml.\n", exitCode: 1 };
+    }
+  });
+  await assert.rejects(host.extension.findDependencyFile(), /No installed APM package owns \.gitignore\./);
+  assert.deepEqual(host.notices, []);
+  assert.deepEqual(host.errors, []);
+  assert.deepEqual(host.previews, []);
+});
+
+test('Find File Owner uses the Explorer URI instead of the active editor', async () => {
+  const host = harness({
+    activeFile: '/project/active.md',
+    output: args => {
+      assert.deepEqual(Array.from(args), ['find', '.gitignore', '--path', '--source']);
+      return { stdout: 'owner/package', stderr: '', exitCode: 0 };
+    }
+  });
+  await host.extension.findDependencyFile(host.vscode.Uri.file('/project/.gitignore'));
+  assert.equal(host.previews[0].title, 'APM file ownership: .gitignore');
+  assert.equal(host.previews[0].content, 'owner/package');
+  assert.deepEqual(host.notices, ['APM found the owner of .gitignore: owner/package']);
+});
+
+test('Find File Owner accepts a serialized Explorer URI', async () => {
+  const host = harness({
+    activeFile: '/project/active.md',
+    output: args => {
+      assert.deepEqual(Array.from(args), ['find', '.gitignore', '--path', '--source']);
+      return { stdout: 'owner/package', stderr: '', exitCode: 0 };
+    }
+  });
+  await host.extension.findDependencyFile({ scheme: 'file', path: '/project/.gitignore' });
+  assert.equal(host.previews[0].title, 'APM file ownership: .gitignore');
+  assert.equal(host.previews[0].content, 'owner/package');
+  assert.deepEqual(host.notices, ['APM found the owner of .gitignore: owner/package']);
+});
+
+test('Find File Owner preserves unexpected APM failures', async () => {
+  const host = harness({
+    activeFile: '/project/package.md',
+    output: () => ({ stdout: '', stderr: 'apm.lock.yaml is invalid.\n', exitCode: 1 })
+  });
+  await assert.rejects(host.extension.findDependencyFile(), /APM could not trace this file: apm\.lock\.yaml is invalid/);
+  assert.deepEqual(host.notices, []);
+  assert.deepEqual(host.previews, []);
+  assert.deepEqual(host.confirmations, []);
 });
 
 test('More APM actions opens the walkthrough last', async () => {

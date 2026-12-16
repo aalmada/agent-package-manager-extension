@@ -58,7 +58,8 @@ async function fixture(operation: (home: string) => Promise<void>) {
 test('help, local tasks and scripts never enumerate or inject repository credentials', async () => {
   const { auth, calls } = authentication([credential('team/repo-a', 'opaque-private-value')]);
   for (const args of [['--version'], ['install', '--help'], ['compile', '--watch'], ['deps', 'list'], ['run', 'script'],
-    ['view', 'installed-package'], ['config', 'set', 'target', 'copilot'], ['marketplace', 'list']]) {
+    ['find', '.agents/skills/example/SKILL.md', '--path', '--source'], ['view', 'installed-package'],
+    ['config', 'set', 'target', 'copilot'], ['marketplace', 'list']]) {
     assert.deepEqual(await cliEnvironment(auth, args, '/missing', '/missing'), {});
   }
   assert.equal(calls.length, 0);
