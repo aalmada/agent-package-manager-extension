@@ -125,3 +125,37 @@ test('duplicate skill groups merge multiple ownership claims for one physical pa
   assert.equal(groups[0].copies.length, 2);
   assert.deepEqual(groups[0].copies[0].ownershipClaims, ['owner/first', 'owner/second']);
 });
+
+test('inventory keeps metadata from the recorded active owner', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'apm-skill-active-owner-'));
+  try {
+    await mkdir(join(root, '.agents', 'skills', 'review'), { recursive: true });
+    await writeFile(join(root, '.agents', 'skills', 'review', 'SKILL.md'), '# Review\n');
+    await writeFile(join(root, 'apm.lock.yaml'), [
+      'dependencies:',
+      '  - repo_url: owner/first',
+      '    version: 1.0.0',
+      '    depth: 1',
+      '    deployed_files:',
+      '      - .agents/skills/review/SKILL.md',
+      '  - repo_url: owner/second',
+      '    version: 2.0.0',
+      '    depth: 2',
+      '    deployed_files:',
+      '      - .agents/skills/review/SKILL.md',
+      'deployments:',
+      '  - kind: project-relative',
+      '    value: .agents/skills/review/SKILL.md',
+      '    active_owner: owner/second',
+      ''
+    ].join('\n'));
+    const copies = await readSkillCopies({ kind: 'workspace', label: 'project', path: root });
+    assert.equal(copies.length, 1);
+    assert.equal(copies[0].packageName, 'owner/second');
+    assert.equal(copies[0].version, '2.0.0');
+    assert.equal(copies[0].source, 'owner/second');
+    assert.equal(copies[0].direct, false);
+    assert.equal(copies[0].activeOwner, true);
+    assert.deepEqual(copies[0].ownershipClaims, ['owner/first', 'owner/second']);
+  } finally { await rm(root, { recursive: true, force: true }); }
+});

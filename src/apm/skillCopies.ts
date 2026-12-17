@@ -75,14 +75,7 @@ export async function readSkillCopies(scope: Scope, deploymentRoot = scope.path)
     const deployment = byPath.get(value);
     const activeOwner = typeof deployment?.active_owner === 'string' ? deployment.active_owner : null;
     const claim = projectRoot ? `${scope.label} project root` : packageName(dep, identity);
-    const existing = copies.get(absolutePath);
-    if (existing) {
-      existing.ownershipClaims = [...new Set([...existing.ownershipClaims, claim])];
-      existing.activeOwner = existing.activeOwner === true || activeOwner === identity || activeOwner === '.' ? true :
-        existing.activeOwner === null && activeOwner === null ? null : false;
-      return;
-    }
-    copies.set(absolutePath, {
+    const candidate: SkillCopy = {
       name: basename(dirname(value)),
       relativePath: value.replaceAll('\\', '/'),
       absolutePath,
@@ -91,9 +84,21 @@ export async function readSkillCopies(scope: Scope, deploymentRoot = scope.path)
       version: projectRoot ? 'Project file' : typeof dep.version === 'string' && dep.version !== 'unknown' ? dep.version : 'Not specified',
       source: projectRoot ? `${scope.label} project` : packageSource(dep),
       direct: projectRoot || dep.depth === undefined || dep.depth === 1,
-      activeOwner: activeOwner === null ? null : activeOwner === identity || activeOwner === '.',
+      activeOwner: activeOwner === null ? null : activeOwner === identity || projectRoot && activeOwner === '.',
       ownershipClaims: [claim]
-    });
+    };
+    const existing = copies.get(absolutePath);
+    if (existing) {
+      const claims = [...new Set([...existing.ownershipClaims, claim])];
+      const preferred = candidate.activeOwner === true && existing.activeOwner !== true ? candidate : existing;
+      preferred.ownershipClaims = claims;
+      if (existing.activeOwner === true || candidate.activeOwner === true) preferred.activeOwner = true;
+      else if (existing.activeOwner === null && candidate.activeOwner === null) preferred.activeOwner = null;
+      else preferred.activeOwner = false;
+      copies.set(absolutePath, preferred);
+      return;
+    }
+    copies.set(absolutePath, candidate);
   };
   for (const dep of dependencies) {
     const identity = dependencyIdentity(dep);
@@ -112,6 +117,7 @@ export function duplicateSkillGroups(copies: readonly SkillCopy[]): { name: stri
     const existing = byPath.get(copy.absolutePath);
     if (existing) {
       existing.ownershipClaims = [...new Set([...existing.ownershipClaims, ...copy.ownershipClaims])];
+      if (copy.activeOwner === true && existing.activeOwner !== true) byPath.set(copy.absolutePath, { ...copy, ownershipClaims: existing.ownershipClaims });
       continue;
     }
     byPath.set(copy.absolutePath, copy);
