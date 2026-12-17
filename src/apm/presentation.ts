@@ -219,7 +219,7 @@ export function commandOutcome(
     ...result,
     command,
     scope,
-    status: options.cancelled ? 'cancelled' : result.exitCode === 0
+    status: options.cancelled ? 'cancelled' : options.error ? 'failed' : result.exitCode === 0
       ? options.warning ? 'warning' : 'success'
       : options.warning ? 'warning' : 'failed',
     ...(options.error ? { error: options.error } : {})

@@ -1600,7 +1600,7 @@ class ApmExtension implements vscode.Disposable {
     if (result.status === 'cancelled') {
       void vscode.window.showInformationMessage(`${title} was cancelled. Review the partial result and APM Output.`, 'Show Output')
         .then(choice => { if (choice) this.output.show(); });
-    } else if (result.exitCode !== 0) {
+    } else if (result.status === 'failed' || result.exitCode !== 0) {
       void vscode.window.showWarningMessage(`${title} reported findings or exited with code ${result.exitCode}. Review the result document and APM Output.`);
     } else {
       void vscode.window.showInformationMessage(`${title} completed. Review the result document for details.`);
@@ -2055,6 +2055,9 @@ class ApmExtension implements vscode.Disposable {
     const result = await this.executeMutation(scope, title, args, true);
     await this.showTextResult(title, `Exit code: ${result.exitCode}\n\n${inspectionOutput(result)}`, { result });
     if (result.status === 'cancelled') throw new Error(result.error ?? `${title} was cancelled. Partial changes may remain.`);
+    if (result.status === 'failed' && result.exitCode === 0) {
+      throw new Error(result.error ?? `${title} failed. Review the result document and APM Output.`);
+    }
     if (result.exitCode !== 0) throw new Error(`${title} failed. Review the result document and APM Output.`);
     void vscode.window.showInformationMessage(`${title} completed.`);
   }
@@ -3312,8 +3315,10 @@ class ApmExtension implements vscode.Disposable {
               if (!audit.passed && context.commandResult) context.commandResult.status = 'failed';
             }
           }
-          if (result.status === 'cancelled') context.extra.error = result.error;
-          else if (result.exitCode !== 0 && !context.extra.error) context.extra.error = `APM exited with code ${result.exitCode}. Review the result; diagnostic commands can report findings through a nonzero exit status.`;
+          if ((result.status === 'cancelled' || result.status === 'failed') && !context.extra.error) context.extra.error =
+            result.error ?? (result.exitCode !== 0
+              ? `APM exited with code ${result.exitCode}. Review the result; diagnostic commands can report findings through a nonzero exit status.`
+              : 'APM execution failed. Review the result document and APM Output.');
         } finally {
           this.operation = undefined; context.extra.busy = false; this.send(context);
         }

@@ -13,6 +13,10 @@ test('command outcomes preserve command, scope, status, and cancellation', () =>
     'apm install', 'User', { cancelled: true, error: 'APM operation cancelled.' });
   assert.equal(cancelled.status, 'cancelled');
   assert.match(cancelled.error!, /cancelled/);
+
+  const failedWithZeroExit = commandOutcome({ stdout: '', stderr: '', exitCode: 0 },
+    'apm audit', 'Project', { error: 'APM operation timed out.' });
+  assert.equal(failedWithZeroExit.status, 'failed');
 });
 
 test('CLI tables render as Markdown tables with concise summaries', () => {

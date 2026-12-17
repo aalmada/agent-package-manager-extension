@@ -236,6 +236,18 @@ test('changing an inline project ref displays it and edits the captured project'
   } finally { await rm(root, { recursive: true, force: true }); }
 });
 
+test('user marketplace removal verifies registry state before reporting success', async () => {
+  const { root, first, second } = await projects();
+  try {
+    const h = harness([first, second], [
+      { name: 'central', source: 'https://github.com/acme/catalog', ref: 'main' }
+    ]);
+    await assert.rejects(h.manager.run('remove', 'user', 'central'), /Could not remove marketplace central/);
+    assert.equal((h.outcomes[0] as { status: string }).status, 'failed');
+    assert.match((h.outcomes[0] as { error: string }).error, /still registered/);
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
 test('changing a user ref preserves and verifies its registered catalog path', async () => {
   const { root, first, second } = await projects();
   try {
