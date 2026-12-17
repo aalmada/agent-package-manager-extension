@@ -3005,31 +3005,46 @@ test('More APM actions picker exposes recently added workflows', async () => {
 
 test('duplicate skills compare project and user deployment copies', async () => {
   const host = harness({ picks: [0, 0] });
+  const previousApmHome = process.env.APM_HOME;
+  process.env.APM_HOME = '.custom-apm';
   const originalClient = Reflect.get(host.extension, 'client') as (scope?: Scope) => object;
+  const calls: { scope: Scope; deploymentRoot: string }[] = [];
   Reflect.set(host.extension, 'client', (scope: Scope) => ({
     ...originalClient(scope),
-    getSkillCopies: async () => scope.kind === 'workspace'
+    getSkillCopies: async (metadataScope: Scope, deploymentRoot: string) => {
+      calls.push({ scope: metadataScope, deploymentRoot });
+      return scope.kind === 'workspace'
       ? [{
         name: 'review', relativePath: '.agents/skills/review/SKILL.md',
         absolutePath: '/project/.agents/skills/review/SKILL.md', scope,
         packageName: 'acme/review-project', version: '1.0.0', source: 'acme/review-project', direct: true, activeOwner: true
+        , ownershipClaims: ['acme/review-project']
       }]
       : [{
         name: 'review', relativePath: '.agents/skills/review/SKILL.md',
         absolutePath: '/home/test/.apm/.agents/skills/review/SKILL.md', scope,
-        packageName: 'acme/review-user', version: '2.0.0', source: 'acme/review-user', direct: true, activeOwner: null
-      }]
+        packageName: 'acme/review-user', version: '2.0.0', source: 'https://user:secret@example.test/acme/review-user', direct: true, activeOwner: null,
+        ownershipClaims: ['acme/review-user']
+      }];
+    }
   }));
   Reflect.set(host.vscode.window, 'showInformationMessage', async (message: string, ...actions: string[]) => {
     host.notices.push(message);
     return actions[0];
   });
-  await host.extension.compareDuplicateSkills();
+  try { await host.extension.compareDuplicateSkills(); }
+  finally {
+    if (previousApmHome === undefined) delete process.env.APM_HOME;
+    else process.env.APM_HOME = previousApmHome;
+  }
   assert.equal(host.previews[0].title, 'Duplicate skill: review');
   assert.match(host.previews[0].content, /acme\/review-project/);
   assert.match(host.previews[0].content, /acme\/review-user/);
   assert.match(host.previews[0].content, /loaded copy is not reported/i);
+  assert.doesNotMatch(host.choices.at(-1)?.details.join(' ') ?? '', /secret/);
   assert.equal(host.commands.at(-1), 'vscode.diff');
+  assert.equal(calls.find(call => call.scope.kind === 'global')?.deploymentRoot, homedir());
+  assert.equal(calls.find(call => call.scope.kind === 'global')?.scope.path, join(homedir(), '.custom-apm'));
 });
 
 test('audit commands expose scoped policy, detail, cache, and drift controls', async () => {

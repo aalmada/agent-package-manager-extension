@@ -330,8 +330,8 @@ export class ApmClient {
       };
     }), dependencies);
   }
-  getSkillCopies(scope: Scope) {
-    return readSkillCopies(scope);
+  getSkillCopies(scope: Scope, deploymentRoot = scope.path) {
+    return readSkillCopies(scope, deploymentRoot);
   }
   async checkUpdates(scope: Scope, installed?: PackageItem[]): Promise<UpdateRow[]> {
     const result = await this.checked(['outdated', ...(scope.kind === 'global' ? ['--global'] : [])], scope.kind === 'global' ? this.home : scope.path);

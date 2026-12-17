@@ -34,6 +34,7 @@ export interface SkillCopy {
   source: string;
   direct: boolean;
   activeOwner: boolean | null;
+  ownershipClaims: string[];
 }
 export interface Marketplace {
   name: string;

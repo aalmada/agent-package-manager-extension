@@ -34,6 +34,7 @@ test('skill inventory preserves project and user deployment provenance', async (
     assert.equal(copies[0].version, '1.2.3');
     assert.equal(copies[0].activeOwner, true);
     assert.equal(copies[0].direct, true);
+    assert.deepEqual(copies[0].ownershipClaims, ['review-package']);
   } finally { await rm(root, { recursive: true, force: true }); }
 });
 
@@ -59,7 +60,8 @@ test('duplicate skill groups reject symlink escapes and match names case-insensi
 
   const base = {
     relativePath: '.agents/skills/review/SKILL.md', absolutePath: '/project/.agents/skills/review/SKILL.md',
-    packageName: 'acme/review', version: '1.0.0', source: 'acme/review', direct: true, activeOwner: true
+    packageName: 'acme/review', version: '1.0.0', source: 'acme/review', direct: true, activeOwner: true,
+    ownershipClaims: ['acme/review']
   };
   const copies = [
     { ...base, name: 'Review', scope: { kind: 'workspace' as const, label: 'project', path: '/project' } },
@@ -67,4 +69,59 @@ test('duplicate skill groups reject symlink escapes and match names case-insensi
       scope: { kind: 'global' as const, label: 'User', path: '/user' } }
   ];
   assert.equal(duplicateSkillGroups(copies)[0].copies.length, 2);
+});
+
+test('root project skills and custom user deployment roots are included', async () => {
+  const home = await mkdtemp(join(tmpdir(), 'apm-skill-home-'));
+  const metadata = join(home, '.custom-apm');
+  try {
+    await mkdir(join(home, '.agents', 'skills', 'root-skill'), { recursive: true });
+    await mkdir(metadata, { recursive: true });
+    await writeFile(join(home, '.agents', 'skills', 'root-skill', 'SKILL.md'), '# Root\n');
+    await writeFile(join(metadata, 'apm.lock.yaml'), [
+      'dependencies: []',
+      'local_deployed_files:',
+      '  - .agents/skills/root-skill/SKILL.md',
+      'deployments:',
+      '  - kind: project-relative',
+      '    value: .agents/skills/root-skill/SKILL.md',
+      '    active_owner: "."',
+      ''
+    ].join('\n'));
+    const copies = await readSkillCopies(
+      { kind: 'global', label: 'User', path: metadata }, home
+    );
+    assert.equal(copies.length, 1);
+    assert.equal(copies[0].packageName, 'User project root');
+    assert.equal(copies[0].activeOwner, true);
+    assert.deepEqual(copies[0].ownershipClaims, ['User project root']);
+  } finally { await rm(home, { recursive: true, force: true }); }
+});
+
+test('malformed lockfile collections are explicit inventory errors', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'apm-skill-invalid-'));
+  try {
+    await writeFile(join(root, 'apm.lock.yaml'), 'dependencies: not-a-list\n');
+    await assert.rejects(readSkillCopies({ kind: 'workspace', label: 'project', path: root }),
+      /dependencies must be a list/);
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+test('duplicate skill groups merge multiple ownership claims for one physical path', () => {
+  const base = {
+    name: 'review', relativePath: '.agents/skills/review/SKILL.md',
+    absolutePath: '/project/.agents/skills/review/SKILL.md',
+    scope: { kind: 'workspace' as const, label: 'project', path: '/project' },
+    packageName: 'owner/first', version: '1.0.0', source: 'owner/first',
+    direct: true, activeOwner: true as boolean | null, ownershipClaims: ['owner/first']
+  };
+  const groups = duplicateSkillGroups([
+    base,
+    { ...base, packageName: 'owner/second', ownershipClaims: ['owner/second'] },
+    { ...base, absolutePath: '/user/.agents/skills/review/SKILL.md', relativePath: '.agents/skills/review/SKILL.md',
+      scope: { kind: 'global' as const, label: 'User', path: '/user' } }
+  ]);
+  assert.equal(groups.length, 1);
+  assert.equal(groups[0].copies.length, 2);
+  assert.deepEqual(groups[0].copies[0].ownershipClaims, ['owner/first', 'owner/second']);
 });

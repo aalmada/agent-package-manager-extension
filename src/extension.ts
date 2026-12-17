@@ -1517,7 +1517,12 @@ class ApmExtension implements vscode.Disposable {
   }
   async compareDuplicateSkills() {
     this.requireTrust();
-    const copies = (await Promise.all(this.state.scopes.map(scope => this.client(scope).getSkillCopies(scope)))).flat();
+    const copies = (await Promise.all(this.state.scopes.map(scope => {
+      const metadataScope = scope.kind === 'global'
+        ? { ...scope, path: resolveApmHome(homedir(), homedir(), process.env.APM_HOME, 'skill inventory') }
+        : scope;
+      return this.client(scope).getSkillCopies(metadataScope, scope.kind === 'global' ? homedir() : scope.path);
+    }))).flat();
     const groups = duplicateSkillGroups(copies);
     if (!groups.length) {
       void vscode.window.showInformationMessage('No duplicate skill names were found in the project and user APM inventories.');
@@ -1540,6 +1545,7 @@ class ApmExtension implements vscode.Disposable {
       Version: copy.version,
       Direct: copy.direct ? 'Yes' : 'No',
       'APM active owner': copy.activeOwner === true ? 'Yes' : copy.activeOwner === false ? 'No' : 'Not reported',
+      'Ownership claims': copy.ownershipClaims.join(', '),
       Evidence: 'On-disk APM inventory only; VS Code/Copilot loaded copy is not reported',
       'Relative path': copy.relativePath,
       'Absolute path': copy.absolutePath,
@@ -1557,7 +1563,7 @@ class ApmExtension implements vscode.Disposable {
       vscode.window.showQuickPick(options.map(copy => ({
         label: `${copy.scope.kind === 'workspace' ? 'Project' : 'User'}: ${copy.scope.label}`,
         description: copy.relativePath,
-        detail: `${copy.packageName}${copy.version !== 'Not specified' ? `@${copy.version}` : ''} — ${copy.source}`,
+        detail: redact(`${copy.packageName}${copy.version !== 'Not specified' ? `@${copy.version}` : ''} — ${copy.source}`),
         copy
       })), { title, placeHolder: 'Choose a skill copy', ignoreFocusOut: true });
     if (choice === 'Open Copy') {
