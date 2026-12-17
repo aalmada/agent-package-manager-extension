@@ -166,7 +166,7 @@ export class McpManager {
     const result = await this.executeAndReport(scope, `Adding MCP server ${server}`, args, title,
       validateRegistry ? () => validateRegistry(scope) : undefined);
     if (result.status === 'cancelled') throw new Error(`Adding MCP server "${server}" was cancelled. Partial changes may remain.`);
-    if (result.exitCode !== 0) throw new Error(`APM could not add MCP server "${server}". Review the result document.`);
+    if (result.status !== 'success' || result.exitCode !== 0) throw new Error(`APM could not add MCP server "${server}". Review the result document.`);
     void vscode.window.showInformationMessage(`Added MCP server "${server}" to ${where}.`);
   }
 
@@ -202,7 +202,7 @@ export class McpManager {
     if (result.status === 'cancelled') {
       throw new Error(`Removed "${name}" from apm.yml, but the reinstall was cancelled. Agent configurations may still list it. Review the result document, fix the problem, and choose Install declared servers on the MCP servers page.`);
     }
-    if (result.exitCode !== 0) {
+    if (result.status !== 'success' || result.exitCode !== 0) {
       throw new Error(`Removed "${name}" from apm.yml, but ${install} failed, so agent configurations may still list it. Review the result document, fix the problem, and choose Install declared servers on the MCP servers page.`);
     }
     void vscode.window.showInformationMessage(`Removed MCP server "${name}" from ${where}.`);

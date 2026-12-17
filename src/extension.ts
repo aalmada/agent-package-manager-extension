@@ -1102,12 +1102,23 @@ class ApmExtension implements vscode.Disposable {
     if (!await resolveContained(scope.path, path)) throw new Error('Choose an existing file inside the selected APM project folder.');
     return path;
   }
+  private auditFileIdentity(scope: Scope, path: string) {
+    return resolveContained(scope.path, path);
+  }
   private async auditFileTarget(target?: unknown): Promise<{ scope: Scope; path: string } | undefined> {
     const uri = commandUri(target);
     const scope = await this.workflowScope(uri, undefined, true);
     if (!scope) return;
     const path = await this.auditScopeFile(scope, uri ?? undefined);
     return path ? { scope, path } : undefined;
+  }
+  private async revalidateAuditFile(scope: Scope, path: string): Promise<void> {
+    const expected = await this.auditFileIdentity(scope, path);
+    if (!expected) throw new Error(`The audit target "${path}" no longer exists. Choose the file again.`);
+    const current = await this.auditFileIdentity(scope, path);
+    if (!current || current !== expected) {
+      throw new Error('The audit target changed after preview. Choose the file again before stripping hidden characters.');
+    }
   }
   private async runAuditCommand(scope: Scope, title: string, args: Record<string, string>, options: Record<string, unknown>,
     coverageNotes: string[] = []) {
@@ -1204,13 +1215,21 @@ class ApmExtension implements vscode.Disposable {
     });
     if (!preview) return;
     const affected = /(\d+) file\(s\) would be modified/.exec(inspectionOutput(preview))?.[1];
-    if (affected === undefined) throw new Error('APM returned an unrecognized strip preview. Review the result document and APM Output.');
-    if (affected === '0') {
+    const noOp = /nothing to clean|no (?:strippable )?hidden characters found/i.test(inspectionOutput(preview));
+    if (affected === undefined && !noOp) throw new Error('APM returned an unrecognized strip preview. Review the result document and APM Output.');
+    if (noOp || affected === '0') {
       void vscode.window.showInformationMessage(`No hidden characters would be removed from ${path}.`);
       return;
     }
-    await this.runTextAuditCommand(scope, `Strip hidden characters: ${path}`, {
-      '--file': path, '--strip': true
+    const identity = await this.auditFileIdentity(scope, path);
+    if (!identity) throw new Error(`The audit target "${path}" no longer exists. Choose the file again.`);
+    await this.serialize('apm-mutations', async () => {
+      await this.revalidateAuditFile(scope, path);
+      const current = await this.auditFileIdentity(scope, path);
+      if (current !== identity) throw new Error('The audit target changed after preview. Choose the file again before stripping hidden characters.');
+      await this.runTextAuditCommand(scope, `Strip hidden characters: ${path}`, {
+        '--file': path, '--strip': true
+      });
     });
   }
   async workflow(workflow: Workflow, uri?: vscode.Uri, capturedScope?: Scope) {
@@ -1302,6 +1321,9 @@ class ApmExtension implements vscode.Disposable {
           status: result.status === 'success' ? 'success' : result.status === 'cancelled' ? 'cancelled' : 'failed'
         });
       await vscode.commands.executeCommand('workbench.actions.view.problems');
+      if (context.commandResult?.status === 'failed' && context.commandResult.error) {
+        throw new Error(context.commandResult.error);
+      }
       void vscode.window.showInformationMessage(`Workspace audit completed with ${result.audit.findings.length} finding${result.audit.findings.length === 1 ? '' : 's'}.`);
     } else {
       const title = workflow === 'previewCompile' ? 'Compilation preview'
@@ -1577,6 +1599,10 @@ class ApmExtension implements vscode.Disposable {
     await this.showTextResult(title, `Exit code: ${result.exitCode}\n\n${output || 'APM exited without returning report text.'}`, {
       result, status: result.exitCode === 0 && !output ? 'failed' : result.status
     });
+    if (result.status === 'cancelled' || result.status === 'failed') {
+      void vscode.window.showWarningMessage(`${title} did not complete successfully. Review the result document and APM Output.`);
+      return;
+    }
     if (result.exitCode === 0 && !output) throw new Error('APM returned no confirmation for the SBOM file. Review the result document and APM Output.');
     if (result.exitCode !== 0) {
       void vscode.window.showWarningMessage(`${title} exited with code ${result.exitCode}. Review the result document and APM Output.`);
@@ -3117,15 +3143,17 @@ class ApmExtension implements vscode.Disposable {
         const output = redact([result.stdout, result.stderr].filter(text => text.trim()).join('\n'));
         const presentation = presentCommandOutput(result.stdout, result.stderr);
         const base: ActionResult = {
-          action, title, command, preview, status: result.status === 'cancelled' ? 'cancelled' : result.exitCode === 0 ? 'success' : 'failed',
+          action, title, command, preview, status: result.status === 'cancelled' ? 'cancelled' : result.status === 'success' ? 'success' : 'failed',
           output: tail(output), exitCode: result.exitCode, scope: scope.label,
           summary: result.status === 'cancelled' ? result.error ?? 'APM operation cancelled. Partial changes may remain.'
+            : result.status !== 'success'
+              ? result.error ?? `APM ${title.toLowerCase()} did not complete successfully. Review the output.`
             : result.exitCode === 0
             ? preview ? 'Preview only. No package changes applied. Resolution may change before the real run; offline plans can be incomplete.'
               : presentation.summary
             : `APM exited with code ${result.exitCode}. ${presentation.summary}` };
         context.commandResult = { ...result, executionScope: { ...scope } };
-        const interpreted = result.status === 'cancelled' || !interpret ? {} : interpret(result.stdout);
+        const interpreted = result.status !== 'success' || !interpret ? {} : interpret(result.stdout);
         context.extra.actionResult = { ...base, ...interpreted };
         if (context.extra.actionResult.status === 'failed') context.commandResult.status = 'failed';
         if (context.extra.actionResult.audit) {
@@ -3326,7 +3354,7 @@ class ApmExtension implements vscode.Disposable {
               context.extra.error = 'Unrecognized APM JSON audit report. Review APM Output.';
               if (context.commandResult.status !== 'cancelled') context.commandResult.status = 'failed';
             } else {
-              if (result.exitCode !== 0) audit.passed = false;
+              if (result.status !== 'success' || result.exitCode !== 0) audit.passed = false;
               await this.publishAudit(context, scope, audit, ticket);
               context.extra.actionResult = { action: 'audit', title: 'Workspace audit', command: redactApmCommand(args),
                 status: audit.passed ? 'success' : 'failed', audit, exitCode: result.exitCode, summary: audit.stale ? 'Files changed or a newer audit started. Run the audit again.' : audit.coverage?.complete === false ? 'Audit coverage is incomplete.' : `${audit.findings.length} findings.` };

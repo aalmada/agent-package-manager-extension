@@ -305,7 +305,7 @@ test('successful sign-in retries a failed user marketplace registration', async 
     assert.equal(await h.manager.retryPendingUserRegistration(recovery), true);
     assert.equal(h.commands.length, 2);
     assert.deepEqual(h.registryCommands, [
-      ['marketplace', 'list'], ['marketplace', 'add', 'https://github.com/acme/private', '--name', 'private'],
+      ['marketplace', 'list'],
       ['marketplace', 'add', 'https://github.com/acme/private', '--name', 'private']
     ]);
     assert.ok(h.state.registrations.some(entry => entry.name === 'private'));

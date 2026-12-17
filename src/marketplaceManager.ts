@@ -306,12 +306,13 @@ export class MarketplaceManager {
       };
       try {
         const result = await this.execute(args, ADD_TIMEOUT);
-        const registered = await this.registered(args);
-        const verified = registered.some(candidate => matches(entry, candidate));
-        await this.host.showResult(`Marketplace registration: ${entry.name ?? defaultName(entry)}`, verified ? result : {
+        const verified = result.status === 'success'
+          ? (await this.registered(args)).some(candidate => matches(entry, candidate))
+          : false;
+        await this.host.showResult(`Marketplace registration: ${entry.name ?? defaultName(entry)}`, result.status === 'success' && !verified ? {
           ...result, status: 'failed', error: 'APM exited without registering the selected marketplace.'
-        });
-        if (result.exitCode !== 0 || !verified) {
+        } : result);
+        if (result.status !== 'success' || !verified) {
           const detail = summary(result);
           if (!recoveryActions(detail).includes('authentication')) this.pendingUserRegistrations.delete(id);
           throw new MarketplaceRegistrationError(`Could not register marketplace "${entry.name}": ${detail}`, marketplace, id);

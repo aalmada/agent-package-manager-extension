@@ -164,7 +164,10 @@ test('CI audit JSON is adapted to the shared audit result model', () => {
     passed: false,
     checks: [
       { name: 'lockfile-exists', passed: false, message: 'Missing lockfile.', details: ['Run apm install.'] },
-      { name: 'content-scan', passed: true, message: 'Complete.', primitive_coverage: [
+      { name: 'content-scan', passed: false, message: 'Unicode issue.', content_findings: [
+        { severity: 'critical', file: 'prompt.md', pointer: '/prompt', decoded_line: 3, decoded_column: 2,
+          message: 'Hidden character.' }
+      ], primitive_coverage: [
         { file: 'prompt.md', status: 'complete', target: 'copilot', kind: 'prompt' }
       ] }
     ],
@@ -175,6 +178,10 @@ test('CI audit JSON is adapted to the shared audit result model', () => {
   assert.deepEqual(report.findings[0], {
     severity: 'warning', file: 'apm.yml', message: 'Missing lockfile.',
     category: 'lockfile-exists', remediation: 'Run apm install.'
+  });
+  assert.deepEqual(report.findings[1], {
+    severity: 'critical', file: 'prompt.md', message: 'Hidden character.',
+    category: 'content-scan', pointer: '/prompt', decodedLine: 3, decodedColumn: 2
   });
   assert.equal(report.coverage?.complete, true);
   assert.equal(report.coverage?.primitives[0].file, 'prompt.md');

@@ -254,6 +254,7 @@ function harness(options: { failStart?: boolean; finishDuringStart?: boolean; fi
       }
       return path;
     },
+    auditFileIdentity: async (scope: Scope, path: string) => join(scope.path, path),
     allowRemoteImages: () => false,
     showTextResult: async (title: string, content: string, options?: {
       status?: string; result?: { status?: string; command?: string }
@@ -2787,7 +2788,7 @@ test('dependency reports check outdated packages and export SBOMs in both format
   });
   await failedExport.extension.dependencyReports();
   assert.match(failedExport.previews[0].content, /Exit code: 2[\s\S]*partial report[\s\S]*export failed/);
-  assert.match(failedExport.confirmations[1], /exited with code 2/);
+  assert.match(failedExport.confirmations[1], /did not complete successfully/);
   assert.equal(failedExport.notices.length, 0, 'Failed exports do not show a success notification');
 
   const cancelled = harness({ picks: [2, 0] });
@@ -3070,6 +3071,7 @@ test('audit file scope rejects symlink escapes outside the project', async () =>
     await writeFile(join(external, 'source.md'), 'external\n');
     await symlink(join(external, 'source.md'), join(root, 'source.md'));
     const host = harness({ root });
+    Reflect.deleteProperty(host.extension, 'auditFileIdentity');
     Reflect.deleteProperty(host.extension, 'containedFilePath');
     await assert.rejects(host.extension.auditFile(host.vscode.Uri.file(join(root, 'source.md'))), /symlink escapes/i);
     assert.equal(host.argv.length, 0);
@@ -3222,6 +3224,22 @@ test('native result documents redact command outcome and presentation overrides'
   assert.doesNotMatch(rendered, /stdout-token|stderr-secret|command-secret|scope@example|summary-secret|display-secret/);
   assert.match(rendered, /\[redacted\]/);
   assert.match(rendered, /APM operation timed out; partial changes may remain/);
+});
+
+test('package actions preserve failed execution status even with exit code zero', async () => {
+  const host = harness();
+  const item: PackageItem = {
+    id: 'sample', name: 'sample', marketplace: '', source: 'owner/sample',
+    version: '1.0.0', installed: false, scope: host.extension.state.scopes[0]
+  };
+  const panel: Panel = { mode: 'details', scope: item.scope, item, extra: {} };
+  Reflect.set(host.extension, 'executeCapturedCommand', async () => ({
+    stdout: '{}', stderr: '', exitCode: 0, command: 'apm install owner/sample',
+    scope: 'project', status: 'failed', error: 'APM operation timed out.'
+  }));
+  await host.extension.packageAction('install', panel, true);
+  assert.equal(panel.extra.actionResult?.status, 'failed');
+  assert.match(panel.extra.actionResult?.summary ?? '', /timed out/);
 });
 
 test('cancelled command outcomes retain partial process output', async () => {
@@ -3387,6 +3405,15 @@ test('workspace audit report surfaces success, incomplete coverage, stale result
   await assert.rejects(cancelled.extension.workflow('auditWorkspace'), /cancelled/i);
   assert.equal(cancelled.previewStatuses[0], 'cancelled');
   assert.doesNotMatch(cancelled.previews[0].content, /Result: Passed/);
+
+  const failedWithReport = harness();
+  Reflect.set(failedWithReport.extension, 'executeCapturedCommand', async () => ({
+    stdout: JSON.stringify({ passed: true, summary: {}, findings: [] }),
+    stderr: '', exitCode: 0, command: 'apm audit --format json',
+    scope: 'project', status: 'failed', error: 'APM operation timed out.'
+  }));
+  await assert.rejects(failedWithReport.extension.workflow('auditWorkspace'), /timed out/);
+  assert.equal(failedWithReport.previewStatuses[0], 'failed');
 });
 
 test('deployment explanations use native pickers and removed generic messages are rejected', async () => {
