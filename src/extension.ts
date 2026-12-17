@@ -1145,10 +1145,11 @@ class ApmExtension implements vscode.Disposable {
     await vscode.commands.executeCommand('workbench.actions.view.problems');
     return report;
   }
-  private async runTextAuditCommand(scope: Scope, title: string, options: Record<string, unknown>) {
+  private async runTextAuditCommand(scope: Scope, title: string, options: Record<string, unknown>,
+    beforeExecute?: () => Promise<void>) {
     const context: PanelContext = { mode: 'native', scope, extra: {} };
     this.nativeOperations.add(context);
-    try { await this.runCommand({ type: 'command', id: 'audit', args: {}, options }, context); }
+    try { await this.runCommand({ type: 'command', id: 'audit', args: {}, options }, context, undefined, beforeExecute); }
     finally { this.nativeOperations.delete(context); }
     if (!context.commandResult) return;
     await this.showContextResult(title, inspectionOutput(context.commandResult), context);
@@ -1223,13 +1224,12 @@ class ApmExtension implements vscode.Disposable {
     }
     const identity = await this.auditFileIdentity(scope, path);
     if (!identity) throw new Error(`The audit target "${path}" no longer exists. Choose the file again.`);
-    await this.serialize('apm-mutations', async () => {
+    await this.runTextAuditCommand(scope, `Strip hidden characters: ${path}`, {
+      '--file': path, '--strip': true
+    }, async () => {
       await this.revalidateAuditFile(scope, path);
       const current = await this.auditFileIdentity(scope, path);
       if (current !== identity) throw new Error('The audit target changed after preview. Choose the file again before stripping hidden characters.');
-      await this.runTextAuditCommand(scope, `Strip hidden characters: ${path}`, {
-        '--file': path, '--strip': true
-      });
     });
   }
   async workflow(workflow: Workflow, uri?: vscode.Uri, capturedScope?: Scope) {
@@ -3153,7 +3153,11 @@ class ApmExtension implements vscode.Disposable {
               : presentation.summary
             : `APM exited with code ${result.exitCode}. ${presentation.summary}` };
         context.commandResult = { ...result, executionScope: { ...scope } };
-        const interpreted = result.status !== 'success' || !interpret ? {} : interpret(result.stdout);
+        const canInterpret = !!interpret && (
+          result.status === 'success' ||
+          action === 'audit' && result.status === 'failed' && !result.error && !!result.exitCode
+        );
+        const interpreted = canInterpret ? interpret!(result.stdout) : {};
         context.extra.actionResult = { ...base, ...interpreted };
         if (context.extra.actionResult.status === 'failed') context.commandResult.status = 'failed';
         if (context.extra.actionResult.audit) {
@@ -3219,7 +3223,8 @@ class ApmExtension implements vscode.Disposable {
     await previous;
     try { return await operation(); } finally { resolve(); if (this.queues.get(key) === current) this.queues.delete(key); }
   }
-  private async runCommand(message: CommandRequest, context: PanelContext, inputLines?: readonly string[]) {
+  private async runCommand(message: CommandRequest, context: PanelContext, inputLines?: readonly string[],
+    beforeExecute?: () => Promise<void>) {
     this.requireTrust();
     if (this.commandTasks.has(context)) throw new Error('An APM task is already running on this page. Stop it before running another command.');
     if (context.controller) throw new Error('Another command is already running on this page.');
@@ -3229,7 +3234,7 @@ class ApmExtension implements vscode.Disposable {
     context.scope = scope;
     context.retry = () => {
       context.scope = scope;
-      return this.runCommand({ ...message, args: { ...message.args }, options: { ...message.options } }, context, inputLines);
+      return this.runCommand({ ...message, args: { ...message.args }, options: { ...message.options } }, context, inputLines, beforeExecute);
     };
     const options = { ...message.options };
     if ([...Object.values(message.args), ...Object.values(options)].some(value => typeof value === 'string' && containsUrlCredentials(value))) {
@@ -3332,6 +3337,7 @@ class ApmExtension implements vscode.Disposable {
         context.commandResult = undefined;
         context.extra.busy = true; context.extra.result = undefined; this.send(context);
         try {
+          await beforeExecute?.();
           const ticket = descriptor.id === 'audit' && options['--format'] === 'json' ? this.diagnostics.begin(scope.path) : undefined;
           const result = await this.executeCapturedCommand(scope, descriptor.label, args, {
             controller,

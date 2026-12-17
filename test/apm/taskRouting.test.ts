@@ -3063,6 +3063,27 @@ test('hidden-character stripping previews before the confirmed mutation', async 
   assert.match(host.previews[1].title, /Strip hidden characters/);
 });
 
+test('hidden-character stripping rechecks identity without nesting mutation queues', async () => {
+  const host = harness({
+    output: args => args.includes('--dry-run')
+      ? { stdout: '[i] 1 file(s) would be modified', stderr: '', exitCode: 0 }
+      : { stdout: '[i] Removed hidden characters from 1 file(s).', stderr: '', exitCode: 0 }
+  });
+  const prototype = Object.getPrototypeOf(host.extension);
+  let queued = 0;
+  Reflect.set(host.extension, 'serialize', async (_key: string, operation: () => Promise<unknown>) => {
+    queued++;
+    if (queued > 1) assert.fail('Strip apply acquired the mutation queue twice');
+    try { return await operation(); }
+    finally { queued--; }
+  });
+  Reflect.set(host.extension, 'auditFileIdentity', async () => '/project/source.md');
+  await host.extension.stripHiddenCharacters(host.vscode.Uri.file('/project/source.md'));
+  assert.equal(host.counts().serializations, 0);
+  assert.equal(host.argv.length, 2);
+  Reflect.set(host.extension, 'serialize', prototype.serialize);
+});
+
 test('audit file scope rejects symlink escapes outside the project', async () => {
   const root = await mkdtemp(join(tmpdir(), 'apm-audit-link-'));
   const external = await mkdtemp(join(tmpdir(), 'apm-audit-external-'));
@@ -3351,6 +3372,31 @@ test('package interpretation failures retain the captured full result', async ()
   assert.match(panel.extra.actionResult?.summary ?? '', /Unrecognized APM JSON audit report/);
   assert.equal(Reflect.get(panel, 'commandResult')?.stdout, 'not audit JSON');
   assert.equal(Reflect.get(panel, 'commandResult')?.status, 'failed');
+});
+
+test('package audit interprets findings from a nonzero completed result', async () => {
+  const item: PackageItem = {
+    id: 'installed::owner/package', name: 'package', marketplace: '', version: '1.2.0',
+    installed: true, scope: { kind: 'workspace', label: 'project', path: '/project' },
+    metadata: { cliIdentity: 'owner/package' }
+  };
+  const host = harness({
+    installed: [item],
+    output: () => ({
+      stdout: JSON.stringify({
+        passed: false, summary: { files_scanned: 1, critical: 1 },
+        findings: [{ severity: 'critical', file: 'prompt.md', message: 'Hidden character.' }]
+      }),
+      stderr: '', exitCode: 1
+    })
+  });
+  let published = 0;
+  Reflect.set(host.extension, 'publishAudit', async () => { published++; });
+  const panel: Panel = { mode: 'details', scope: item.scope, item, extra: {} };
+  await host.extension.packageAction('audit', panel);
+  assert.equal(panel.extra.actionResult?.status, 'failed');
+  assert.equal(panel.extra.actionResult?.audit?.findings.length, 1);
+  assert.equal(published, 1);
 });
 
 test('native audit opens a readable report and Problems even when findings cause a nonzero exit', async () => {
