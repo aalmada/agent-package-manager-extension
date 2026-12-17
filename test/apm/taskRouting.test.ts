@@ -3063,6 +3063,22 @@ test('hidden-character stripping previews before the confirmed mutation', async 
   assert.match(host.previews[1].title, /Strip hidden characters/);
 });
 
+test('hidden-character stripping retains the pre-preview target identity', async () => {
+  const host = harness({
+    output: args => args.includes('--dry-run')
+      ? { stdout: '[i] 1 file(s) would be modified', stderr: '', exitCode: 0 }
+      : { stdout: '[i] Removed hidden characters from 1 file(s).', stderr: '', exitCode: 0 }
+  });
+  let checks = 0;
+  Reflect.set(host.extension, 'auditFileIdentity', async () => {
+    checks++;
+    return checks === 1 ? '/project/source.md' : '/project/other.md';
+  });
+  await assert.rejects(host.extension.stripHiddenCharacters(host.vscode.Uri.file('/project/source.md')),
+    /changed after preview/);
+  assert.equal(host.argv.length, 1);
+});
+
 test('hidden-character stripping rechecks identity without nesting mutation queues', async () => {
   const host = harness({
     output: args => args.includes('--dry-run')
@@ -3245,6 +3261,18 @@ test('native result documents redact command outcome and presentation overrides'
   assert.doesNotMatch(rendered, /stdout-token|stderr-secret|command-secret|scope@example|summary-secret|display-secret/);
   assert.match(rendered, /\[redacted\]/);
   assert.match(rendered, /APM operation timed out; partial changes may remain/);
+});
+
+test('fallback result documents escape active Markdown', async () => {
+  const host = harness();
+  Reflect.deleteProperty(host.extension, 'showTextResult');
+  Reflect.set(host.extension, 'resultId', 0);
+  await Reflect.get(host.extension, 'showTextResult').call(host.extension, 'Marketplace catalog',
+    '![tracker](https://example.test/pixel)\n<https://example.test>');
+  const rendered = [...(Reflect.get(host.extension, 'results') as Map<string, string>).values()][0];
+  assert.doesNotMatch(rendered.split('## Redacted original output')[0], /^!\[/m);
+  assert.match(rendered, /## Result/);
+  assert.match(rendered, /!\\\[tracker\\\]\(https:\/\/example\.test\/pixel\)/);
 });
 
 test('package actions preserve failed execution status even with exit code zero', async () => {

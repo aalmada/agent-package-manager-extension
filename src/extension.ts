@@ -1211,6 +1211,8 @@ class ApmExtension implements vscode.Disposable {
     const targetFile = await this.auditFileTarget(target);
     if (!targetFile) return;
     const { scope, path } = targetFile;
+    const identity = await this.auditFileIdentity(scope, path);
+    if (!identity) throw new Error(`The audit target "${path}" no longer exists. Choose the file again.`);
     const preview = await this.runTextAuditCommand(scope, `Hidden-character strip preview: ${path}`, {
       '--file': path, '--strip': true, '--dry-run': true
     });
@@ -1222,8 +1224,6 @@ class ApmExtension implements vscode.Disposable {
       void vscode.window.showInformationMessage(`No hidden characters would be removed from ${path}.`);
       return;
     }
-    const identity = await this.auditFileIdentity(scope, path);
-    if (!identity) throw new Error(`The audit target "${path}" no longer exists. Choose the file again.`);
     await this.runTextAuditCommand(scope, `Strip hidden characters: ${path}`, {
       '--file': path, '--strip': true
     }, async () => {
@@ -1952,7 +1952,16 @@ class ApmExtension implements vscode.Disposable {
       scope: outcome.scope ? redact(outcome.scope) : undefined,
       summary: options.summary ? redact(options.summary) : undefined,
       display: options.display ? redact(options.display) : undefined
-    }) : content;
+    }) : formatCommandResult({
+      title,
+      status: options.status,
+      stdout: redact(content),
+      stderr: '',
+      command: options.command ? redact(options.command) : undefined,
+      scope: options.scope ? redact(options.scope) : undefined,
+      summary: options.summary ? redact(options.summary) : undefined,
+      display: options.display ? redact(options.display) : undefined
+    });
     const uri = vscode.Uri.from({ scheme: 'apm-result', path: `/${title.replace(/[^a-zA-Z0-9._-]/g, '-')}.md`, query: String(++this.resultId) });
     this.results.set(uri.toString(), formatted);
     await vscode.workspace.openTextDocument(uri);
