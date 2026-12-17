@@ -3170,12 +3170,21 @@ class ApmExtension implements vscode.Disposable {
         context.extra.actionResult = {
           ...base,
           ...interpreted,
-          ...(result.status !== 'success' || interpreted.status === 'failed'
+          ...(result.status === 'cancelled'
+            ? { status: 'cancelled' as const }
+            : result.status !== 'success' || interpreted.status === 'failed'
             ? { status: 'failed' as const }
             : result.status === 'success' && result.exitCode === 0 ? {} : { status: base.status })
         };
         if (action === 'audit' && context.extra.actionResult.audit && result.exitCode !== 0) {
           context.extra.actionResult.audit.passed = false;
+          const audit = context.extra.actionResult.audit;
+          const counts = Object.entries(audit.summary)
+            .filter(([key]) => key !== 'files_scanned' && key !== 'files_affected')
+            .map(([key, count]) => `${count} ${key}`).join(', ');
+          context.extra.actionResult.summary =
+            `Audit failed — ${audit.summary.files_scanned ?? 0} files scanned${counts ? `; ${counts}` : ''}` +
+            `${audit.coverage?.complete === false ? '; scan coverage is incomplete' : ''}.`;
         }
         if (context.extra.actionResult.status === 'failed') context.commandResult.status = 'failed';
         if (context.extra.actionResult.audit) {

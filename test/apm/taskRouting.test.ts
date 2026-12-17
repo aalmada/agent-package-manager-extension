@@ -3291,6 +3291,22 @@ test('package actions preserve failed execution status even with exit code zero'
   assert.match(panel.extra.actionResult?.summary ?? '', /timed out/);
 });
 
+test('package actions preserve cancellation status after result merging', async () => {
+  const host = harness();
+  const item: PackageItem = {
+    id: 'sample', name: 'sample', marketplace: '', source: 'owner/sample',
+    version: '1.0.0', installed: false, scope: host.extension.state.scopes[0]
+  };
+  const panel: Panel = { mode: 'details', scope: item.scope, item, extra: {} };
+  Reflect.set(host.extension, 'executeCapturedCommand', async () => ({
+    stdout: '{}', stderr: '', exitCode: -1, command: 'apm install owner/sample',
+    scope: 'project', status: 'cancelled', error: 'APM operation cancelled.'
+  }));
+  await host.extension.packageAction('install', panel, true);
+  assert.equal(panel.extra.actionResult?.status, 'cancelled');
+  assert.match(panel.extra.actionResult?.summary ?? '', /cancelled/);
+});
+
 test('cancelled command outcomes retain partial process output', async () => {
   const host = harness();
   const controller = new AbortController();
@@ -3445,6 +3461,8 @@ test('package audit cannot promote a nonzero exit to success', async () => {
   await host.extension.packageAction('audit', panel);
   assert.equal(panel.extra.actionResult?.status, 'failed');
   assert.equal(panel.extra.actionResult?.audit?.passed, false);
+  assert.match(panel.extra.actionResult?.summary ?? '', /^Audit failed/);
+  assert.doesNotMatch(panel.extra.actionResult?.summary ?? '', /^Passed/);
 });
 
 test('native audit opens a readable report and Problems even when findings cause a nonzero exit', async () => {
