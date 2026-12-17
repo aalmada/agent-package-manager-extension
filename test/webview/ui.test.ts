@@ -1012,8 +1012,11 @@ test('plugin page buttons run package actions and show results in place', async 
   assert.equal(JSON.stringify(page.messages.at(-1)), '{"type":"cancel"}');
 
   const commandOutput = 'project\nwith details\n';
-  page.state.actionResult = { action: 'update', title: 'Update sample', status: 'success', command: 'apm update sample', summary: 'Completed successfully.', output: commandOutput };
+  page.state.actionResult = { action: 'update', title: 'Update sample', status: 'success', command: 'apm update sample',
+    summary: 'Completed successfully.', output: commandOutput, exitCode: 0, scope: 'project' };
   page.update();
+  click('Open full result');
+  assert.equal(JSON.stringify(page.messages.at(-1)), '{"type":"openActionResult"}');
   assert.equal(page.document.querySelector<HTMLDetailsElement>('.action-output')!.open, true);
   assert.equal([...page.document.querySelectorAll('button')].some(b => b.textContent === 'Available versions'), false);
   const copy = page.document.querySelector<HTMLButtonElement>('.action-output-copy')!;

@@ -33,7 +33,7 @@ function hostedJsonCatalog(source: string): boolean {
   } catch { return false; }
 }
 
-const localCommands = new Set(['config', 'compile', 'deps', 'view', 'init', 'target', 'runtime', 'uninstall', 'cache']);
+const localCommands = new Set(['config', 'compile', 'deps', 'find', 'view', 'init', 'target', 'runtime', 'uninstall', 'cache']);
 const strictHostVersion = '0.39.2';
 const compatibilityError = 'This APM CLI cannot safely route different repository credentials within one operation. ' +
   'Package contents and README support separate accounts, but this operation requires upstream APM repository-credential routing. ' +

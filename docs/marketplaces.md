@@ -114,8 +114,10 @@ To show packages from a single marketplace, open the filter (funnel) menu and ch
 | **Check authored marketplace entries (offline)** | Validates the authored marketplace schema and cached refs without network access. |
 | **Show outdated authored marketplace packages (network)** | Looks for available upgrades to authored entries. |
 | **Show outdated authored marketplace packages (offline)** | Uses cached refs only. |
+| **Show outdated authored packages including prereleases (network)** | Includes prerelease upgrades in the report. |
 | **Validate a user-registered marketplace (network)** | Checks the structure and plugin schema of a marketplace from the user registry. |
 | **Audit user-registered marketplace dependencies (network)** | Checks whether plugin dependencies resolve through a marketplace from the user registry. |
+| **Strict audit of user-registered marketplace dependencies** | Also fails for bypasses, fetch errors, or no verified plugins. |
 
 Authoring checks use the project selected when the command opens, or ask you to choose one if the current scope is user. They need an authored `marketplace:` block in `apm.yml` or a legacy `marketplace.yml`; a consumer `marketplaces:` list is not enough. Validation and audit use the selected user-registered source, even when a project declares a different marketplace with the same name. They read the registry from `APM_HOME` when set, otherwise from `~/.apm`; use an absolute, relative, or current-user `~` path for `APM_HOME`. Project-only marketplaces are not available for these reports. Network and offline variants are labeled separately. Reports open in read-only documents. A report that exits with a nonzero code still opens, together with a warning notification, so you can review the findings.
 

@@ -97,6 +97,18 @@
         "title": "APM: Audit Workspace"
       },
       {
+        "command": "apm.auditOptions",
+        "title": "APM: Audit with Options..."
+      },
+      {
+        "command": "apm.auditFile",
+        "title": "APM: Audit File"
+      },
+      {
+        "command": "apm.auditStrip",
+        "title": "APM: Strip Hidden Characters..."
+      },
+      {
         "command": "apm.doctor",
         "title": "APM: Run Doctor"
       },
@@ -391,6 +403,16 @@
           "command": "apm.dependencies.find",
           "when": "resourceScheme == file && !explorerResourceIsFolder && isWorkspaceTrusted",
           "group": "apm@4"
+        },
+        {
+          "command": "apm.auditFile",
+          "when": "resourceScheme == file && !explorerResourceIsFolder && isWorkspaceTrusted",
+          "group": "apm@5"
+        },
+        {
+          "command": "apm.auditStrip",
+          "when": "resourceScheme == file && !explorerResourceIsFolder && isWorkspaceTrusted",
+          "group": "apm@6"
         }
       ],
       "editor/context": [
@@ -398,6 +420,16 @@
           "command": "apm.dependencies.find",
           "when": "resourceScheme == file && isWorkspaceTrusted",
           "group": "navigation@9"
+        },
+        {
+          "command": "apm.auditFile",
+          "when": "resourceScheme == file && isWorkspaceTrusted",
+          "group": "navigation@10"
+        },
+        {
+          "command": "apm.auditStrip",
+          "when": "resourceScheme == file && isWorkspaceTrusted",
+          "group": "navigation@11"
         }
       ],
       "view/title": [
@@ -635,6 +667,18 @@
         },
         {
           "command": "apm.auditWorkspace",
+          "when": "isWorkspaceTrusted && workspaceFolderCount != 0"
+        },
+        {
+          "command": "apm.auditOptions",
+          "when": "isWorkspaceTrusted && workspaceFolderCount != 0"
+        },
+        {
+          "command": "apm.auditFile",
+          "when": "isWorkspaceTrusted && workspaceFolderCount != 0"
+        },
+        {
+          "command": "apm.auditStrip",
           "when": "isWorkspaceTrusted && workspaceFolderCount != 0"
         },
         {

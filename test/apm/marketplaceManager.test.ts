@@ -32,6 +32,7 @@ function harness(projects: Scope[], registrations: Marketplace[] = []) {
     onSupports: undefined as (() => Promise<void>) | undefined,
     onExecute: undefined as ((args: string[]) => Promise<void>) | undefined,
     dropPath: false,
+    cancelExecute: false,
     failExecute: false,
     executeStderr: 'authentication required',
     failExecuteSources: new Set<string>()
@@ -113,8 +114,21 @@ function harness(projects: Scope[], registrations: Marketplace[] = []) {
       return { stdout: 'ok', stderr: '', exitCode: 0 };
     }
   };
+  const outcomes: unknown[] = [];
   const host = {
     home: projects[0].path, project: () => state.selected, client: () => client,
+    execute: async (_title: string, args: string[]) => {
+      const result = await client.execute(args);
+      return {
+        ...result,
+        command: `apm ${args.join(' ')}`,
+        scope: 'User',
+        status: state.cancelExecute ? 'cancelled' as const :
+          result.exitCode === 0 ? 'success' as const : 'failed' as const,
+        ...(state.cancelExecute ? { error: 'APM operation cancelled.' } : {})
+      };
+    },
+    showResult: async (_title: string, outcome: unknown) => { outcomes.push(outcome); },
     serialize: async (operation: () => Promise<void>) => operation(),
     log() {}, changed() {},
     authenticate: async (marketplace: Marketplace) => { authenticated.push(marketplace); },
@@ -129,7 +143,7 @@ function harness(projects: Scope[], registrations: Marketplace[] = []) {
   const constructor = module.exports.MarketplaceManager;
   if (typeof constructor !== 'function') throw new Error('MarketplaceManager was not exported.');
   const manager = Reflect.construct(constructor, [host]) as MarketplaceManager;
-  return { manager, state, prompts, warnings, commands, registryCommands, authenticated, checked };
+  return { manager, state, prompts, warnings, commands, registryCommands, authenticated, checked, outcomes };
 }
 
 test('project authentication and access checks use the effective marketplace source', async () => {
@@ -225,6 +239,31 @@ test('changing an inline project ref displays it and edits the captured project'
   } finally { await rm(root, { recursive: true, force: true }); }
 });
 
+test('user marketplace removal verifies registry state before reporting success', async () => {
+  const { root, first, second } = await projects();
+  try {
+    const h = harness([first, second], [
+      { name: 'central', source: 'https://github.com/acme/catalog', ref: 'main' }
+    ]);
+    await assert.rejects(h.manager.run('remove', 'user', 'central'), /Could not remove marketplace central/);
+    assert.equal((h.outcomes[0] as { status: string }).status, 'failed');
+    assert.match((h.outcomes[0] as { error: string }).error, /still registered/);
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+test('user marketplace removal preserves cancelled execution outcomes', async () => {
+  const { root, first, second } = await projects();
+  try {
+    const h = harness([first, second], [
+      { name: 'central', source: 'https://github.com/acme/catalog', ref: 'main' }
+    ]);
+    h.state.cancelExecute = true;
+    await assert.rejects(h.manager.run('remove', 'user', 'central'), /Could not remove marketplace central/);
+    assert.equal((h.outcomes[0] as { status: string }).status, 'cancelled');
+    assert.equal((h.outcomes[0] as { error: string }).error, 'APM operation cancelled.');
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
 test('changing a user ref preserves and verifies its registered catalog path', async () => {
   const { root, first, second } = await projects();
   try {
@@ -233,6 +272,8 @@ test('changing a user ref preserves and verifies its registered catalog path', a
       h.state.inputs = ['v2']; h.state.dropPath = dropPath;
       if (dropPath) await assert.rejects(h.manager.run('ref', 'user', 'team'), /Could not register marketplace/);
       else await h.manager.run('ref', 'user', 'team');
+      assert.equal((h.outcomes[0] as { command: string }).command,
+        'apm marketplace add https://github.com/acme/catalog --name team --ref v2 --path catalogs/custom.json --yes');
       assert.deepEqual(Array.from(h.commands[0]), [
         'marketplace', 'add', 'https://github.com/acme/catalog', '--name', 'team', '--ref', 'v2', '--path', 'catalogs/custom.json', '--yes'
       ]);
@@ -264,7 +305,7 @@ test('successful sign-in retries a failed user marketplace registration', async 
     assert.equal(await h.manager.retryPendingUserRegistration(recovery), true);
     assert.equal(h.commands.length, 2);
     assert.deepEqual(h.registryCommands, [
-      ['marketplace', 'list'], ['marketplace', 'add', 'https://github.com/acme/private', '--name', 'private'],
+      ['marketplace', 'list'],
       ['marketplace', 'add', 'https://github.com/acme/private', '--name', 'private']
     ]);
     assert.ok(h.state.registrations.some(entry => entry.name === 'private'));

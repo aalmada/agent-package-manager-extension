@@ -1,10 +1,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
 import { createRequire } from 'node:module';
-import { join, resolve } from 'node:path';
+import { isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { runInNewContext } from 'node:vm';
 import { buildSync } from 'esbuild';
 import type { Message, PackageSection, State } from '../../src/protocol';
@@ -68,7 +68,12 @@ interface Harness {
   restoreDependencies(frozen: boolean, scope?: Scope): Promise<void>;
   lifecycleWorkflows(): Promise<void>;
   dependencyReports(): Promise<void>;
+  auditWithOptions(): Promise<void>;
+  auditFile(target?: unknown): Promise<void>;
+  stripHiddenCharacters(target?: unknown): Promise<void>;
+  refreshDependencyTree(scope?: Scope): Promise<void>;
   explainDependency(target?: unknown, scope?: Scope): Promise<void>;
+  findDependencyFile(target?: unknown): Promise<void>;
   moreActions(): Promise<void>;
   openPackageBrowser(): Promise<void>;
   resolvePackageBrowser(panel: object): void;
@@ -91,6 +96,7 @@ function harness(options: { failStart?: boolean; finishDuringStart?: boolean; fi
   supported?: boolean; rejectWithResult?: boolean;
   waitForVersions?: boolean; versionRef?: string;
   savePath?: string;
+  activeFile?: string;
   scope?: Scope } = {}) {
   const processListeners = new Set<(event: { execution: Execution; exitCode?: number }) => void>();
   const endListeners = new Set<(event: { execution: Execution }) => void>();
@@ -100,8 +106,10 @@ function harness(options: { failStart?: boolean; finishDuringStart?: boolean; fi
   const errors: string[] = [];
   const errorActions: string[][] = [];
   const progressLocations: unknown[] = [];
+  const progressMessages: string[] = [];
   const pickers: { title: string; items: readonly { label: string }[] }[] = [];
-  const prompts: string[] = [], notices: string[] = [], previews: { title: string; content: string }[] = [], opened: string[] = [], commands: string[] = [];
+  const prompts: string[] = [], notices: string[] = [], previews: { title: string; content: string }[] = [];
+  const previewStatuses: string[] = [], previewCommands: string[] = [], opened: string[] = [], commands: string[] = [];
   const externals: string[] = [];
   const choices: { title: string; labels: string[]; details: (string | undefined)[] }[] = [];
   const executionScopes: (Scope | undefined)[] = [];
@@ -134,13 +142,17 @@ function harness(options: { failStart?: boolean; finishDuringStart?: boolean; fi
     Task, ProcessExecution, TaskScope: { Project: 1, User: 2 }, ViewColumn: { Active: 1 },
     TaskRevealKind: { Always: 1 }, TaskPanelKind: { Dedicated: 2 }, ProgressLocation: { Notification: 1 },
     QuickPickItemKind: { Separator: -1 },
-    Uri: {
-      file: (path: string) => ({ scheme: 'file', fsPath: path }),
-      parse: (value: string) => ({ toString: () => value, scheme: new URL(value).protocol.slice(0, -1) })
+    Uri: class {
+      private constructor(readonly scheme: string, readonly fsPath: string) {}
+      static file(path: string) { return new this('file', path); }
+      static from(value: { scheme: string; path: string }) { return new this(value.scheme, value.path); }
+      static parse(value: string) { return { toString: () => value, scheme: new URL(value).protocol.slice(0, -1) }; }
     },
+    FileType: { File: 1 },
     workspace: {
       isTrusted: options.trusted !== false,
       workspaceFolders: [root, '/other'].map(path => ({ uri: { scheme: 'file', fsPath: path } })),
+      fs: { stat: async () => ({ type: 1 }) },
       getConfiguration: (_section?: string, resource?: { fsPath: string }) => ({
         get: (key: string) => key === 'tasks.includeScripts'
           ? (resource && options.scriptsEnabledByRoot?.[resource.fsPath]) ?? options.scriptsEnabled ?? false : 'apm'
@@ -149,6 +161,9 @@ function harness(options: { failStart?: boolean; finishDuringStart?: boolean; fi
       openTextDocument: async (uri: { fsPath: string }) => { opened.push(uri.fsPath); return { uri, getText: () => readFileSync(uri.fsPath, 'utf8') }; }
     },
     window: {
+      activeTextEditor: options.activeFile
+        ? { document: { uri: { scheme: 'file', fsPath: options.activeFile } } }
+        : undefined,
       createWebviewPanel: () => assert.fail('Native commands must never create a Tools webview'),
       showTextDocument: async () => {},
       showInputBox: async (input: { title: string; validateInput?: (value: string) => string | undefined }) => {
@@ -193,7 +208,8 @@ function harness(options: { failStart?: boolean; finishDuringStart?: boolean; fi
       },
       withProgress: async (options: { location: unknown }, operation: (progress: object, cancellation: object) => Promise<object>) => {
         progressLocations.push(options.location);
-        return operation({}, { onCancellationRequested: () => ({ dispose() {} }) });
+        return operation({ report: (value: { message?: string }) => { if (value.message) progressMessages.push(value.message); } },
+          { onCancellationRequested: () => ({ dispose() {} }) });
       }
     },
     tasks: {
@@ -231,8 +247,22 @@ function harness(options: { failStart?: boolean; finishDuringStart?: boolean; fi
     marketplaceManager: { retryPendingUserRegistration: async () => false, pendingRegistration: () => undefined },
     settingsSync: { retry() {}, settled: async () => {} },
     commandEnvironment: async () => options.token ? { GITHUB_APM_PAT: options.token } : {},
+    containedFilePath: async (scope: Scope, uri: { scheme: string; fsPath: string }) => {
+      const path = relative(scope.path, uri.fsPath);
+      if (uri.scheme !== 'file' || !path || path === '..' || path.startsWith(`..${sep}`) || isAbsolute(path)) {
+        throw new Error('Choose a file inside the selected project.');
+      }
+      return path;
+    },
+    auditFileIdentity: async (scope: Scope, path: string) => join(scope.path, path),
     allowRemoteImages: () => false,
-    showTextResult: async (title: string, content: string) => { previews.push({ title, content }); },
+    showTextResult: async (title: string, content: string, options?: {
+      status?: string; result?: { status?: string; command?: string }
+    }) => {
+      previews.push({ title, content });
+      previewStatuses.push(options?.status ?? options?.result?.status ?? '');
+      previewCommands.push(options?.result?.command ?? '');
+    },
     publishAudit: async () => {},
     loadDetails: async () => {},
     commandTasks: new Map(), queues: new Map(), panels: new Map(), subscriptions: [],
@@ -268,7 +298,8 @@ function harness(options: { failStart?: boolean; finishDuringStart?: boolean; fi
   const run = (id: string, commandOptions: Record<string, unknown> = {}) =>
     extension.runCommand({ type: 'command', id, args: {}, options: commandOptions }, panel);
   return {
-    extension, panel, run, finish, executions, argv, executionInputs, executionScopes, capabilityChecks, registryCommands, choices, messages, confirmations, confirmationDetails, progressLocations, pickers, prompts, notices, errors, errorActions, previews, opened, commands, contexts, saved, vscode, externals,
+    extension, panel, run, finish, executions, argv, executionInputs, executionScopes, capabilityChecks, registryCommands, choices, messages, confirmations, confirmationDetails, progressLocations, progressMessages, pickers, prompts, notices, errors, errorActions, previews, previewStatuses, previewCommands, opened, commands, contexts, saved, vscode, externals,
+    ApmError: Reflect.get(module.exports, 'ApmError') as new (message: string, result?: { stdout: string; stderr: string; exitCode: number }) => Error,
     RepositoryAccessError: Reflect.get(module.exports, 'RepositoryAccessError') as new (repository: NonNullable<Panel['authenticationRepository']>) => Error,
     counts: () => ({ serializations, refreshes, terminations, processListeners: processListeners.size, endListeners: endListeners.size })
   };
@@ -1672,8 +1703,8 @@ test('native validation, previews and doctor execute without command forms or un
     assert.deepEqual(Array.from(host.argv[0]), [...args]);
     assert.equal(host.confirmations.length, 0);
     assert.equal(host.executions.length, 0);
-    assert.equal(host.previews.length, workflow === 'validate' ? 0 : 1);
-    assert.equal(host.notices.length, workflow === 'validate' ? 1 : 0);
+    assert.equal(host.previews.length, 1);
+    assert.equal(host.notices.length, 1);
     assert.equal(host.counts().serializations, 0);
   }
   const failed = harness({ output: () => ({ stdout: '', stderr: 'Validation failed', exitCode: 2 }) });
@@ -1731,7 +1762,7 @@ test('policy explanations and read-only trust reports bypass the contract mutati
   assert.equal(unsupported.argv.length, 0);
 
   const report = harness({
-    picks: [1],
+    picks: [2],
     output: args => ({ stdout: args.join(' '), stderr: '', exitCode: 0 })
   });
   await report.extension.reviewExecutableTrust();
@@ -1771,8 +1802,9 @@ test('executable trust reports preserve global scope without a workspace', async
   const global: Scope = { kind: 'global', label: 'User', path: '/home/test/.apm' };
   for (const [index, args] of [
     [0, ['policy', 'status', '--json', '--global']],
-    [1, ['approve', '--pending', '--global']],
-    [2, ['approve', '--list', '--global']]
+    [1, ['policy', 'status', '--json', '--no-cache', '--global']],
+    [2, ['approve', '--pending', '--global']],
+    [3, ['approve', '--list', '--global']]
   ] as const) {
     const host = harness({
       scope: global, picks: [index],
@@ -1787,7 +1819,7 @@ test('executable trust reports preserve global scope without a workspace', async
     assert.equal(host.confirmations.length, 0);
   }
 
-  const unsupported = harness({ scope: global, picks: [1], supported: false });
+  const unsupported = harness({ scope: global, picks: [2], supported: false });
   unsupported.extension.state.scopes = [global];
   await assert.rejects(unsupported.extension.reviewExecutableTrust(), /cannot report user executable trust/);
   assert.equal(unsupported.argv.length, 0);
@@ -1834,7 +1866,8 @@ test('marketplace health offers registered reports without a workspace and selec
   noWorkspace.extension.state.scopes = [global];
   await noWorkspace.extension.marketplaceHealth();
   assert.deepEqual(noWorkspace.choices[0].labels, [
-    'Validate a user-registered marketplace (network)', 'Audit user-registered marketplace dependencies (network)'
+    'Validate a user-registered marketplace (network)', 'Audit user-registered marketplace dependencies (network)',
+    'Strict audit of user-registered marketplace dependencies'
   ]);
   assert.deepEqual(Array.from(noWorkspace.argv[0]), ['marketplace', 'validate', 'central']);
   assert.equal(noWorkspace.executionScopes[0]?.kind, 'global');
@@ -1879,7 +1912,7 @@ test('marketplace validation and audit select the user registration, not a proje
     { name: 'project-only', source: 'https://project.example.test/only', projectDeclared: true }
   ];
   const registered = [{ name: 'central', source: 'https://user.example.test/catalog?token=synthetic-secret', ref: 'main', path: 'nested/marketplace.json' }];
-  for (const [index, command] of [[4, 'validate'], [5, 'audit']] as const) {
+  for (const [index, command, strict] of [[5, 'validate', false], [6, 'audit', false], [7, 'audit', true]] as const) {
     const host = harness({
       picks: [index, 0], marketplaces: project, registeredMarketplaces: registered,
       output: () => ({ stdout: 'Marketplace report.', stderr: '', exitCode: 0 })
@@ -1889,26 +1922,29 @@ test('marketplace validation and audit select the user registration, not a proje
     assert.match(host.choices[1].details[0]!, /User registry: https:\/\/user\.example\.test\/catalog\?token=\[redacted\]/);
     assert.match(host.choices[1].details[0]!, /nested\/marketplace\.json/);
     assert.doesNotMatch(host.choices[1].details[0]!, /synthetic-secret|project\.example/);
-    assert.deepEqual(Array.from(host.argv[0]), ['marketplace', command, 'central']);
-    assert.deepEqual(host.registryCommands, [['marketplace', command], ['marketplace', command, 'central']]);
+    assert.deepEqual(Array.from(host.argv[0]), ['marketplace', command, ...(strict ? ['--strict'] : []), 'central']);
+    assert.deepEqual(host.registryCommands, [
+      ['marketplace', command, ...(strict ? ['--strict'] : [])],
+      ['marketplace', command, ...(strict ? ['--strict'] : []), 'central']
+    ]);
     assert.equal(host.executionScopes[0]?.kind, 'global');
     assert.match(host.previews[0].title, /User registry/);
     assert.equal(host.confirmations.length, 0);
   }
 
-  const absent = harness({ picks: [4], marketplaces: project, registeredMarketplaces: [] });
+  const absent = harness({ picks: [5], marketplaces: project, registeredMarketplaces: [] });
   await assert.rejects(absent.extension.marketplaceHealth(), /No user-registered marketplaces/);
   assert.equal(absent.argv.length, 0);
 
-  const changed = harness({ picks: [4, 0], registryReads: [registered, [{ ...registered[0], ref: 'changed' }]] });
+  const changed = harness({ picks: [5, 0], registryReads: [registered, [{ ...registered[0], ref: 'changed' }]] });
   await assert.rejects(changed.extension.marketplaceHealth(), /selected user marketplace changed/i);
   assert.equal(changed.argv.length, 0);
 
-  const duplicate = harness({ picks: [4, 0], registeredMarketplaces: [registered[0], { ...registered[0], name: 'CENTRAL' }] });
+  const duplicate = harness({ picks: [5, 0], registeredMarketplaces: [registered[0], { ...registered[0], name: 'CENTRAL' }] });
   await assert.rejects(duplicate.extension.marketplaceHealth(), /duplicate marketplace names/i);
   assert.equal(duplicate.argv.length, 0);
 
-  const invalid = harness({ picks: [4, 0], registeredMarketplaces: [{ name: '--help', source: '/catalog' }] });
+  const invalid = harness({ picks: [5, 0], registeredMarketplaces: [{ name: '--help', source: '/catalog' }] });
   await assert.rejects(invalid.extension.marketplaceHealth(), /invalid name/i);
   assert.equal(invalid.argv.length, 0);
 });
@@ -2061,12 +2097,18 @@ test('MCP commands delegate to the manager and run mutations serialized with pro
   assert.deepEqual(runs, [['add'], ['remove', 'global', 'fetch', undefined]]);
 
   const global: Scope = { kind: 'global', label: 'User', path: '/home/test/.apm' };
-  const execute: (scope: Scope, title: string, args: string[]) => Promise<{ exitCode: number }> = Reflect.get(host.extension, 'executeMutation').bind(host.extension);
+  const execute: (scope: Scope, title: string, args: string[]) => Promise<{
+    exitCode: number; status: string; command: string; scope: string
+  }> = Reflect.get(host.extension, 'executeMutation').bind(host.extension);
   const result = await execute(global, 'Adding MCP server fetch', ['install', '--mcp', 'fetch', '--global']);
   assert.equal(result.exitCode, 0);
+  assert.equal(result.status, 'success');
+  assert.equal(result.command, 'apm install --mcp fetch --global');
+  assert.equal(result.scope, 'User');
   assert.deepEqual(Array.from(host.argv[0]), ['install', '--mcp', 'fetch', '--global']);
   assert.equal(host.executionScopes[0]?.kind, 'global');
   assert.deepEqual(host.progressLocations, [1]);
+  assert.ok(host.progressMessages.some(message => /Starting APM|Preparing authentication/.test(message)));
   assert.equal(host.counts().serializations, 1);
   assert.equal(host.counts().refreshes, 1);
 
@@ -2703,12 +2745,12 @@ test('lifecycle trust changes and forced initialization use confirmed APM mutati
 
 test('dependency reports check outdated packages and export SBOMs in both formats and scopes', async () => {
   const outdated = harness({
-    picks: [0],
+    picks: [0, 1, 2],
     scope: { kind: 'global', label: 'User', path: '/home/test/.apm' },
     output: () => ({ stdout: 'repo  v1  v2  git', stderr: '', exitCode: 0 })
   });
   await outdated.extension.dependencyReports();
-  assert.deepEqual(Array.from(outdated.argv[0]), ['outdated', '--global']);
+  assert.deepEqual(Array.from(outdated.argv[0]), ['outdated', '--global', '--verbose', '--parallel-checks', '8']);
   assert.match(outdated.previews[0].content, /repo\s+v1\s+v2/);
   assert.equal(outdated.confirmations.length, 0);
   assert.match(outdated.choices[0].labels[0], /network/);
@@ -2723,40 +2765,43 @@ test('dependency reports check outdated packages and export SBOMs in both format
   assert.equal(viewed.confirmations.length, 0);
 
   const saved = harness({
-    picks: [2, 1],
+    picks: [2, 1, 1], inputs: ['2026-01-01T00:00:00+00:00'],
     savePath: '/home/test/.apm/reports/apm-sbom.spdx.json',
     scope: { kind: 'global', label: 'User', path: '/home/test/.apm' },
     output: () => ({ stdout: 'Wrote SPDX SBOM.', stderr: '', exitCode: 0 })
   });
   await saved.extension.dependencyReports();
   assert.deepEqual(Array.from(saved.argv[0]), [
-    'lock', 'export', '--global', '--format', 'spdx', '--output', '/home/test/.apm/reports/apm-sbom.spdx.json'
+    'lock', 'export', '--global', '--format', 'spdx', '--timestamp', '2026-01-01T00:00:00+00:00',
+    '--output', '/home/test/.apm/reports/apm-sbom.spdx.json'
   ]);
   assert.match(saved.confirmations[0], /Write the spdx SBOM from User to/);
   assert.match(saved.previews[0].content, /Wrote SPDX SBOM/);
+  assert.equal(saved.previewCommands[0],
+    'apm lock export --global --format spdx --timestamp 2026-01-01T00:00:00+00:00 --output /home/test/.apm/reports/apm-sbom.spdx.json');
   assert.equal(saved.counts().refreshes, 0, 'SBOM export does not trigger an unrelated package refresh');
 
   const failedExport = harness({
-    picks: [2, 0],
+    picks: [2, 0, 0],
     savePath: '/project/apm-sbom.cdx.json',
     output: () => ({ stdout: 'partial report', stderr: 'export failed', exitCode: 2 })
   });
   await failedExport.extension.dependencyReports();
   assert.match(failedExport.previews[0].content, /Exit code: 2[\s\S]*partial report[\s\S]*export failed/);
-  assert.match(failedExport.confirmations[1], /exited with code 2/);
+  assert.match(failedExport.confirmations[1], /did not complete successfully/);
   assert.equal(failedExport.notices.length, 0, 'Failed exports do not show a success notification');
 
   const cancelled = harness({ picks: [2, 0] });
   await cancelled.extension.dependencyReports();
   assert.equal(cancelled.argv.length, 0, 'Cancelling the file picker does not run APM');
 
-  const declined = harness({ picks: [2, 0], savePath: '/project/apm-sbom.cdx.json', cancelConfirmation: true });
+  const declined = harness({ picks: [2, 0, 0], savePath: '/project/apm-sbom.cdx.json', cancelConfirmation: true });
   await declined.extension.dependencyReports();
   assert.equal(declined.argv.length, 0, 'Dismissing the SBOM write confirmation does not run APM');
 });
 
 test('explicit outdated reports serialize with marketplace updates without changing cached results', async () => {
-  const host = harness({ picks: [0], output: () => ({ stdout: 'repo  v1  v2  git', stderr: '', exitCode: 0 }) });
+  const host = harness({ picks: [0, 0, 0], output: () => ({ stdout: 'repo  v1  v2  git', stderr: '', exitCode: 0 }) });
   const prototype = Object.getPrototypeOf(host.extension);
   Reflect.set(host.extension, 'serialize', prototype.serialize);
   const snapshots: Map<string, unknown> = Reflect.get(host.extension, 'updateSnapshots');
@@ -2848,6 +2893,36 @@ test('dependency explanation selects an installed package or stops on cancellati
   await assert.rejects(harness().extension.explainDependency(), /No installed dependencies are available in project/);
 });
 
+test('invalid dependency tree reports are preserved before validation fails', async () => {
+  const invalid = harness({
+    output: () => ({ stdout: 'project\nnot a tree row', stderr: '', exitCode: 0 })
+  });
+  await assert.rejects(invalid.extension.refreshDependencyTree(), /unrecognized dependency tree format/);
+  assert.match(invalid.previews[0].content, /not a tree row/);
+  assert.equal(invalid.previewStatuses[0], 'failed');
+});
+
+test('malformed dependency and target reports open their captured output before failing', async () => {
+  const installed: PackageItem = {
+    id: 'installed::owner/package', name: 'package', marketplace: '', version: '1.2.0',
+    installed: true, metadata: { cliIdentity: 'owner/package' }
+  };
+  const explanation = harness({
+    installed: [installed], picks: [0],
+    output: () => ({ stdout: 'not JSON', stderr: 'shape error', exitCode: 0 })
+  });
+  await assert.rejects(explanation.extension.explainDependency(), /invalid dependency explanation.*result document/);
+  assert.match(explanation.previews[0].content, /not JSON/);
+  assert.equal(explanation.previewStatuses[0], 'failed');
+
+  const targets = harness({
+    output: () => ({ stdout: '{"target":"copilot"}', stderr: '', exitCode: 0 })
+  });
+  await assert.rejects(targets.extension.showTargets(), /expected an array/);
+  assert.match(targets.previews[0].content, /\{"target":"copilot"\}/);
+  assert.equal(targets.previewStatuses[0], 'failed');
+});
+
 test('the package browser loads dependency trees in place per scope and reuses the report as text', async () => {
   let output = { stdout: 'project (local)\n`-- owner/package@1.2.0\n    `-- 16 skills', stderr: '', exitCode: 0 };
   const host = harness({ output: () => output });
@@ -2888,10 +2963,17 @@ test('the package browser loads dependency trees in place per scope and reuses t
   assert.equal(tree?.root, undefined);
   await host.extension.handle({ type: 'dependencyTreeText', scopeKey: key }, gallery);
   assert.match(host.previews[1].content, /Exit code: 1[\s\S]*lockfile missing/);
+  assert.equal(host.previewStatuses[1], 'failed');
+
+  output = { stdout: 'project\nnot a tree row', stderr: '', exitCode: 0 };
+  await host.extension.handle({ type: 'dependencyTree', scopeKey: key }, gallery);
+  await host.extension.handle({ type: 'dependencyTreeText', scopeKey: key }, gallery);
+  assert.equal(host.previewStatuses[2], 'failed');
 
   await assert.rejects(host.extension.handle({ type: 'dependencyTree', scopeKey: 'workspace:/closed' }, gallery), /no longer available/);
+  output = { stdout: 'project (local)\n`-- owner/package@1.2.0\n    `-- 16 skills', stderr: '', exitCode: 0 };
   await host.extension.handle({ type: 'dependencyTree', scopeKey: key }, { mode: 'browser', extra: {} });
-  assert.equal(host.previews.length, 3, 'Outside the package browser window the tree opens as a text report');
+  assert.equal(host.previews.length, 4, 'Outside the package browser window the tree opens as a text report');
   assert.throws(() => parseMessage({ type: 'dependencyTree', scopeKey: 1 }), /Invalid dependency tree request/);
   assert.deepEqual(parseMessage({ type: 'install', scopeKey: 'global:/home/.apm' }), { type: 'install', scopeKey: 'global:/home/.apm' });
   assert.deepEqual(parseMessage({ type: 'updateAll' }), { type: 'updateAll' });
@@ -2900,26 +2982,196 @@ test('the package browser loads dependency trees in place per scope and reuses t
 });
 
 test('More APM actions picker exposes recently added workflows', async () => {
-  const host = harness({ picks: [8] });
+  const host = harness({ picks: [11] });
   let invoked = false;
   Reflect.set(host.extension, 'discoverMcpServers', async () => { invoked = true; });
   await host.extension.moreActions();
   assert.equal(invoked, true);
   assert.deepEqual(host.choices[0].labels, [
+    'Audit with Options', 'Strip Hidden Characters',
     'Dependency Reports', 'View Dependency Tree', 'Explain Dependency', 'Find File Owner',
     'Review Executable Trust', 'Manage Executable Trust', 'Explain Package Policy',
-    'Check Marketplace Health', 'Discover MCP Servers', 'Add MCP Server', 'Manage MCP Servers',
+    'Manage Marketplaces', 'Check Marketplace Health', 'Discover MCP Servers', 'Add MCP Server', 'Manage MCP Servers',
     'Manage Lifecycle Workflows', 'Restore Dependencies', 'Restore Dependencies (Frozen)', 'Install Development Dependency', 'Get Started'
   ]);
-  const dev = harness({ picks: [14] });
+  const dev = harness({ picks: [17] });
   let devArgs: unknown[] = [];
   Reflect.set(dev.extension, 'installPackage', async (...args: unknown[]) => { devArgs = args; });
   await dev.extension.moreActions();
   assert.deepEqual(devArgs, [undefined, false, false, true]);
 });
 
+test('audit commands expose scoped policy, detail, cache, and drift controls', async () => {
+  const report = (passed = false) => JSON.stringify({
+    passed, summary: { files_scanned: 1, files_affected: 0, warning: 1 }, findings: []
+  });
+  const configured = harness({
+    picks: [1, 1, [0, 1, 2, 3]], inputs: ['acme/apm-policy'],
+    output: () => ({ stdout: report(true), stderr: '', exitCode: 0 })
+  });
+  await configured.extension.auditWithOptions();
+  assert.deepEqual(Array.from(configured.argv[0]), [
+    'audit', '--verbose', '--format', 'json', '--ci', '--policy', 'acme/apm-policy',
+    '--no-cache', '--no-fail-fast', '--no-drift'
+  ]);
+  assert.match(configured.notices[0], /Reduced coverage:.*Install-replay drift/);
+  assert.equal(configured.previewStatuses[0], 'warning');
+  assert.match(configured.previews[0].content, /Requested coverage[\s\S]*Install-replay drift/);
+
+  const ciReport = JSON.stringify({
+    passed: true, checks: [{ name: 'lockfile-exists', passed: true, message: 'Lockfile exists.' }],
+    summary: { total: 1, passed: 1, failed: 0 }
+  });
+  const ci = harness({ picks: [1, 0, []], output: () => ({ stdout: ciReport, stderr: '', exitCode: 0 }) });
+  await ci.extension.auditWithOptions();
+  assert.deepEqual(Array.from(ci.argv[0]), ['audit', '--format', 'json', '--ci']);
+  assert.match(ci.previews[0].content, /Result: Passed/);
+
+  const file = harness({ output: () => ({ stdout: report(), stderr: '', exitCode: 1 }) });
+  await file.extension.auditFile(file.vscode.Uri.file('/project/source.md'));
+  assert.deepEqual(Array.from(file.argv[0]), [
+    'audit', '--file', 'source.md', '--format', 'json'
+  ]);
+
+  const compatible = harness({ output: () => ({ stdout: report(), stderr: '', exitCode: 1 }) });
+  const client = Reflect.get(compatible.extension, 'client') as (scope?: Scope) => object;
+  Reflect.set(compatible.extension, 'client', (scope?: Scope) => ({
+    ...client(scope),
+    supports: async (_command: string[], flags: string[]) => !flags.includes('--no-fail-fast')
+  }));
+  await compatible.extension.auditFile(compatible.vscode.Uri.file('/project/source.md'));
+  assert.deepEqual(Array.from(compatible.argv[0]), [
+    'audit', '--file', 'source.md', '--format', 'json'
+  ]);
+});
+
+test('hidden-character stripping previews before the confirmed mutation', async () => {
+  const host = harness({
+    output: args => args.includes('--dry-run')
+      ? { stdout: '[i] 1 file(s) would be modified', stderr: '', exitCode: 0 }
+      : { stdout: '[i] Removed hidden characters from 1 file(s).', stderr: '', exitCode: 0 }
+  });
+  await host.extension.stripHiddenCharacters(host.vscode.Uri.file('/project/source.md'));
+  assert.deepEqual(Array.from(host.argv[0]), [
+    'audit', '--file', 'source.md', '--strip', '--dry-run'
+  ]);
+  assert.deepEqual(Array.from(host.argv[1]), [
+    'audit', '--file', 'source.md', '--strip'
+  ]);
+  assert.match(host.confirmations[0], /Remove hidden Unicode characters from source\.md/);
+  assert.match(host.previews[0].title, /strip preview/i);
+  assert.match(host.previews[1].title, /Strip hidden characters/);
+});
+
+test('hidden-character stripping retains the pre-preview target identity', async () => {
+  const host = harness({
+    output: args => args.includes('--dry-run')
+      ? { stdout: '[i] 1 file(s) would be modified', stderr: '', exitCode: 0 }
+      : { stdout: '[i] Removed hidden characters from 1 file(s).', stderr: '', exitCode: 0 }
+  });
+  let checks = 0;
+  Reflect.set(host.extension, 'auditFileIdentity', async () => {
+    checks++;
+    return checks === 1 ? '/project/source.md' : '/project/other.md';
+  });
+  await assert.rejects(host.extension.stripHiddenCharacters(host.vscode.Uri.file('/project/source.md')),
+    /changed after preview/);
+  assert.equal(host.argv.length, 1);
+});
+
+test('hidden-character stripping rechecks identity without nesting mutation queues', async () => {
+  const host = harness({
+    output: args => args.includes('--dry-run')
+      ? { stdout: '[i] 1 file(s) would be modified', stderr: '', exitCode: 0 }
+      : { stdout: '[i] Removed hidden characters from 1 file(s).', stderr: '', exitCode: 0 }
+  });
+  const prototype = Object.getPrototypeOf(host.extension);
+  let queued = 0;
+  Reflect.set(host.extension, 'serialize', async (_key: string, operation: () => Promise<unknown>) => {
+    queued++;
+    if (queued > 1) assert.fail('Strip apply acquired the mutation queue twice');
+    try { return await operation(); }
+    finally { queued--; }
+  });
+  Reflect.set(host.extension, 'auditFileIdentity', async () => '/project/source.md');
+  await host.extension.stripHiddenCharacters(host.vscode.Uri.file('/project/source.md'));
+  assert.equal(host.counts().serializations, 0);
+  assert.equal(host.argv.length, 2);
+  Reflect.set(host.extension, 'serialize', prototype.serialize);
+});
+
+test('audit file scope rejects symlink escapes outside the project', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'apm-audit-link-'));
+  const external = await mkdtemp(join(tmpdir(), 'apm-audit-external-'));
+  try {
+    await mkdir(join(root, 'linked'));
+    await writeFile(join(external, 'source.md'), 'external\n');
+    await symlink(join(external, 'source.md'), join(root, 'source.md'));
+    const host = harness({ root });
+    Reflect.deleteProperty(host.extension, 'auditFileIdentity');
+    Reflect.deleteProperty(host.extension, 'containedFilePath');
+    await assert.rejects(host.extension.auditFile(host.vscode.Uri.file(join(root, 'source.md'))), /symlink escapes/i);
+    assert.equal(host.argv.length, 0);
+  } finally { await Promise.all([rm(root, { recursive: true, force: true }), rm(external, { recursive: true, force: true })]); }
+});
+
+test('Find File Owner reports an untracked file as a clear error', async () => {
+  const host = harness({
+    activeFile: '/project/.gitignore',
+    output: args => {
+      assert.deepEqual(Array.from(args), ['find', '.gitignore', '--path', '--source']);
+      return { stdout: '', stderr: "[x] '.gitignore' is not tracked by any installed package in apm.lock.yaml.\n", exitCode: 1 };
+    }
+  });
+  await assert.rejects(host.extension.findDependencyFile(), /No installed APM package owns \.gitignore\./);
+  assert.deepEqual(host.notices, []);
+  assert.deepEqual(host.errors, []);
+  assert.equal(host.previews[0].title, 'APM file ownership: .gitignore');
+  assert.match(host.previews[0].content, /not tracked/);
+});
+
+test('Find File Owner uses the Explorer URI instead of the active editor', async () => {
+  const host = harness({
+    activeFile: '/project/active.md',
+    output: args => {
+      assert.deepEqual(Array.from(args), ['find', '.gitignore', '--path', '--source']);
+      return { stdout: 'owner/package', stderr: '', exitCode: 0 };
+    }
+  });
+  await host.extension.findDependencyFile(host.vscode.Uri.file('/project/.gitignore'));
+  assert.equal(host.previews[0].title, 'APM file ownership: .gitignore');
+  assert.equal(host.previews[0].content, 'owner/package');
+  assert.deepEqual(host.notices, ['APM found the owner of .gitignore: owner/package']);
+});
+
+test('Find File Owner accepts a serialized Explorer URI', async () => {
+  const host = harness({
+    activeFile: '/project/active.md',
+    output: args => {
+      assert.deepEqual(Array.from(args), ['find', '.gitignore', '--path', '--source']);
+      return { stdout: 'owner/package', stderr: '', exitCode: 0 };
+    }
+  });
+  await host.extension.findDependencyFile({ scheme: 'file', path: '/project/.gitignore' });
+  assert.equal(host.previews[0].title, 'APM file ownership: .gitignore');
+  assert.equal(host.previews[0].content, 'owner/package');
+  assert.deepEqual(host.notices, ['APM found the owner of .gitignore: owner/package']);
+});
+
+test('Find File Owner preserves unexpected APM failures', async () => {
+  const host = harness({
+    activeFile: '/project/package.md',
+    output: () => ({ stdout: '', stderr: 'apm.lock.yaml is invalid.\n', exitCode: 1 })
+  });
+  await assert.rejects(host.extension.findDependencyFile(), /APM could not trace this file: apm\.lock\.yaml is invalid/);
+  assert.deepEqual(host.notices, []);
+  assert.equal(host.previews[0].title, 'APM file ownership: package.md');
+  assert.match(host.previews[0].content, /apm\.lock\.yaml is invalid/);
+  assert.deepEqual(host.confirmations, []);
+});
+
 test('More APM actions opens the walkthrough last', async () => {
-  const host = harness({ picks: [15] });
+  const host = harness({ picks: [18] });
   await host.extension.moreActions();
   assert.equal(host.choices[0].labels.at(-1), 'Get Started');
   assert.ok(host.commands.includes('workbench.action.openWalkthrough'));
@@ -2951,7 +3203,7 @@ test('More APM actions hides project-only workflows without hiding global report
   assert.ok(withWorkspace.choices[0].labels.includes('Find File Owner'));
   assert.ok(withWorkspace.choices[0].labels.includes('Manage Lifecycle Workflows'));
 
-  for (const [index, method] of [[3, 'reviewExecutableTrust'], [6, 'marketplaceHealth']] as const) {
+  for (const [index, method] of [[3, 'reviewExecutableTrust'], [7, 'marketplaceHealth']] as const) {
     const withoutWorkspace = harness({ scope: global, picks: [index] });
     withoutWorkspace.extension.state.scopes = [global];
     Reflect.set(withoutWorkspace.vscode.workspace, 'workspaceFolders', undefined);
@@ -2966,6 +3218,114 @@ test('More APM actions hides project-only workflows without hiding global report
     assert.equal(invoked, true);
     assert.equal(withoutWorkspace.argv.length, 0);
   }
+});
+
+test('package actions can reopen their structured full result', async () => {
+  const host = harness();
+  const panel = {
+    mode: 'details' as const,
+    extra: {
+      actionResult: {
+        action: 'install' as const, title: 'Install sample', status: 'success' as const,
+        command: 'apm install sample', summary: 'Installed.', exitCode: 0, scope: 'project'
+      }
+    },
+    commandResult: {
+      stdout: 'Installed sample', stderr: '', exitCode: 0,
+      command: 'apm install sample', scope: 'project', status: 'success',
+      executionScope: { kind: 'workspace' as const, label: 'project', path: '/project' }
+    }
+  };
+  await host.extension.handle(parseMessage({ type: 'openActionResult' }), panel as never);
+  assert.equal(host.previews[0].title, 'Install sample');
+  assert.match(host.previews[0].content, /Installed sample/);
+});
+
+test('native result documents redact command outcome and presentation overrides', async () => {
+  const host = harness();
+  Reflect.deleteProperty(host.extension, 'showTextResult');
+  Reflect.set(host.extension, 'resultId', 0);
+  await Reflect.get(host.extension, 'showTextResult').call(host.extension, 'Sensitive report',
+    'https://user:ignored@example.test', {
+      result: {
+        stdout: '{"endpoint":"https://user:stdout@example.test?token=stdout-token"}',
+        stderr: 'password=stderr-secret',
+        exitCode: 1, command: 'apm audit --token command-secret',
+        scope: 'Project https://user:scope@example.test', status: 'failed',
+        error: 'APM operation timed out; partial changes may remain.'
+      },
+      summary: 'authorization: summary-secret',
+      display: 'https://user:display@example.test?api_key=display-secret'
+    });
+  const rendered = [...(Reflect.get(host.extension, 'results') as Map<string, string>).values()][0];
+  assert.doesNotMatch(rendered, /stdout-token|stderr-secret|command-secret|scope@example|summary-secret|display-secret/);
+  assert.match(rendered, /\[redacted\]/);
+  assert.match(rendered, /APM operation timed out; partial changes may remain/);
+});
+
+test('fallback result documents escape active Markdown', async () => {
+  const host = harness();
+  Reflect.deleteProperty(host.extension, 'showTextResult');
+  Reflect.set(host.extension, 'resultId', 0);
+  await Reflect.get(host.extension, 'showTextResult').call(host.extension, 'Marketplace catalog',
+    '![tracker](https://example.test/pixel)\n<https://example.test>');
+  const rendered = [...(Reflect.get(host.extension, 'results') as Map<string, string>).values()][0];
+  assert.doesNotMatch(rendered.split('## Redacted original output')[0], /^!\[/m);
+  assert.match(rendered, /## Result/);
+  assert.match(rendered, /!\\\[tracker\\\]\(https:\/\/example\.test\/pixel\)/);
+});
+
+test('package actions preserve failed execution status even with exit code zero', async () => {
+  const host = harness();
+  const item: PackageItem = {
+    id: 'sample', name: 'sample', marketplace: '', source: 'owner/sample',
+    version: '1.0.0', installed: false, scope: host.extension.state.scopes[0]
+  };
+  const panel: Panel = { mode: 'details', scope: item.scope, item, extra: {} };
+  Reflect.set(host.extension, 'executeCapturedCommand', async () => ({
+    stdout: '{}', stderr: '', exitCode: 0, command: 'apm install owner/sample',
+    scope: 'project', status: 'failed', error: 'APM operation timed out.'
+  }));
+  await host.extension.packageAction('install', panel, true);
+  assert.equal(panel.extra.actionResult?.status, 'failed');
+  assert.match(panel.extra.actionResult?.summary ?? '', /timed out/);
+});
+
+test('package actions preserve cancellation status after result merging', async () => {
+  const host = harness();
+  const item: PackageItem = {
+    id: 'sample', name: 'sample', marketplace: '', source: 'owner/sample',
+    version: '1.0.0', installed: false, scope: host.extension.state.scopes[0]
+  };
+  const panel: Panel = { mode: 'details', scope: item.scope, item, extra: {} };
+  Reflect.set(host.extension, 'executeCapturedCommand', async () => ({
+    stdout: '{}', stderr: '', exitCode: -1, command: 'apm install owner/sample',
+    scope: 'project', status: 'cancelled', error: 'APM operation cancelled.'
+  }));
+  await host.extension.packageAction('install', panel, true);
+  assert.equal(panel.extra.actionResult?.status, 'cancelled');
+  assert.match(panel.extra.actionResult?.summary ?? '', /cancelled/);
+});
+
+test('cancelled command outcomes retain partial process output', async () => {
+  const host = harness();
+  const controller = new AbortController();
+  controller.abort();
+  Reflect.set(host.extension, 'client', () => ({
+    execute: async () => {
+      throw new host.ApmError('APM operation cancelled; partial changes may remain.', {
+        stdout: 'partial stdout', stderr: 'partial stderr', exitCode: -1
+      });
+    }
+  }));
+  const outcome = await Reflect.get(host.extension, 'executeCapturedCommand').call(
+    host.extension, { kind: 'workspace', label: 'project', path: '/project' },
+    'Audit', ['audit'], { controller }
+  );
+  assert.equal(outcome.status, 'cancelled');
+  assert.equal(outcome.stdout, 'partial stdout');
+  assert.equal(outcome.stderr, 'partial stderr');
+  assert.equal(outcome.exitCode, -1);
 });
 
 test('dependency links navigate to the package scope in the existing browser without running a tree command', async () => {
@@ -3040,6 +3400,71 @@ test('direct installation leaves source format support to APM', async () => {
   }
 });
 
+test('package interpretation failures retain the captured full result', async () => {
+  const item: PackageItem = {
+    id: 'installed::owner/package', name: 'package', marketplace: '', version: '1.2.0',
+    installed: true, scope: { kind: 'workspace', label: 'project', path: '/project' },
+    metadata: { cliIdentity: 'owner/package' }
+  };
+  const host = harness({
+    installed: [item],
+    output: () => ({ stdout: 'not audit JSON', stderr: '', exitCode: 0 })
+  });
+  const panel: Panel = { mode: 'details', scope: item.scope, item, extra: {} };
+  await host.extension.packageAction('audit', panel);
+  assert.equal(panel.extra.actionResult?.status, 'failed');
+  assert.match(panel.extra.actionResult?.summary ?? '', /Unrecognized APM JSON audit report/);
+  assert.equal(Reflect.get(panel, 'commandResult')?.stdout, 'not audit JSON');
+  assert.equal(Reflect.get(panel, 'commandResult')?.status, 'failed');
+});
+
+test('package audit interprets findings from a nonzero completed result', async () => {
+  const item: PackageItem = {
+    id: 'installed::owner/package', name: 'package', marketplace: '', version: '1.2.0',
+    installed: true, scope: { kind: 'workspace', label: 'project', path: '/project' },
+    metadata: { cliIdentity: 'owner/package' }
+  };
+  const host = harness({
+    installed: [item],
+    output: () => ({
+      stdout: JSON.stringify({
+        passed: false, summary: { files_scanned: 1, critical: 1 },
+        findings: [{ severity: 'critical', file: 'prompt.md', message: 'Hidden character.' }]
+      }),
+      stderr: '', exitCode: 1
+    })
+  });
+  let published = 0;
+  Reflect.set(host.extension, 'publishAudit', async () => { published++; });
+  const panel: Panel = { mode: 'details', scope: item.scope, item, extra: {} };
+  await host.extension.packageAction('audit', panel);
+  assert.equal(panel.extra.actionResult?.status, 'failed');
+  assert.equal(panel.extra.actionResult?.audit?.findings.length, 1);
+  assert.equal(published, 1);
+});
+
+test('package audit cannot promote a nonzero exit to success', async () => {
+  const item: PackageItem = {
+    id: 'installed::owner/package', name: 'package', marketplace: '', version: '1.2.0',
+    installed: true, scope: { kind: 'workspace', label: 'project', path: '/project' },
+    metadata: { cliIdentity: 'owner/package' }
+  };
+  const host = harness({
+    installed: [item],
+    output: () => ({
+      stdout: JSON.stringify({ passed: true, summary: { files_scanned: 1 }, findings: [] }),
+      stderr: 'Audit gate failed.', exitCode: 1
+    })
+  });
+  Reflect.set(host.extension, 'publishAudit', async () => {});
+  const panel: Panel = { mode: 'details', scope: item.scope, item, extra: {} };
+  await host.extension.packageAction('audit', panel);
+  assert.equal(panel.extra.actionResult?.status, 'failed');
+  assert.equal(panel.extra.actionResult?.audit?.passed, false);
+  assert.match(panel.extra.actionResult?.summary ?? '', /^Audit failed/);
+  assert.doesNotMatch(panel.extra.actionResult?.summary ?? '', /^Passed/);
+});
+
 test('native audit opens a readable report and Problems even when findings cause a nonzero exit', async () => {
   const host = harness({ output: () => ({ stdout: JSON.stringify({ passed: false, summary: { files_scanned: 2, critical: 1 },
     findings: [{ severity: 'critical', file: 'source.md', line: 3, message: 'Hidden character', remediation: 'Review source.' }] }), stderr: '', exitCode: 1 }) });
@@ -3069,12 +3494,38 @@ test('workspace audit report surfaces success, incomplete coverage, stale result
   });
   await stale.extension.workflow('auditWorkspace');
   assert.match(stale.previews[0].content, /Result: Out of date/);
+  assert.equal(stale.previewStatuses[0], 'failed');
   const failed = harness({ output: response({ passed: true, findings: [] }, 2) });
   await failed.extension.workflow('auditWorkspace');
   assert.match(failed.previews[0].content, /Result: Needs attention[\s\S]*APM exit code: 2/);
+  const semanticFailure = harness({ output: response({ passed: false, summary: { critical: 1 }, findings: [] }) });
+  await semanticFailure.extension.workflow('auditWorkspace');
+  assert.equal(semanticFailure.previewStatuses[0], 'failed');
   const malformed = harness({ output: () => ({ stdout: 'not JSON', stderr: 'error', exitCode: 2 }) });
   await assert.rejects(malformed.extension.workflow('auditWorkspace'), /Unrecognized APM JSON audit report/);
-  assert.equal(malformed.previews.length, 0);
+  assert.equal(malformed.previews[0].title, 'Workspace audit - project');
+  assert.match(malformed.previews[0].content, /not JSON/);
+  assert.equal(malformed.previewStatuses[0], 'failed');
+
+  const cancelled = harness({
+    rejectWithResult: true,
+    output: () => ({
+      stdout: JSON.stringify({ passed: true, summary: {}, findings: [] }),
+      stderr: '', exitCode: 0
+    })
+  });
+  await assert.rejects(cancelled.extension.workflow('auditWorkspace'), /cancelled/i);
+  assert.equal(cancelled.previewStatuses[0], 'cancelled');
+  assert.doesNotMatch(cancelled.previews[0].content, /Result: Passed/);
+
+  const failedWithReport = harness();
+  Reflect.set(failedWithReport.extension, 'executeCapturedCommand', async () => ({
+    stdout: JSON.stringify({ passed: true, summary: {}, findings: [] }),
+    stderr: '', exitCode: 0, command: 'apm audit --format json',
+    scope: 'project', status: 'failed', error: 'APM operation timed out.'
+  }));
+  await assert.rejects(failedWithReport.extension.workflow('auditWorkspace'), /timed out/);
+  assert.equal(failedWithReport.previewStatuses[0], 'failed');
 });
 
 test('deployment explanations use native pickers and removed generic messages are rejected', async () => {
@@ -3283,6 +3734,7 @@ test('install choices and package previews resolve the destination marketplace a
     const setup = (picks: number[], missing = false) => {
       const host = harness({ root, picks });
       host.extension.state.scopes[1] = { kind: 'workspace', label: 'other', path: other };
+      host.vscode.workspace.workspaceFolders[1].uri = { scheme: 'file', fsPath: other };
       host.extension.state.catalog = [entry(projectSource)];
       const originalClient = Reflect.get(host.extension, 'client') as (scope?: Scope) => object;
       Reflect.set(host.extension, 'client', (scope: Scope) => ({

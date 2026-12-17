@@ -9,6 +9,8 @@ import { githubEnvironment } from './authentication';
 const commands = {
   compile: ['compile'], watch: ['compile', '--watch'], validate: ['compile', '--validate'], audit: ['audit', '--ci']
 } as const;
+export const taskTimeoutMs = (workflow: ApmTaskDefinition['workflow']): number | null =>
+  workflow === 'audit' ? 30 * 60_000 : null;
 export interface ApmTaskDefinition extends vscode.TaskDefinition { type: 'apm'; workflow: keyof typeof commands | 'script'; script?: string }
 export function taskArguments(definition: ApmTaskDefinition): string[] {
   if (definition.workflow === 'script') {
@@ -75,6 +77,7 @@ export function registerApmTaskProvider(report: (message: string) => void,
         onDidWrite: write.event, onDidClose: close.event,
         open: () => {
           void (async () => {
+            let heartbeat: ReturnType<typeof setInterval> | undefined;
             try {
               if (!vscode.workspace.isTrusted) throw new Error('Trust this workspace before running APM tasks.');
               const validateTask = () => {
@@ -108,10 +111,18 @@ export function registerApmTaskProvider(report: (message: string) => void,
               const flags = args.filter(value => value.startsWith('--'));
               if (!await client.supports([args[0]], flags)) throw new Error('The installed APM does not support this task. Upgrade APM.');
               if (!validateTask()) return;
+              if (definition.workflow === 'audit') {
+                const started = Date.now();
+                heartbeat = setInterval(() => {
+                  const elapsed = Math.floor((Date.now() - started) / 60_000);
+                  write.fire(`\r\n[APM] Audit still running (${elapsed} minute${elapsed === 1 ? '' : 's'}). Press Terminate Task to cancel.\r\n`);
+                }, 60_000);
+                heartbeat.unref?.();
+              }
               if (definition.workflow === 'script' && scriptManifest !== await readProjectManifest(folder.uri.fsPath)) throw new Error('The manifest changed after script confirmation. Review and run the script again.');
               const run = () => {
                 if (!vscode.workspace.isTrusted) throw new Error('Workspace Trust changed before task execution.');
-                return client.execute(args, { timeoutMs: null, captureOutput: false });
+                return client.execute(args, { timeoutMs: taskTimeoutMs(definition.workflow), captureOutput: false });
               };
               const exitCode = definition.workflow === 'script'
                 ? await runScript(settings.get<string>('executablePath', 'apm'), args, folder, controller.signal)
@@ -123,7 +134,10 @@ export function registerApmTaskProvider(report: (message: string) => void,
               write.fire(`${message}\r\n`);
               if (!controller.signal.aborted) report(message);
               close.fire(controller.signal.aborted ? 130 : 1);
-            } finally { active.delete(controller); write.dispose(); close.dispose(); }
+            } finally {
+              if (heartbeat) clearInterval(heartbeat);
+              active.delete(controller); write.dispose(); close.dispose();
+            }
           })();
         },
         close: () => { controller.abort(); active.delete(controller); write.dispose(); close.dispose(); }

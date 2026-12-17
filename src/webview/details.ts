@@ -205,7 +205,7 @@ export function renderDetailSections(item: PackageItem, details: Record<string, 
 }
 
 const statusText: Record<ActionResult['status'], string> = { running: 'Running', success: 'Succeeded', failed: 'Failed', cancelled: 'Cancelled' };
-export function renderActionResult(result: ActionResult, cancel: () => void, navigate?: (id: string) => void): HTMLElement {
+export function renderActionResult(result: ActionResult, cancel: () => void, navigate?: (id: string) => void, openResult?: () => void): HTMLElement {
   const section = el('section', `action-result ${result.status}`);
   section.setAttribute('aria-live', 'polite');
   section.setAttribute('aria-busy', String(result.status === 'running'));
@@ -217,6 +217,10 @@ export function renderActionResult(result: ActionResult, cancel: () => void, nav
   section.append(heading, el('code', 'action-command', result.command));
   if (result.status === 'running') section.append(el('p', 'muted', 'Running… live output is in the APM output channel.'));
   if (result.summary) section.append(el('p', 'action-summary', result.summary));
+  if (result.status !== 'running' && result.exitCode !== undefined && openResult) {
+    const open = el('button', 'secondary', 'Open full result'); open.type = 'button'; open.addEventListener('click', openResult);
+    section.append(open);
+  }
   if (result.audit?.stale) section.append(el('p', 'notice warning', 'This audit is stale. Run it again before relying on its findings or scan coverage.'));
   if (result.audit?.coverage) {
     const coverage = result.audit.coverage;
@@ -272,7 +276,7 @@ export function renderActionResult(result: ActionResult, cancel: () => void, nav
         copyStatus.textContent = 'Could not copy output to clipboard.';
       }
     });
-    output.append(el('summary', '', 'Command output'), copy, copyStatus, el('pre', 'result', commandOutput));
+    output.append(el('summary', '', 'Recent command output'), copy, copyStatus, el('pre', 'result', commandOutput));
     section.append(output);
   }
   return section;

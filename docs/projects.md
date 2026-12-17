@@ -57,7 +57,7 @@ Manifest-driven features such as LSP declarations, lifecycle definitions, and re
 - **Preview compilation** runs `apm compile --dry-run` and opens the plan in read-only editors.
 - **Validate** runs `apm compile --validate`. Success shows a notification with **Show Output**; failure shows an error with [recovery actions](troubleshooting.md#recovery-actions).
 
-These commands run with cancellable progress and log to the **APM** output channel. Watch runs only as a [task](#tasks-and-scripts).
+These commands run with cancellable progress, show the elapsed time and latest redacted output line when available, and log to the **APM** output channel. A completed, failed, or cancelled captured command opens its normalized result document before reporting the outcome. Watch runs only as a [task](#tasks-and-scripts).
 
 ## Audit the workspace
 
@@ -68,6 +68,21 @@ These commands run with cancellable progress and log to the **APM** output chann
 | Tasks | Run the `audit` task, which uses `apm audit --ci`. |
 
 The workspace command runs `apm audit --format json` and opens a read-only report with the result, finding counts, remediation guidance, and scan coverage. It also publishes navigable findings to the **Problems** panel and opens it. Findings in decoded structured prompts open a read-only decoded document instead of a misleading physical line. Incomplete coverage is reported, never as a clean scan. Editing an affected document clears its stale Problems entries; run the audit again for an up-to-date report. The full CLI output remains in the **APM** output channel.
+
+Run **APM: Audit with Options...** from the Command Palette or **More APM Actions** to choose:
+
+- Workspace, whole-project CI/policy gate, installed-package, or file scope.
+- Automatic, custom, or skipped policy discovery.
+- Fresh policy retrieval instead of the cache.
+- Complete scanning after individual checks fail. This is off by default because exhaustive scans can take much longer; enable it only when the initial bounded audit requires every check.
+- Harmless findings, equivalent to `--verbose`.
+- Skipping the install-replay drift check for a faster but explicitly reduced-coverage audit.
+
+Policy, policy-cache, no-fail-fast, and install-replay drift controls are available only for the explicit **Whole-project CI audit**. Content-only audits for a package or file omit these CI-gate flags because APM does not apply them there. The result records the selected coverage and preserves the complete APM output. Normal workspace, package, file, and task audits use APM's fail-fast default. `--no-fail-fast` is opt-in through the CI audit options.
+
+To inspect a single file from the Command Palette, choose **APM: Audit File**, or use the file's Explorer or editor context menu.
+
+**APM: Strip Hidden Characters...** is a separate mutation. It first runs `apm audit --strip --dry-run` in text mode, because APM 0.39.2 does not allow JSON with strip/dry-run. It opens the preview report, and only after a separate confirmation runs the removal. The confirmation names the file and host; APM preserves emoji and ordinary whitespace.
 
 To audit a single package, use **Audit** on its page; see [Audit a package](managing-packages.md#audit-a-package).
 
@@ -101,6 +116,8 @@ To save a task in `.vscode/tasks.json`, use the `apm` task type:
 ```
 
 Supported `workflow` values are `compile`, `watch`, `validate`, `audit`, and `script`. Built-in workflows stream through a managed task terminal that redacts output. Running `compile` or `watch` asks for confirmation naming the workspace and host; `validate` and `audit` do not. Tasks check CLI capabilities when they run. Watch has no time limit and does not block package actions or settings synchronization.
+
+Audit tasks emit a one-minute heartbeat while APM is silent and stop with an explicit timeout after 30 minutes. Compile, validate, and watch retain their existing unbounded task behavior.
 
 ### Manifest scripts
 

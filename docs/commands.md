@@ -2,6 +2,16 @@
 
 Every extension command starts with **APM:** in the Command Palette (**View** > **Command Palette**, or `Ctrl+Shift+P` / `Cmd+Shift+P`). Many commands are also available from the APM view, context menus, the editor title bar, or **More APM Actions**. This page lists where to find each one.
 
+## Command output
+
+APM commands use a consistent read-only result view with a summary, status, scope, command, parsed tables or JSON, diagnostics, and separate stdout and stderr in an expandable redacted-output section. Package actions and other specialized views also offer **Open full result** after completion.
+
+Long-running captured commands show cancellable progress in the current view or a notification. Progress includes elapsed time and the latest redacted APM output line when available; the APM output channel retains the full live stream. Interactive commands and project scripts remain in a dedicated VS Code terminal, while audits, dependency trees, targets, and MCP discovery retain their specialized views.
+
+Concise notifications report the outcome without duplicating multiline CLI output. Failed and cancelled commands preserve their captured result before showing an error. User-invoked output is treated as redacted because APM credentials and prompted secret values are never displayed.
+
+The extension exposes curated controls rather than arbitrary APM flags. It keeps output format, CI mode, output-file routing, and package installation transport handled by the workflow. Experimental external scanners, raw compiler cleanup modes, executable-trust bypasses, and registry credentials remain CLI or configuration concerns until they have a dedicated, safe editor workflow. Useful read-only and reproducibility controls such as policy refresh, strict marketplace audits, prereleases, outdated concurrency, and SBOM timestamps are available in their focused commands.
+
 ## Command Palette commands
 
 "Trusted" means the command appears only in a trusted workspace. "Folder" means it also needs an open workspace folder.
@@ -15,7 +25,7 @@ Every extension command starts with **APM:** in the Command Palette (**View** > 
 | **APM: Restore Dependencies** | Install all dependencies declared in a chosen manifest. See [Restore declared dependencies](managing-packages.md#restore-declared-dependencies). | **Install declared servers** on the MCP servers page; More APM Actions | Trusted |
 | **APM: Restore Dependencies (Frozen)** | Restore only if the lockfile matches the chosen manifest. | More APM Actions | Trusted |
 | **APM: Open Package Browser** | Browse packages in a large window. See [Package browser window](package-browser.md#package-browser-window). | **Open Package Browser** in the APM view toolbar | Always |
-| **APM: Manage Marketplaces** | Open the package browser on **Marketplaces** to add, change, copy, or remove project and user marketplaces. See [Marketplaces](marketplaces.md#manage-marketplaces). | **Add marketplace** in the APM view; **Marketplaces** in the package browser | Always; changes require a trusted workspace |
+| **APM: Manage Marketplaces** | Open the package browser on **Marketplaces** to add, change, copy, or remove project and user marketplaces. See [Marketplaces](marketplaces.md#manage-marketplaces). | **Add marketplace** in the APM view; **Marketplaces** in the package browser; More APM Actions | Always; changes require a trusted workspace |
 | **APM: Install or Upgrade CLI** | Install or upgrade the APM CLI. See [Set up the APM CLI](getting-started.md#set-up-the-apm-cli). | **Install APM CLI** in the APM view; **Update APM** in compatibility notifications | Always |
 | **APM: Get Started** | Open the **Get Started with APM** walkthrough. See [Walkthrough](getting-started.md#walkthrough). | **Welcome** > **Walkthroughs**; More APM Actions | Always |
 | **APM: Run Doctor** | Run `apm doctor` and open the health check in a read-only document. | **Run Doctor** in error notifications | Trusted |
@@ -32,6 +42,9 @@ Every extension command starts with **APM:** in the Command Palette (**View** > 
 | **APM: Preview Compilation** | Open the `apm compile --dry-run` plan in read-only editors. | `apm.yml` editor title | Trusted, folder |
 | **APM: Validate Manifest and Primitives** | Run `apm compile --validate`. | `apm.yml` editor title; `apm.yml` Explorer context menu; `validate` task | Trusted, folder |
 | **APM: Audit Workspace** | Open a read-only audit report and publish findings to **Problems**. | `apm.yml` Explorer context menu; `audit` task | Trusted, folder |
+| **APM: Audit with Options...** | Choose workspace, package, or file scope; policy handling; policy-cache refresh; complete-scan behavior; harmless findings; and drift coverage. | More APM Actions | Trusted, folder |
+| **APM: Audit File** | Audit one selected file in the project. | Explorer and editor context menus | Trusted, folder |
+| **APM: Strip Hidden Characters...** | Preview then confirm removal of hidden Unicode characters from one file. | Explorer and editor context menus; More APM Actions | Trusted, folder |
 | **APM: Run Script** | Pick and run a named manifest script as a task. See [Manifest scripts](projects.md#manifest-scripts). | **Tasks: Run Task** | Trusted, folder; the selected folder must enable `apm.tasks.includeScripts` to run |
 | **APM: Manage Lifecycle Workflows** | Inspect, test, run, and trust lifecycle scripts. See [Lifecycle workflows](projects.md#lifecycle-workflows). | More APM Actions | Trusted, folder |
 
@@ -60,11 +73,12 @@ Every extension command starts with **APM:** in the Command Palette (**View** > 
 
 **More APM Actions** groups the less frequent workflows in one searchable picker. Open **More APM Action...** from the **...** menu at the top right of the APM view, or run **APM: More APM Action...** from the Command Palette. It contains:
 
+- **Audit with Options** and **Strip Hidden Characters**.
 - **Dependency Reports**, **View Dependency Tree**, **Explain Dependency**, and **Find File Owner**.
 - **Restore Dependencies** and **Restore Dependencies (Frozen)**.
 - **Install Development Dependency**.
 - **Review Executable Trust**, **Manage Executable Trust**, and **Explain Package Policy**.
-- **Check Marketplace Health**.
+- **Manage Marketplaces** and **Check Marketplace Health**.
 - **Discover MCP Servers**, **Add MCP Server**, and **Manage MCP Servers**.
 - **Manage Lifecycle Workflows**.
 - **Get Started**, which opens the walkthrough.

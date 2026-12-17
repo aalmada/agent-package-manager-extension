@@ -52,7 +52,7 @@ async function steps() {
   await apm().update('allowRemoteImages', undefined, vscode.ConfigurationTarget.Global);
   assert.equal(apm().get('allowRemoteImages'), false);
   const commands = await vscode.commands.getCommands(true);
-  for (const command of ['apm.initialize', 'apm.previewCompile', 'apm.compile', 'apm.validate', 'apm.auditWorkspace', 'apm.targets', 'apm.doctor', 'apm.runScript', 'apm.mcp.discover', 'apm.mcp.install', 'apm.mcpServers', 'apm.lifecycle', 'apm.reports.dependencies']) assert.ok(commands.includes(command), command);
+  for (const command of ['apm.initialize', 'apm.previewCompile', 'apm.compile', 'apm.validate', 'apm.auditWorkspace', 'apm.auditOptions', 'apm.auditFile', 'apm.auditStrip', 'apm.targets', 'apm.doctor', 'apm.runScript', 'apm.mcp.discover', 'apm.mcp.install', 'apm.mcpServers', 'apm.lifecycle', 'apm.reports.dependencies']) assert.ok(commands.includes(command), command);
   assert.ok(!commands.includes('apm.closeAllTabs'));
   await vscode.commands.executeCommand('apm.getStarted');
   for (const command of ['apm.tools', 'apm.previewInstall', 'apm.chooseScope', 'apm.policy']) assert.ok(!commands.includes(command), command);
@@ -122,17 +122,19 @@ async function steps() {
   await vscode.commands.executeCommand('apm.validate', manifestUri);
   assert.ok(!vscode.window.tabGroups.all.flatMap(group => group.tabs).some(tab => tab.label === 'APM Tools'));
   await vscode.commands.executeCommand('apm.previewCompile', manifestUri);
-  const previewDocument = vscode.workspace.textDocuments.find(document => document.uri.scheme === 'apm-result');
+  const previewDocument = vscode.workspace.textDocuments.find(document =>
+    document.uri.scheme === 'apm-result' && document.getText().includes('# Compilation preview'));
   assert.ok(previewDocument, 'Compilation preview uses the native read-only document provider');
   assert.match(previewDocument.getText(), /Compilation preview/);
   assert.equal(previewDocument.isDirty, false);
   await vscode.commands.executeCommand('workbench.action.closeActiveEditor');
   await vscode.commands.executeCommand('apm.auditWorkspace', manifestUri);
   const auditDocument = vscode.workspace.textDocuments.find(document =>
-    document.uri.scheme === 'apm-result' && document.getText().startsWith('Workspace audit - '));
+    document.uri.scheme === 'apm-result' && document.getText().includes('# Workspace audit - '));
   assert.ok(auditDocument, 'Workspace audit opens a read-only report');
   assert.match(auditDocument.getText(), /Result:[\s\S]*Scan coverage:[\s\S]*Findings returned:/);
-  assert.doesNotMatch(auditDocument.getText(), /"passed"\s*:/);
+  assert.doesNotMatch(auditDocument.getText().split('## Redacted original output')[0], /"passed"\s*:/);
+  assert.match(auditDocument.getText().split('## Redacted original output')[1], /"passed": true/);
   assert.equal(auditDocument.isDirty, false);
   await vscode.commands.executeCommand('workbench.action.closeActiveEditor');
   const manifestDocument = await vscode.workspace.openTextDocument(manifestUri);
