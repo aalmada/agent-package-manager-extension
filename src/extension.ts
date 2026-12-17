@@ -1036,15 +1036,15 @@ class ApmExtension implements vscode.Disposable {
   private chooseScopedAction<T extends vscode.QuickPickItem>(items: T[], scope: Scope, title: string, placeHolder: string) {
     return vscode.window.showQuickPick(items, { title: `${title} — ${scope.label}`, placeHolder });
   }
-  private async chooseAuditOptions(): Promise<AuditOptions | undefined> {
-    const policy = await vscode.window.showQuickPick([
+  private async chooseAuditOptions(ci: boolean): Promise<AuditOptions | undefined> {
+    const policy = ci ? await vscode.window.showQuickPick([
       { label: 'Auto-discover organization policy', description: 'Recommended', policy: 'auto' as const },
       { label: 'Use a specific policy source', description: 'org, owner/repo, HTTPS URL, or local file', policy: 'custom' as const },
       { label: 'Skip policy discovery', description: 'Reduced policy coverage', policy: 'none' as const }
-    ], { title: 'Audit options (1/2)', placeHolder: 'Choose policy handling for this audit' });
-    if (!policy) return;
+    ], { title: 'Audit options (1/2)', placeHolder: 'Choose policy handling for this audit' }) : undefined;
+    if (ci && !policy) return;
     let policySource: string | undefined;
-    if (policy.policy === 'custom') {
+    if (policy?.policy === 'custom') {
       policySource = await vscode.window.showInputBox({
         title: 'Audit policy source', prompt: 'Policy source: org, owner/repo, HTTPS URL, or local file',
         validateInput: value => !value.trim() || value.startsWith('-') || containsUrlCredentials(value) || /[\r\n\0]/.test(value)
@@ -1054,17 +1054,17 @@ class ApmExtension implements vscode.Disposable {
       policySource = policySource.trim();
     }
     const checks = await vscode.window.showQuickPick([
-      { label: 'Continue after a failed check', description: 'Can be much slower; use for exhaustive findings', key: 'complete' as const },
+      ...(ci ? [{ label: 'Continue after a failed check', description: 'Can be much slower; use for exhaustive findings', key: 'complete' as const }] : []),
       { label: 'Include harmless findings', description: 'Equivalent to --verbose', key: 'harmless' as const },
-      ...(policy.policy !== 'none' ? [{
+      ...(ci && policy?.policy !== 'none' ? [{
         label: 'Refresh policy before scanning', description: 'Bypass the policy cache', key: 'fresh' as const
       }] : []),
-      { label: 'Skip install-replay drift check', description: 'Faster, but audit coverage is reduced', key: 'noDrift' as const }
-    ], { title: 'Audit options (2/2)', placeHolder: 'Choose additional checks and detail', canPickMany: true, ignoreFocusOut: true });
+      ...(ci ? [{ label: 'Skip install-replay drift check', description: 'Faster, but audit coverage is reduced', key: 'noDrift' as const }] : [])
+    ], { title: ci ? 'Audit options (2/2)' : 'Audit options', placeHolder: 'Choose additional detail', canPickMany: true, ignoreFocusOut: true });
     if (checks === undefined) return;
     const selected = new Set(checks.map(check => check.key));
     const reducedCoverage = [
-      ...(policy.policy === 'none' ? ['Policy enforcement was skipped.'] : []),
+      ...(policy?.policy === 'none' ? ['Policy enforcement was skipped.'] : []),
       ...(selected.has('noDrift') ? ['Install-replay drift coverage was skipped.'] : [])
     ];
     return {
@@ -1073,7 +1073,7 @@ class ApmExtension implements vscode.Disposable {
         ...(selected.has('harmless') ? { '--verbose': true } : {}),
         ...(selected.has('fresh') ? { '--no-cache': true } : {}),
         ...(selected.has('noDrift') ? { '--no-drift': true } : {}),
-        ...(policy.policy === 'none' ? { '--no-policy': true } : {}),
+        ...(policy?.policy === 'none' ? { '--no-policy': true } : {}),
         ...(policySource ? { '--policy': policySource } : {})
       },
       reducedCoverage
@@ -1099,6 +1099,7 @@ class ApmExtension implements vscode.Disposable {
     if (!path || path === '..' || path.startsWith(`..${sep}`) || isAbsolute(path)) {
       throw new Error('Choose a file inside the selected APM project folder.');
     }
+    if (!await resolveContained(scope.path, path)) throw new Error('Choose an existing file inside the selected APM project folder.');
     return path;
   }
   private async auditFileTarget(target?: unknown): Promise<{ scope: Scope; path: string } | undefined> {
@@ -1133,11 +1134,24 @@ class ApmExtension implements vscode.Disposable {
     await vscode.commands.executeCommand('workbench.actions.view.problems');
     return report;
   }
+  private async runTextAuditCommand(scope: Scope, title: string, options: Record<string, unknown>) {
+    const context: PanelContext = { mode: 'native', scope, extra: {} };
+    this.nativeOperations.add(context);
+    try { await this.runCommand({ type: 'command', id: 'audit', args: {}, options }, context); }
+    finally { this.nativeOperations.delete(context); }
+    if (!context.commandResult) return;
+    await this.showContextResult(title, inspectionOutput(context.commandResult), context);
+    if (context.commandResult.status === 'cancelled' || context.commandResult.status === 'failed') {
+      throw commandFailure(context.commandResult, `${title} failed. Review the result document and APM Output.`);
+    }
+    return context.commandResult;
+  }
   async auditWithOptions() {
     const scope = await this.workflowScope(undefined, undefined, true);
     if (!scope) return;
     const target = await vscode.window.showQuickPick([
       { label: 'Entire workspace', description: scope.label, target: 'workspace' as const },
+      { label: 'Whole-project CI audit', description: 'Enforce policy and run CI gate checks', target: 'ci' as const },
       { label: 'Installed package', description: 'Audit one package in the selected scope', target: 'package' as const },
       { label: 'Specific file', description: 'Audit one file under the project', target: 'file' as const }
     ], { title: `Audit scope — ${scope.label}`, placeHolder: 'Choose what APM should audit' });
@@ -1151,9 +1165,13 @@ class ApmExtension implements vscode.Disposable {
       args.package = identity;
       label = args.package;
     }
-    const configured = await this.chooseAuditOptions();
+    const configured = await this.chooseAuditOptions(target.target === 'ci');
     if (!configured) return;
-    const options: Record<string, unknown> = { '--format': 'json', ...configured.options };
+    const options: Record<string, unknown> = {
+      '--format': 'json',
+      ...(target.target === 'ci' ? { '--ci': true } : {}),
+      ...configured.options
+    };
     if (target.target === 'file') {
       const path = await this.auditScopeFile(scope);
       if (!path) return;
@@ -1181,18 +1199,18 @@ class ApmExtension implements vscode.Disposable {
     const targetFile = await this.auditFileTarget(target);
     if (!targetFile) return;
     const { scope, path } = targetFile;
-    const preview = await this.runAuditCommand(scope, `Hidden-character strip preview: ${path}`, {}, {
-      '--format': 'json', '--file': path, '--strip': true, '--dry-run': true
+    const preview = await this.runTextAuditCommand(scope, `Hidden-character strip preview: ${path}`, {
+      '--file': path, '--strip': true, '--dry-run': true
     });
     if (!preview) return;
-    const affected = preview.summary.files_affected ??
-      preview.coverage?.primitives.filter(entry => entry.strippable === true).length ?? 0;
-    if (affected === 0) {
+    const affected = /(\d+) file\(s\) would be modified/.exec(inspectionOutput(preview))?.[1];
+    if (affected === undefined) throw new Error('APM returned an unrecognized strip preview. Review the result document and APM Output.');
+    if (affected === '0') {
       void vscode.window.showInformationMessage(`No hidden characters would be removed from ${path}.`);
       return;
     }
-    await this.runAuditCommand(scope, `Strip hidden characters: ${path}`, {}, {
-      '--format': 'json', '--file': path, '--strip': true
+    await this.runTextAuditCommand(scope, `Strip hidden characters: ${path}`, {
+      '--file': path, '--strip': true
     });
   }
   async workflow(workflow: Workflow, uri?: vscode.Uri, capturedScope?: Scope) {
@@ -3295,7 +3313,7 @@ class ApmExtension implements vscode.Disposable {
           });
           context.commandResult = { ...result, executionScope: { ...scope } };
           context.extra.result = redact(`Exit code: ${result.exitCode}\n${result.stdout}\n${result.stderr}`);
-          if (descriptor.id === 'audit' && options['--format'] === 'json') {
+          if (result.status !== 'cancelled' && descriptor.id === 'audit' && options['--format'] === 'json') {
             let audit: ReturnType<typeof parseAudit>;
             try { audit = parseAudit(result.stdout); }
             catch (error) {
@@ -3314,6 +3332,8 @@ class ApmExtension implements vscode.Disposable {
                 status: audit.passed ? 'success' : 'failed', audit, exitCode: result.exitCode, summary: audit.stale ? 'Files changed or a newer audit started. Run the audit again.' : audit.coverage?.complete === false ? 'Audit coverage is incomplete.' : `${audit.findings.length} findings.` };
               if (!audit.passed && context.commandResult) context.commandResult.status = 'failed';
             }
+          } else if (result.status === 'cancelled' && descriptor.id === 'audit') {
+            context.extra.actionResult = undefined;
           }
           if ((result.status === 'cancelled' || result.status === 'failed') && !context.extra.error) context.extra.error =
             result.error ?? (result.exitCode !== 0

@@ -71,18 +71,18 @@ The workspace command runs `apm audit --format json` and opens a read-only repor
 
 Run **APM: Audit with Options...** from the Command Palette or **More APM Actions** to choose:
 
-- Workspace, installed-package, or file scope.
+- Workspace, whole-project CI/policy gate, installed-package, or file scope.
 - Automatic, custom, or skipped policy discovery.
 - Fresh policy retrieval instead of the cache.
 - Complete scanning after individual checks fail. This is off by default because exhaustive scans can take much longer; enable it only when the initial bounded audit requires every check.
 - Harmless findings, equivalent to `--verbose`.
 - Skipping the install-replay drift check for a faster but explicitly reduced-coverage audit.
 
-The result records the selected coverage and preserves the complete APM output. Normal workspace, package, file, and task audits use APM's fail-fast default. `--no-fail-fast` is opt-in through **Audit with Options**.
+Policy, policy-cache, no-fail-fast, and install-replay drift controls are available only for the explicit **Whole-project CI audit**. Content-only audits for a package or file omit these CI-gate flags because APM does not apply them there. The result records the selected coverage and preserves the complete APM output. Normal workspace, package, file, and task audits use APM's fail-fast default. `--no-fail-fast` is opt-in through the CI audit options.
 
 To inspect a single file from the Command Palette, choose **APM: Audit File**, or use the file's Explorer or editor context menu.
 
-**APM: Strip Hidden Characters...** is a separate mutation. It first runs `apm audit --strip --dry-run`, opens the preview report, and only after a separate confirmation runs the removal. The confirmation names the file and host; APM preserves emoji and ordinary whitespace.
+**APM: Strip Hidden Characters...** is a separate mutation. It first runs `apm audit --strip --dry-run` in text mode, because APM 0.39.2 does not allow JSON with strip/dry-run. It opens the preview report, and only after a separate confirmation runs the removal. The confirmation names the file and host; APM preserves emoji and ordinary whitespace.
 
 To audit a single package, use **Audit** on its page; see [Audit a package](managing-packages.md#audit-a-package).
 

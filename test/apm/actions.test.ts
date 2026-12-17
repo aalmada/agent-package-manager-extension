@@ -159,6 +159,28 @@ test('workspace audit report explains findings, decoded locations and incomplete
   assert.match(text, /Problems[\s\S]*APM.*Output panel/);
 });
 
+test('CI audit JSON is adapted to the shared audit result model', () => {
+  const report = parseAudit(JSON.stringify({
+    passed: false,
+    checks: [
+      { name: 'lockfile-exists', passed: false, message: 'Missing lockfile.', details: ['Run apm install.'] },
+      { name: 'content-scan', passed: true, message: 'Complete.', primitive_coverage: [
+        { file: 'prompt.md', status: 'complete', target: 'copilot', kind: 'prompt' }
+      ] }
+    ],
+    summary: { total: 2, passed: 1, failed: 1 }
+  }))!;
+  assert.equal(report.passed, false);
+  assert.deepEqual(report.summary, { total: 2, passed: 1, failed: 1 });
+  assert.deepEqual(report.findings[0], {
+    severity: 'warning', file: 'apm.yml', message: 'Missing lockfile.',
+    category: 'lockfile-exists', remediation: 'Run apm install.'
+  });
+  assert.equal(report.coverage?.complete, true);
+  assert.equal(report.coverage?.primitives[0].file, 'prompt.md');
+  assert.throws(() => parseAudit('{"checks":[null]}'), /Unrecognized APM CI audit check/);
+});
+
 test('workspace audit report never describes stale or nonzero results as passed', () => {
   const passed = parseAudit('{"passed":true,"summary":{"files_scanned":0},"findings":[]}')!;
   assert.match(formatWorkspaceAudit(passed, 'project', 0), /Result: Passed[\s\S]*Scan coverage: Not reported by APM[\s\S]*No findings reported/);

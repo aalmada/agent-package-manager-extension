@@ -115,6 +115,18 @@ export function parseVersions(text: string): VersionRef[] {
   return rows;
 }
 
+function parseAuditCoverageEntry(entry: unknown, error: string): AuditCoverageEntry {
+  if (!record(entry) || typeof entry.file !== 'string' || typeof entry.status !== 'string') {
+    throw new Error(error);
+  }
+  return {
+    file: entry.file, status: entry.status,
+    ...stringFields(entry, ['target', 'kind', 'pointer', 'diagnostic']),
+    ...(typeof entry.tracked === 'boolean' ? { tracked: entry.tracked } : {}),
+    ...(typeof entry.strippable === 'boolean' ? { strippable: entry.strippable } : {})
+  };
+}
+
 export function parseAudit(text: string): AuditReport | undefined {
   const start = text.indexOf('{');
   if (start < 0) return undefined;
@@ -123,6 +135,33 @@ export function parseAudit(text: string): AuditReport | undefined {
   if (!record(value)) return undefined;
   const summary: Record<string, number> = {};
   if (record(value.summary)) for (const [key, count] of Object.entries(value.summary)) if (typeof count === 'number') summary[key] = count;
+  if (Array.isArray(value.checks)) {
+    const findings: AuditFinding[] = [];
+    const primitives: AuditCoverageEntry[] = [];
+    for (const check of value.checks) {
+      if (!record(check) || typeof check.name !== 'string' || typeof check.passed !== 'boolean' || typeof check.message !== 'string') {
+        throw new Error('Unrecognized APM CI audit check. Review APM Output.');
+      }
+      if (!check.passed) {
+        const details = Array.isArray(check.details) ? check.details.filter((entry): entry is string => typeof entry === 'string') : [];
+        findings.push({
+          severity: 'warning',
+          file: 'apm.yml',
+          message: check.message,
+          category: check.name,
+          ...(details.length ? { remediation: details.join(' ') } : {})
+        });
+      }
+      if (Array.isArray(check.primitive_coverage)) for (const entry of check.primitive_coverage) {
+        primitives.push(parseAuditCoverageEntry(entry, 'Unrecognized APM CI audit coverage entry. Review APM Output.'));
+      }
+    }
+    return {
+      passed: value.passed === true && !primitives.some(entry => entry.status === 'incomplete'),
+      summary, findings,
+      ...(primitives.length ? { coverage: { complete: !primitives.some(entry => entry.status === 'incomplete'), primitives } } : {})
+    };
+  }
   const findings = (Array.isArray(value.findings) ? value.findings : []).filter(record).map(finding => ({
     severity: String(finding.severity ?? finding.level ?? 'info'),
     file: String(finding.file ?? finding.path ?? finding.location ?? ''),
@@ -138,17 +177,8 @@ export function parseAudit(text: string): AuditReport | undefined {
     if (!record(value.coverage) || typeof value.coverage.complete !== 'boolean' || !Array.isArray(value.coverage.primitives)) {
       throw new Error('Unrecognized APM audit coverage report. Review APM Output.');
     }
-    const primitives = value.coverage.primitives.map((entry: unknown): AuditCoverageEntry => {
-      if (!record(entry) || typeof entry.file !== 'string' || typeof entry.status !== 'string') {
-        throw new Error('Unrecognized APM audit coverage entry. Review APM Output.');
-      }
-      return {
-        file: entry.file, status: entry.status,
-        ...stringFields(entry, ['target', 'kind', 'pointer', 'diagnostic']),
-        ...(typeof entry.tracked === 'boolean' ? { tracked: entry.tracked } : {}),
-        ...(typeof entry.strippable === 'boolean' ? { strippable: entry.strippable } : {})
-      };
-    });
+    const primitives = value.coverage.primitives.map((entry: unknown) =>
+      parseAuditCoverageEntry(entry, 'Unrecognized APM audit coverage entry. Review APM Output.'));
     coverage = { complete: value.coverage.complete && !primitives.some(entry => entry.status === 'incomplete'), primitives };
   }
   const exitCode = typeof value.exit_code === 'number' ? value.exit_code : undefined;

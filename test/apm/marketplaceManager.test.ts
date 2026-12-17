@@ -32,6 +32,7 @@ function harness(projects: Scope[], registrations: Marketplace[] = []) {
     onSupports: undefined as (() => Promise<void>) | undefined,
     onExecute: undefined as ((args: string[]) => Promise<void>) | undefined,
     dropPath: false,
+    cancelExecute: false,
     failExecute: false,
     executeStderr: 'authentication required',
     failExecuteSources: new Set<string>()
@@ -122,7 +123,9 @@ function harness(projects: Scope[], registrations: Marketplace[] = []) {
         ...result,
         command: `apm ${args.join(' ')}`,
         scope: 'User',
-        status: result.exitCode === 0 ? 'success' as const : 'failed' as const
+        status: state.cancelExecute ? 'cancelled' as const :
+          result.exitCode === 0 ? 'success' as const : 'failed' as const,
+        ...(state.cancelExecute ? { error: 'APM operation cancelled.' } : {})
       };
     },
     showResult: async (_title: string, outcome: unknown) => { outcomes.push(outcome); },
@@ -245,6 +248,19 @@ test('user marketplace removal verifies registry state before reporting success'
     await assert.rejects(h.manager.run('remove', 'user', 'central'), /Could not remove marketplace central/);
     assert.equal((h.outcomes[0] as { status: string }).status, 'failed');
     assert.match((h.outcomes[0] as { error: string }).error, /still registered/);
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+test('user marketplace removal preserves cancelled execution outcomes', async () => {
+  const { root, first, second } = await projects();
+  try {
+    const h = harness([first, second], [
+      { name: 'central', source: 'https://github.com/acme/catalog', ref: 'main' }
+    ]);
+    h.state.cancelExecute = true;
+    await assert.rejects(h.manager.run('remove', 'user', 'central'), /Could not remove marketplace central/);
+    assert.equal((h.outcomes[0] as { status: string }).status, 'cancelled');
+    assert.equal((h.outcomes[0] as { error: string }).error, 'APM operation cancelled.');
   } finally { await rm(root, { recursive: true, force: true }); }
 });
 

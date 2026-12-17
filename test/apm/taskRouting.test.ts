@@ -1,10 +1,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
 import { createRequire } from 'node:module';
-import { join, resolve } from 'node:path';
+import { isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { runInNewContext } from 'node:vm';
 import { buildSync } from 'esbuild';
 import type { Message, PackageSection, State } from '../../src/protocol';
@@ -247,6 +247,13 @@ function harness(options: { failStart?: boolean; finishDuringStart?: boolean; fi
     marketplaceManager: { retryPendingUserRegistration: async () => false, pendingRegistration: () => undefined },
     settingsSync: { retry() {}, settled: async () => {} },
     commandEnvironment: async () => options.token ? { GITHUB_APM_PAT: options.token } : {},
+    containedFilePath: async (scope: Scope, uri: { scheme: string; fsPath: string }) => {
+      const path = relative(scope.path, uri.fsPath);
+      if (uri.scheme !== 'file' || !path || path === '..' || path.startsWith(`..${sep}`) || isAbsolute(path)) {
+        throw new Error('Choose a file inside the selected project.');
+      }
+      return path;
+    },
     allowRemoteImages: () => false,
     showTextResult: async (title: string, content: string, options?: {
       status?: string; result?: { status?: string; command?: string }
@@ -2998,17 +3005,26 @@ test('audit commands expose scoped policy, detail, cache, and drift controls', a
     passed, summary: { files_scanned: 1, files_affected: 0, warning: 1 }, findings: []
   });
   const configured = harness({
-    picks: [0, 1, [0, 1, 2, 3]], inputs: ['acme/apm-policy'],
+    picks: [1, 1, [0, 1, 2, 3]], inputs: ['acme/apm-policy'],
     output: () => ({ stdout: report(true), stderr: '', exitCode: 0 })
   });
   await configured.extension.auditWithOptions();
   assert.deepEqual(Array.from(configured.argv[0]), [
-    'audit', '--verbose', '--format', 'json', '--policy', 'acme/apm-policy',
+    'audit', '--verbose', '--format', 'json', '--ci', '--policy', 'acme/apm-policy',
     '--no-cache', '--no-fail-fast', '--no-drift'
   ]);
   assert.match(configured.notices[0], /Reduced coverage:.*Install-replay drift/);
   assert.equal(configured.previewStatuses[0], 'warning');
   assert.match(configured.previews[0].content, /Requested coverage[\s\S]*Install-replay drift/);
+
+  const ciReport = JSON.stringify({
+    passed: true, checks: [{ name: 'lockfile-exists', passed: true, message: 'Lockfile exists.' }],
+    summary: { total: 1, passed: 1, failed: 0 }
+  });
+  const ci = harness({ picks: [1, 0, []], output: () => ({ stdout: ciReport, stderr: '', exitCode: 0 }) });
+  await ci.extension.auditWithOptions();
+  assert.deepEqual(Array.from(ci.argv[0]), ['audit', '--format', 'json', '--ci']);
+  assert.match(ci.previews[0].content, /Result: Passed/);
 
   const file = harness({ output: () => ({ stdout: report(), stderr: '', exitCode: 1 }) });
   await file.extension.auditFile(file.vscode.Uri.file('/project/source.md'));
@@ -3030,24 +3046,34 @@ test('audit commands expose scoped policy, detail, cache, and drift controls', a
 
 test('hidden-character stripping previews before the confirmed mutation', async () => {
   const host = harness({
-    output: () => ({
-      stdout: JSON.stringify({
-        passed: false, summary: { files_scanned: 1, files_affected: 1, warning: 1 },
-        findings: [{ severity: 'warning', file: 'source.md', message: 'Hidden character.' }]
-      }),
-      stderr: '', exitCode: 1
-    })
+    output: args => args.includes('--dry-run')
+      ? { stdout: '[i] 1 file(s) would be modified', stderr: '', exitCode: 0 }
+      : { stdout: '[i] Removed hidden characters from 1 file(s).', stderr: '', exitCode: 0 }
   });
   await host.extension.stripHiddenCharacters(host.vscode.Uri.file('/project/source.md'));
   assert.deepEqual(Array.from(host.argv[0]), [
-    'audit', '--file', 'source.md', '--strip', '--dry-run', '--format', 'json'
+    'audit', '--file', 'source.md', '--strip', '--dry-run'
   ]);
   assert.deepEqual(Array.from(host.argv[1]), [
-    'audit', '--file', 'source.md', '--strip', '--format', 'json'
+    'audit', '--file', 'source.md', '--strip'
   ]);
   assert.match(host.confirmations[0], /Remove hidden Unicode characters from source\.md/);
   assert.match(host.previews[0].title, /strip preview/i);
   assert.match(host.previews[1].title, /Strip hidden characters/);
+});
+
+test('audit file scope rejects symlink escapes outside the project', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'apm-audit-link-'));
+  const external = await mkdtemp(join(tmpdir(), 'apm-audit-external-'));
+  try {
+    await mkdir(join(root, 'linked'));
+    await writeFile(join(external, 'source.md'), 'external\n');
+    await symlink(join(external, 'source.md'), join(root, 'source.md'));
+    const host = harness({ root });
+    Reflect.deleteProperty(host.extension, 'containedFilePath');
+    await assert.rejects(host.extension.auditFile(host.vscode.Uri.file(join(root, 'source.md'))), /symlink escapes/i);
+    assert.equal(host.argv.length, 0);
+  } finally { await Promise.all([rm(root, { recursive: true, force: true }), rm(external, { recursive: true, force: true })]); }
 });
 
 test('Find File Owner reports an untracked file as a clear error', async () => {
@@ -3350,6 +3376,17 @@ test('workspace audit report surfaces success, incomplete coverage, stale result
   assert.equal(malformed.previews[0].title, 'Workspace audit - project');
   assert.match(malformed.previews[0].content, /not JSON/);
   assert.equal(malformed.previewStatuses[0], 'failed');
+
+  const cancelled = harness({
+    rejectWithResult: true,
+    output: () => ({
+      stdout: JSON.stringify({ passed: true, summary: {}, findings: [] }),
+      stderr: '', exitCode: 0
+    })
+  });
+  await assert.rejects(cancelled.extension.workflow('auditWorkspace'), /cancelled/i);
+  assert.equal(cancelled.previewStatuses[0], 'cancelled');
+  assert.doesNotMatch(cancelled.previews[0].content, /Result: Passed/);
 });
 
 test('deployment explanations use native pickers and removed generic messages are rejected', async () => {

@@ -221,14 +221,14 @@ export class MarketplaceManager {
     await this.mutate(`Removing marketplace ${registration.name}`, async () => {
       const args = ['marketplace', 'remove', registration.name, '--yes'];
       const result = await this.execute(args);
-      const remaining = (await this.registered()).some(m => m.name.toLowerCase() === registration.name.toLowerCase());
-      const failed = result.status !== 'success' || remaining;
-      await this.host.showResult(`Marketplace removal: ${registration.name}`, failed ? {
+      const remaining = result.status === 'success'
+        ? (await this.registered()).some(m => m.name.toLowerCase() === registration.name.toLowerCase())
+        : false;
+      const postconditionFailed = result.status === 'success' && remaining;
+      await this.host.showResult(`Marketplace removal: ${registration.name}`, postconditionFailed ? {
         ...result,
         status: 'failed',
-        error: remaining
-          ? `Marketplace "${registration.name}" is still registered after the removal command.`
-          : result.error
+        error: `Marketplace "${registration.name}" is still registered after the removal command.`
       } : result);
       if (result.status !== 'success' || remaining) {
         throw new Error(`Could not remove marketplace ${registration.name}: ${summary(result)}`);
