@@ -91,3 +91,5 @@ Run **APM: Dependency Reports** from the Command Palette or **More APM Actions**
 | **Save SBOM to file...** | Generates the same SBOM and saves it to a location you pick. The extension asks for confirmation (**Write SBOM**) before writing, then offers **Open SBOM**. |
 
 Reports that exit with a nonzero code still open, together with a warning notification, so you can review the findings.
+
+Outdated reports let you choose concise or detailed output (`--verbose`) and standard, sequential, or increased remote-check concurrency. Saved SBOMs can use APM's normal timestamp or a pinned ISO 8601 timestamp for reproducible output.

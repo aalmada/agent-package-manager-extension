@@ -3,6 +3,36 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { descriptors, buildCommandArguments, requiresTerminal } from '../../src/apm/commands';
 
+test('every contributed command has a runtime registration', () => {
+  const manifest = JSON.parse(readFileSync('package.json', 'utf8'));
+  const source = readFileSync('src/extension.ts', 'utf8');
+  const workflows = readFileSync('src/apm/workflows.ts', 'utf8');
+  const runtime = new Set([...source.matchAll(/['"`](apm\.[\w.-]+)['"`]/g)].map(match => match[1]));
+  for (const match of workflows.matchAll(/^\s{2}(\w+): \{ id:/gm)) runtime.add(`apm.${match[1]}`);
+  for (const section of ['catalog', 'installed', 'updates']) runtime.add(`apm.views.${section}`);
+  for (const order of ['name', 'name-desc', 'marketplace']) runtime.add(`apm.filter.sort.${order}`);
+  const contributed: { command: string }[] = manifest.contributes.commands;
+  for (const command of contributed) {
+    const base = command.command.endsWith('.checked') ? command.command.slice(0, -8) : command.command;
+    assert.ok(runtime.has(base), `${command.command} is contributed but is not registered at runtime`);
+  }
+});
+
+test('visible commands and More APM Actions stay documented', () => {
+  const manifest = JSON.parse(readFileSync('package.json', 'utf8'));
+  const documentation = readFileSync('docs/commands.md', 'utf8');
+  const palette = new Map<string, string>((manifest.contributes.menus.commandPalette as { command: string; when: string }[])
+    .map(entry => [entry.command, entry.when]));
+  for (const command of manifest.contributes.commands as { command: string; title: string; category?: string }[]) {
+    if (palette.get(command.command) === 'false' || command.command.endsWith('.checked')) continue;
+    const title = command.category ? `${command.category}: ${command.title}` : command.title;
+    assert.ok(documentation.includes(`**${title}**`), `${title} is visible in the Command Palette but undocumented`);
+  }
+  assert.match(readFileSync('src/extension.ts', 'utf8'),
+    /label: 'Manage Marketplaces'.*run: \(\) => this\.openPackageBrowser\('marketplaces'\)/s);
+  assert.match(documentation, /\*\*Manage Marketplaces\*\* and \*\*Check Marketplace Health\*\*/);
+});
+
 test('utility commands stay contextual instead of cluttering the Command Palette', () => {
   const manifest = JSON.parse(readFileSync('package.json', 'utf8'));
   const menus = manifest.contributes.menus;

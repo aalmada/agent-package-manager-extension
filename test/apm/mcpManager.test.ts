@@ -20,7 +20,8 @@ interface Input { title: string; validateInput?: (value: string) => string | und
 
 function harness(project: Scope | undefined, global: Scope, options: { picks?: string[]; inputs?: string[]; confirm?: boolean; exitCode?: number; rejectWithResult?: boolean; supported?: boolean } = {}) {
   const picks = [...options.picks ?? []], inputs = [...options.inputs ?? []];
-  const choices: string[][] = [], warnings: string[] = [], commands: { scope: Scope; args: string[] }[] = [], results: string[] = [], restored: Scope[] = [];
+  const choices: string[][] = [], warnings: string[] = [], commands: { scope: Scope; args: string[] }[] = [];
+  const results: { exitCode: number; stdout: string }[] = [], restored: Scope[] = [];
   const probes: string[][] = [], reports: unknown[][] = [];
   let changed = 0;
   const vscode = {
@@ -74,9 +75,14 @@ function harness(project: Scope | undefined, global: Scope, options: { picks?: s
         });
         throw error;
       }
-      return { stdout: 'APM output', stderr: '', exitCode: options.exitCode ?? 0 };
+      const exitCode = options.exitCode ?? 0;
+      return {
+        stdout: 'APM output', stderr: '', exitCode,
+        command: `apm ${args.join(' ')}`, scope: scope.label,
+        status: exitCode === 0 ? 'success' as const : 'failed' as const
+      };
     },
-    showResult: async (_title: string, content: string) => { results.push(content); },
+    showResult: async (_title: string, result: { exitCode: number; stdout: string }) => { results.push(result); },
     report: async (...args: unknown[]) => { reports.push(args); }, browse: async () => {},
     serialize: async <T>(operation: () => Promise<T>) => operation(),
     changed: () => { changed++; }
@@ -134,11 +140,11 @@ test('adding offers only initialized projects, honors a dismissed confirmation, 
 
     const failed = harness(project, global, { picks: ['From the MCP registry'], inputs: ['server', ''], exitCode: 1 });
     await assert.rejects(failed.manager.run('add', 'global'), /could not add MCP server "server"/);
-    assert.match(failed.results[0], /Exit code: 1/);
+    assert.equal(failed.results[0].exitCode, 1);
 
     const cancelled = harness(project, global, { picks: ['From the MCP registry'], inputs: ['server', ''], rejectWithResult: true });
     await assert.rejects(cancelled.manager.run('add', 'global'), /cancelled/);
-    assert.match(cancelled.results[0], /Partial APM output/);
+    assert.equal(cancelled.results[0].stdout, 'Partial APM output');
   } finally { await rm(root, { recursive: true, force: true }); }
 });
 
@@ -228,7 +234,7 @@ test('removing edits apm.yml in place, then reinstalls so APM clears agent confi
       const partial = harness(interrupted.project, interrupted.global, { rejectWithResult: true });
       await assert.rejects(partial.manager.run('remove', 'project', 'io.github.example/server'),
         /agent configurations may still list.*Review the result document/i);
-      assert.match(partial.results[0], /Partial APM output/);
+      assert.equal(partial.results[0].stdout, 'Partial APM output');
       assert.doesNotMatch(await readFile(join(interrupted.project.path, 'apm.yml'), 'utf8'), /io\.github\.example\/server/);
     } finally { await rm(interrupted.root, { recursive: true, force: true }); }
 

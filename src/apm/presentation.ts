@@ -1,6 +1,14 @@
 import { stripAnsi } from './adapters';
+import type { ExecutionResult } from './types';
 
 export type CommandResultStatus = 'success' | 'warning' | 'failed' | 'cancelled';
+
+export interface CommandOutcome extends ExecutionResult {
+  command: string;
+  scope: string;
+  status: CommandResultStatus;
+  error?: string;
+}
 
 export interface CommandOutputPresentation {
   summary: string;
@@ -9,7 +17,7 @@ export interface CommandOutputPresentation {
 
 export interface CommandResultPresentation {
   title: string;
-  status: CommandResultStatus;
+  status?: CommandResultStatus;
   command?: string;
   scope?: string;
   exitCode?: number;
@@ -38,7 +46,7 @@ function escapeMarkdown(value: string): string {
 function fence(text: string): string {
   const longest = Math.max(0, ...Array.from(text.matchAll(/`+/g), match => match[0].length));
   const marker = '`'.repeat(Math.max(3, longest + 1));
-  return `${marker}text\n${text}\n${marker}`;
+  return `${marker}text\n${text}${text.endsWith('\n') ? '' : '\n'}${marker}`;
 }
 
 function meaningfulLines(text: string): string[] {
@@ -161,13 +169,15 @@ export function presentCommandOutput(stdout: string, stderr = ''): CommandOutput
 }
 
 export function formatCommandResult(input: CommandResultPresentation): string {
+  const originalStdout = stripAnsi(input.stdout);
+  const originalStderr = stripAnsi(input.stderr ?? '');
   const cleanStdout = stripAnsi(input.stdout).trim();
   const cleanStderr = stripAnsi(input.stderr ?? '').trim();
   const display = stripAnsi(input.display ?? cleanStdout).trim();
   const presentation = presentCommandOutput(display, display === cleanStdout ? cleanStderr : '');
   const summary = input.summary ?? presentation.summary;
   const metadata = [
-    ['Status', statusLabel(input.status)],
+    ...(input.status ? [['Status', statusLabel(input.status)]] : []),
     ...(input.scope ? [['Scope', input.scope]] : []),
     ...(input.exitCode !== undefined ? [['Exit code', String(input.exitCode)]] : []),
     ...(input.command ? [['Command', input.command]] : [])
@@ -186,9 +196,29 @@ export function formatCommandResult(input: CommandResultPresentation): string {
     presentation.body
   ];
   if (cleanStderr) lines.push('', '## Diagnostics', '', fence(cleanStderr));
-  if (cleanStdout || cleanStderr) {
-    lines.push('', '## Raw output', '', '<details>', '<summary>View exact APM output</summary>', '',
-      fence([cleanStdout, cleanStderr].filter(Boolean).join('\n\n')), '', '</details>');
+  if (originalStdout || originalStderr) {
+    lines.push('', '## Redacted original output', '', '<details>',
+      '<summary>View APM stdout and stderr</summary>', '');
+    if (originalStdout) lines.push('### stdout', '', fence(originalStdout), '');
+    if (originalStderr) lines.push('### stderr', '', fence(originalStderr), '');
+    lines.push('</details>');
   }
   return `${lines.join('\n')}\n`;
+}
+
+export function commandOutcome(
+  result: ExecutionResult,
+  command: string,
+  scope: string,
+  options: { cancelled?: boolean; warning?: boolean; error?: string } = {}
+): CommandOutcome {
+  return {
+    ...result,
+    command,
+    scope,
+    status: options.cancelled ? 'cancelled' : result.exitCode === 0
+      ? options.warning ? 'warning' : 'success'
+      : options.warning ? 'warning' : 'failed',
+    ...(options.error ? { error: options.error } : {})
+  };
 }

@@ -137,7 +137,8 @@ function packageListActionsDisabled() {
   return state.busy || state.actionResult?.status === 'running' || !state.trusted || !state.version;
 }
 function appendActionResult(content: HTMLElement) {
-  if (state.actionResult) content.append(renderActionResult(state.actionResult, () => send({ type: 'cancel' }), id => send({ type: 'navigate', id })));
+  if (state.actionResult) content.append(renderActionResult(state.actionResult, () => send({ type: 'cancel' }),
+    id => send({ type: 'navigate', id }), () => send({ type: 'openActionResult' })));
 }
 function header(title: string, subtitle?: string) {
   const node = el('header', 'page-header'); node.append(el('h1', '', title));

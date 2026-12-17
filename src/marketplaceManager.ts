@@ -16,6 +16,7 @@ import type { MarketplaceAction, MarketplaceScope } from './protocol';
 import { recoveryActions } from './apm/workflows';
 import { assertWorkspaceOpen } from './workspaceScope';
 import { defaultGithubOrigin, qualifyHostlessSource, type Repository, type RepositoryHost } from './auth/repositories';
+import type { CommandOutcome } from './apm/presentation';
 
 const ADD_TIMEOUT = 5 * 60_000;
 
@@ -23,6 +24,8 @@ export interface MarketplaceHost {
   home: string;
   /** Client for APM's user scope. */
   client(): ApmClient;
+  execute(title: string, args: string[], timeoutMs?: number): Promise<CommandOutcome>;
+  showResult(title: string, outcome: CommandOutcome): Promise<void>;
   /** The workspace folder whose root apm.yml holds project marketplaces. */
   project(): Scope | undefined;
   serialize(operation: () => Promise<void>): Promise<void>;
@@ -216,7 +219,9 @@ export class MarketplaceManager {
     const client = this.host.client();
     if (!await client.supports(['marketplace', 'remove'], ['--yes'])) throw new Error('This APM CLI cannot remove marketplaces non-interactively. Upgrade APM.');
     await this.mutate(`Removing marketplace ${registration.name}`, async () => {
-      const result = await this.execute(client, ['marketplace', 'remove', registration.name, '--yes']);
+      const args = ['marketplace', 'remove', registration.name, '--yes'];
+      const result = await this.execute(args);
+      await this.host.showResult(`Marketplace removal: ${registration.name}`, result);
       if (result.exitCode !== 0 || (await this.registered()).some(m => m.name.toLowerCase() === registration.name.toLowerCase())) {
         throw new Error(`Could not remove marketplace ${registration.name}: ${summary(result)}`);
       }
@@ -292,9 +297,13 @@ export class MarketplaceManager {
         ...(entry.ref ? { ref: entry.ref } : {}), ...(entry.path ? { path: entry.path } : {})
       };
       try {
-        const result = await this.execute(client, args, ADD_TIMEOUT);
+        const result = await this.execute(args, ADD_TIMEOUT);
         const registered = await this.registered(args);
-        if (result.exitCode !== 0 || !registered.some(candidate => matches(entry, candidate))) {
+        const verified = registered.some(candidate => matches(entry, candidate));
+        await this.host.showResult(`Marketplace registration: ${entry.name ?? defaultName(entry)}`, verified ? result : {
+          ...result, status: 'failed', error: 'APM exited without registering the selected marketplace.'
+        });
+        if (result.exitCode !== 0 || !verified) {
           const detail = summary(result);
           if (!recoveryActions(detail).includes('authentication')) this.pendingUserRegistrations.delete(id);
           throw new MarketplaceRegistrationError(`Could not register marketplace "${entry.name}": ${detail}`, marketplace, id);
@@ -312,9 +321,9 @@ export class MarketplaceManager {
     return executed;
   }
 
-  private execute(client: ApmClient, args: string[], timeoutMs?: number) {
+  private execute(args: string[], timeoutMs?: number): Promise<CommandOutcome> {
     this.host.log(`Marketplaces: apm ${args.join(' ')}\n`);
-    return client.execute(args, timeoutMs ? { timeoutMs } : {});
+    return this.host.execute(`Marketplace command: ${args.slice(0, 2).join(' ')}`, args, timeoutMs);
   }
 
   private async mutate(title: string, operation: () => Promise<void>) {

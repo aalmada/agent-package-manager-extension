@@ -106,7 +106,7 @@ Choose **Uninstall** on the package page. The package is removed from the scope 
 
 Install, update (including **Update All**), and uninstall ask for confirmation in a non-modal notification. The message names the scope, the execution host, and the risk: APM may write manifests and deployed files or run package scripts. Choose the matching action to proceed; dismissing the notification makes no changes. A **Force Update** retry has a separate confirmation that warns it may overwrite local files and deploy despite critical security findings.
 
-While an action runs, the package page shows progress and a **Cancel** button. When it finishes, the page shows a summary, any audit findings, and APM's output. Full logs are in the **APM** output channel.
+While an action runs, VS Code reports progress with elapsed time and the latest redacted APM output line when available; the package page shows a **Cancel** button. When it finishes, the page shows a summary, any audit findings, and recent output. Choose **Open full result** for the normalized command, scope, exit code, diagnostics, and separate stdout and stderr. The live stream remains in the **APM** output channel.
 
 ## MCP server values
 
@@ -124,7 +124,7 @@ Choose **Audit** on the page of a package installed in a workspace. APM audits s
 - **Scan coverage** states whether the scan was complete and lists incomplete-scan diagnostics separately from findings. Incomplete coverage is never shown as a clean audit.
 - Each finding shows its severity, file, message, location, category, and remediation when available. Choose **Open finding** to go to the source.
 - Findings inside decoded structured prompts open a read-only decoded document instead of pointing at the wrong physical source line.
-- **Command output** contains APM's raw output.
+- **Recent command output** contains a concise tail of APM's output. **Open full result** preserves the redacted stdout and stderr.
 
 To audit the whole workspace and publish findings to the **Problems** panel, see [Audit the workspace](projects.md#audit-the-workspace).
 

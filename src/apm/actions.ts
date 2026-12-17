@@ -44,6 +44,7 @@ export interface ActionResult {
   summary?: string;
   output?: string;
   exitCode?: number;
+  scope?: string;
   audit?: AuditReport;
   preview?: boolean;
 }

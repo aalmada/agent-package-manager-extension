@@ -161,7 +161,7 @@ export interface State {
   dependencyTrees?: Record<string, DependencyTreeView>;
 }
 export type Message =
-  | { type: 'ready' | 'refresh' | 'dependencies' | 'actions' | 'marketplaces' | 'mcpServers' | 'setup' | 'output' | 'trust' | 'settings' | 'readmeImageSettings' | 'cancel' | 'chooseScope' | 'targets' | 'configureTargets' | 'retry' | 'back' }
+  | { type: 'ready' | 'refresh' | 'dependencies' | 'actions' | 'marketplaces' | 'mcpServers' | 'setup' | 'output' | 'trust' | 'settings' | 'readmeImageSettings' | 'cancel' | 'chooseScope' | 'targets' | 'configureTargets' | 'retry' | 'back' | 'openActionResult' }
   | { type: 'scope'; key: string }
   /** With `scopeKey`, installs into or updates only that scope instead of asking for a destination or using the scope filter. */
   | { type: 'install' | 'updateAll'; scopeKey?: string }
@@ -184,7 +184,7 @@ export type Message =
 export function parseMessage(value: unknown): Message {
   if (!record(value) || typeof value.type !== 'string') throw new Error('Invalid webview message.');
   const simple = ['ready', 'refresh', 'dependencies', 'actions', 'marketplaces', 'mcpServers', 'setup', 'output', 'trust', 'settings', 'readmeImageSettings', 'cancel',
-    'chooseScope', 'targets', 'configureTargets', 'retry', 'back'];
+    'chooseScope', 'targets', 'configureTargets', 'retry', 'back', 'openActionResult'];
   if (simple.includes(value.type)) return { type: value.type } as Message;
   if (value.type === 'install' || value.type === 'updateAll') {
     if (value.scopeKey !== undefined && typeof value.scopeKey !== 'string') throw new Error('Invalid package scope request.');

@@ -148,6 +148,7 @@ test('target and recovery adapters reflect null sources and reject malformed row
   assert.throws(() => parseMessage({ type: 'workflow', workflow: '__proto__' }), /Unknown/);
   assert.deepEqual(parseMessage({ type: 'workflow', workflow: 'doctor' }), { type: 'workflow', workflow: 'doctor' });
   assert.deepEqual(parseMessage({ type: 'navigate', id: 'content:0' }), { type: 'navigate', id: 'content:0' });
+  assert.deepEqual(parseMessage({ type: 'openActionResult' }), { type: 'openActionResult' });
   assert.deepEqual(parseMessage({ type: 'back' }), { type: 'back' });
   assert.ok(recoveryActions('Authentication failed (401)').includes('authentication'));
   assert.ok(recoveryActions('No marketplace.json found in owner/private').includes('authentication'));
@@ -246,6 +247,10 @@ test('task discovery and resolution are local, folder-bound and scripts opt in',
     assert.throws(() => provider.resolveTask({ definition: { type: 'apm', workflow: 'compile', executable: 'unsafe' }, scope: host.folder }), /Invalid/);
     assert.throws(() => provider.resolveTask({ definition: { type: 'apm', workflow: 'compile' }, scope: 1 }), /explicit/);
     assert.deepEqual(Array.from(host.api.taskArguments({ type: 'apm', workflow: 'watch' })), ['compile', '--watch']);
+    assert.equal(host.api.taskTimeoutMs('watch'), null);
+    assert.equal(host.api.taskTimeoutMs('validate'), 5 * 60_000);
+    assert.equal(host.api.taskTimeoutMs('compile'), 30 * 60_000);
+    assert.equal(host.api.taskTimeoutMs('audit'), 30 * 60_000);
     assert.throws(() => host.api.taskArguments({ type: 'apm', workflow: 'script', script: '--unsafe' }), /valid/);
     registration.dispose();
     const optedIn = harness(root, true, true);

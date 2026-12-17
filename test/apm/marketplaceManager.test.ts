@@ -113,8 +113,19 @@ function harness(projects: Scope[], registrations: Marketplace[] = []) {
       return { stdout: 'ok', stderr: '', exitCode: 0 };
     }
   };
+  const outcomes: unknown[] = [];
   const host = {
     home: projects[0].path, project: () => state.selected, client: () => client,
+    execute: async (_title: string, args: string[]) => {
+      const result = await client.execute(args);
+      return {
+        ...result,
+        command: `apm ${args.join(' ')}`,
+        scope: 'User',
+        status: result.exitCode === 0 ? 'success' as const : 'failed' as const
+      };
+    },
+    showResult: async (_title: string, outcome: unknown) => { outcomes.push(outcome); },
     serialize: async (operation: () => Promise<void>) => operation(),
     log() {}, changed() {},
     authenticate: async (marketplace: Marketplace) => { authenticated.push(marketplace); },
@@ -129,7 +140,7 @@ function harness(projects: Scope[], registrations: Marketplace[] = []) {
   const constructor = module.exports.MarketplaceManager;
   if (typeof constructor !== 'function') throw new Error('MarketplaceManager was not exported.');
   const manager = Reflect.construct(constructor, [host]) as MarketplaceManager;
-  return { manager, state, prompts, warnings, commands, registryCommands, authenticated, checked };
+  return { manager, state, prompts, warnings, commands, registryCommands, authenticated, checked, outcomes };
 }
 
 test('project authentication and access checks use the effective marketplace source', async () => {
@@ -233,6 +244,8 @@ test('changing a user ref preserves and verifies its registered catalog path', a
       h.state.inputs = ['v2']; h.state.dropPath = dropPath;
       if (dropPath) await assert.rejects(h.manager.run('ref', 'user', 'team'), /Could not register marketplace/);
       else await h.manager.run('ref', 'user', 'team');
+      assert.equal((h.outcomes[0] as { command: string }).command,
+        'apm marketplace add https://github.com/acme/catalog --name team --ref v2 --path catalogs/custom.json --yes');
       assert.deepEqual(Array.from(h.commands[0]), [
         'marketplace', 'add', 'https://github.com/acme/catalog', '--name', 'team', '--ref', 'v2', '--path', 'catalogs/custom.json', '--yes'
       ]);

@@ -1,6 +1,19 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { formatCommandResult, presentCommandOutput } from '../../src/apm/presentation';
+import { commandOutcome, formatCommandResult, presentCommandOutput } from '../../src/apm/presentation';
+
+test('command outcomes preserve command, scope, status, and cancellation', () => {
+  const failed = commandOutcome({ stdout: 'partial', stderr: 'diagnostic', exitCode: 2 },
+    'apm marketplace check', 'Project');
+  assert.equal(failed.status, 'failed');
+  assert.equal(failed.command, 'apm marketplace check');
+  assert.equal(failed.scope, 'Project');
+
+  const cancelled = commandOutcome({ stdout: 'partial', stderr: '', exitCode: -1 },
+    'apm install', 'User', { cancelled: true, error: 'APM operation cancelled.' });
+  assert.equal(cancelled.status, 'cancelled');
+  assert.match(cancelled.error!, /cancelled/);
+});
 
 test('CLI tables render as Markdown tables with concise summaries', () => {
   const output = [
@@ -48,7 +61,10 @@ test('complete reports normalize metadata, diagnostics, and raw output', () => {
   assert.match(report, /\| Status \| Failed \|/);
   assert.match(report, /\| Command \| apm deps tree \|/);
   assert.match(report, /## Diagnostics/);
-  assert.match(report, /<summary>View exact APM output<\/summary>/);
+  assert.match(report, /## Redacted original output/);
+  assert.match(report, /<summary>View APM stdout and stderr<\/summary>/);
+  assert.match(report, /### stdout[\s\S]*partial table/);
+  assert.match(report, /### stderr[\s\S]*lockfile missing/);
   assert.match(report, /lockfile missing/);
 });
 
@@ -61,5 +77,5 @@ test('specialized reports remain the primary result while raw JSON is preserved'
     display: 'Result: Passed\nScan coverage: Complete\nFindings returned: 0'
   });
   assert.match(report, /Result: Passed[\s\S]*Scan coverage: Complete/);
-  assert.match(report, /<summary>View exact APM output<\/summary>[\s\S]*\{"passed":true\}/);
+  assert.match(report, /<summary>View APM stdout and stderr<\/summary>[\s\S]*### stdout[\s\S]*\{"passed":true\}/);
 });

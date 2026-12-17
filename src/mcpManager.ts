@@ -1,7 +1,8 @@
 import * as vscode from 'vscode';
 import { projectManifestPath, readProjectManifest } from './apm/manifest';
-import { redact, redactApmCommand } from './apm/redact';
+import { redactApmCommand } from './apm/redact';
 import type { ExecutionResult, Scope } from './apm/types';
+import type { CommandOutcome } from './apm/presentation';
 import {
   declaredMcpServerOffset, declaredMcpServers, parseCommandLine, removeDeclaredMcpServer,
   validateCommandLine, validateServerName, validateServerUrl
@@ -18,9 +19,9 @@ export interface McpHost {
   hostLabel(): string;
   supports(scope: Scope, flags: string[]): Promise<boolean>;
   /** Runs one serialized APM mutation after its optional preflight, then refreshes. */
-  execute(scope: Scope, title: string, args: string[], beforeExecute?: () => Promise<void>): Promise<ExecutionResult>;
+  execute(scope: Scope, title: string, args: string[], beforeExecute?: () => Promise<void>): Promise<CommandOutcome>;
   restore(scope: Scope): Promise<void>;
-  showResult(title: string, text: string): Promise<void>;
+  showResult(title: string, outcome: CommandOutcome): Promise<void>;
   /** Explicit registry lookup (`apm mcp show`) opened as a read-only report. */
   report(scope: Scope, name: string, registry?: string): Promise<void>;
   /** Explicit registry discovery: list, search, or show servers. */
@@ -31,7 +32,6 @@ export interface McpHost {
 
 type Kind = 'registry' | 'stdio' | 'remote';
 
-const output = (result: ExecutionResult) => redact(`Exit code: ${result.exitCode}\n${result.stdout}\n${result.stderr}`);
 const registryVersionError = (value: string) => {
   const version = value.trim();
   return version && !/^[A-Za-z0-9][A-Za-z0-9._+-]{0,255}$/.test(version)
@@ -165,6 +165,7 @@ export class McpManager {
     const title = `MCP server installation: ${server} — ${scope.label}`;
     const result = await this.executeAndReport(scope, `Adding MCP server ${server}`, args, title,
       validateRegistry ? () => validateRegistry(scope) : undefined);
+    if (result.status === 'cancelled') throw new Error(`Adding MCP server "${server}" was cancelled. Partial changes may remain.`);
     if (result.exitCode !== 0) throw new Error(`APM could not add MCP server "${server}". Review the result document.`);
     void vscode.window.showInformationMessage(`Added MCP server "${server}" to ${where}.`);
   }
@@ -191,12 +192,15 @@ export class McpManager {
     });
     this.host.changed();
     const title = `MCP server removal: ${name} — ${scope.label}`;
-    let result: ExecutionResult;
+    let result: CommandOutcome;
     try {
       result = await this.executeAndReport(scope, `Removing MCP server ${name}`, ['install', ...(scope.kind === 'global' ? ['--global'] : [])], title);
     } catch (error) {
       const recovery = `${install} failed after apm.yml was updated. Agent configurations may still list "${name}". Review ${capturedResult(error) ? 'the result document' : 'APM Output'}, fix the problem, and choose Install declared servers on the MCP servers page.`;
       throw new Error(`Removed "${name}" from apm.yml, but ${recovery}`, { cause: error });
+    }
+    if (result.status === 'cancelled') {
+      throw new Error(`Removed "${name}" from apm.yml, but the reinstall was cancelled. Agent configurations may still list it. Review the result document, fix the problem, and choose Install declared servers on the MCP servers page.`);
     }
     if (result.exitCode !== 0) {
       throw new Error(`Removed "${name}" from apm.yml, but ${install} failed, so agent configurations may still list it. Review the result document, fix the problem, and choose Install declared servers on the MCP servers page.`);
@@ -213,14 +217,19 @@ export class McpManager {
     await vscode.window.showTextDocument(document, { selection: new vscode.Range(position, position), preview: false });
   }
 
-  private async executeAndReport(scope: Scope, title: string, args: string[], reportTitle: string, beforeExecute?: () => Promise<void>): Promise<ExecutionResult> {
+  private async executeAndReport(scope: Scope, title: string, args: string[], reportTitle: string, beforeExecute?: () => Promise<void>): Promise<CommandOutcome> {
     try {
       const result = await this.host.execute(scope, title, args, beforeExecute);
-      await this.host.showResult(reportTitle, output(result));
+      await this.host.showResult(reportTitle, result);
       return result;
     } catch (error) {
       const result = capturedResult(error);
-      if (result) await this.host.showResult(reportTitle, output(result));
+      if (result) await this.host.showResult(reportTitle, {
+        ...result,
+        command: redactApmCommand(args),
+        scope: scope.label,
+        status: /cancell?ed/i.test(error instanceof Error ? error.message : String(error)) ? 'cancelled' : 'failed'
+      });
       throw error;
     }
   }
