@@ -291,6 +291,7 @@ function harness(options: { failStart?: boolean; finishDuringStart?: boolean; fi
     extension.runCommand({ type: 'command', id, args: {}, options: commandOptions }, panel);
   return {
     extension, panel, run, finish, executions, argv, executionInputs, executionScopes, capabilityChecks, registryCommands, choices, messages, confirmations, confirmationDetails, progressLocations, progressMessages, pickers, prompts, notices, errors, errorActions, previews, previewStatuses, previewCommands, opened, commands, contexts, saved, vscode, externals,
+    ApmError: Reflect.get(module.exports, 'ApmError') as new (message: string, result?: { stdout: string; stderr: string; exitCode: number }) => Error,
     RepositoryAccessError: Reflect.get(module.exports, 'RepositoryAccessError') as new (repository: NonNullable<Panel['authenticationRepository']>) => Error,
     counts: () => ({ serializations, refreshes, terminations, processListeners: processListeners.size, endListeners: endListeners.size })
   };
@@ -2954,10 +2955,17 @@ test('the package browser loads dependency trees in place per scope and reuses t
   assert.equal(tree?.root, undefined);
   await host.extension.handle({ type: 'dependencyTreeText', scopeKey: key }, gallery);
   assert.match(host.previews[1].content, /Exit code: 1[\s\S]*lockfile missing/);
+  assert.equal(host.previewStatuses[1], 'failed');
+
+  output = { stdout: 'project\nnot a tree row', stderr: '', exitCode: 0 };
+  await host.extension.handle({ type: 'dependencyTree', scopeKey: key }, gallery);
+  await host.extension.handle({ type: 'dependencyTreeText', scopeKey: key }, gallery);
+  assert.equal(host.previewStatuses[2], 'failed');
 
   await assert.rejects(host.extension.handle({ type: 'dependencyTree', scopeKey: 'workspace:/closed' }, gallery), /no longer available/);
+  output = { stdout: 'project (local)\n`-- owner/package@1.2.0\n    `-- 16 skills', stderr: '', exitCode: 0 };
   await host.extension.handle({ type: 'dependencyTree', scopeKey: key }, { mode: 'browser', extra: {} });
-  assert.equal(host.previews.length, 3, 'Outside the package browser window the tree opens as a text report');
+  assert.equal(host.previews.length, 4, 'Outside the package browser window the tree opens as a text report');
   assert.throws(() => parseMessage({ type: 'dependencyTree', scopeKey: 1 }), /Invalid dependency tree request/);
   assert.deepEqual(parseMessage({ type: 'install', scopeKey: 'global:/home/.apm' }), { type: 'install', scopeKey: 'global:/home/.apm' });
   assert.deepEqual(parseMessage({ type: 'updateAll' }), { type: 'updateAll' });
@@ -3178,7 +3186,8 @@ test('native result documents redact command outcome and presentation overrides'
         stdout: '{"endpoint":"https://user:stdout@example.test?token=stdout-token"}',
         stderr: 'password=stderr-secret',
         exitCode: 1, command: 'apm audit --token command-secret',
-        scope: 'Project https://user:scope@example.test', status: 'failed'
+        scope: 'Project https://user:scope@example.test', status: 'failed',
+        error: 'APM operation timed out; partial changes may remain.'
       },
       summary: 'authorization: summary-secret',
       display: 'https://user:display@example.test?api_key=display-secret'
@@ -3186,6 +3195,28 @@ test('native result documents redact command outcome and presentation overrides'
   const rendered = [...(Reflect.get(host.extension, 'results') as Map<string, string>).values()][0];
   assert.doesNotMatch(rendered, /stdout-token|stderr-secret|command-secret|scope@example|summary-secret|display-secret/);
   assert.match(rendered, /\[redacted\]/);
+  assert.match(rendered, /APM operation timed out; partial changes may remain/);
+});
+
+test('cancelled command outcomes retain partial process output', async () => {
+  const host = harness();
+  const controller = new AbortController();
+  controller.abort();
+  Reflect.set(host.extension, 'client', () => ({
+    execute: async () => {
+      throw new host.ApmError('APM operation cancelled; partial changes may remain.', {
+        stdout: 'partial stdout', stderr: 'partial stderr', exitCode: -1
+      });
+    }
+  }));
+  const outcome = await Reflect.get(host.extension, 'executeCapturedCommand').call(
+    host.extension, { kind: 'workspace', label: 'project', path: '/project' },
+    'Audit', ['audit'], { controller }
+  );
+  assert.equal(outcome.status, 'cancelled');
+  assert.equal(outcome.stdout, 'partial stdout');
+  assert.equal(outcome.stderr, 'partial stderr');
+  assert.equal(outcome.exitCode, -1);
 });
 
 test('dependency links navigate to the package scope in the existing browser without running a tree command', async () => {
@@ -3275,6 +3306,7 @@ test('package interpretation failures retain the captured full result', async ()
   assert.equal(panel.extra.actionResult?.status, 'failed');
   assert.match(panel.extra.actionResult?.summary ?? '', /Unrecognized APM JSON audit report/);
   assert.equal(Reflect.get(panel, 'commandResult')?.stdout, 'not audit JSON');
+  assert.equal(Reflect.get(panel, 'commandResult')?.status, 'failed');
 });
 
 test('native audit opens a readable report and Problems even when findings cause a nonzero exit', async () => {
@@ -3317,6 +3349,7 @@ test('workspace audit report surfaces success, incomplete coverage, stale result
   await assert.rejects(malformed.extension.workflow('auditWorkspace'), /Unrecognized APM JSON audit report/);
   assert.equal(malformed.previews[0].title, 'Workspace audit - project');
   assert.match(malformed.previews[0].content, /not JSON/);
+  assert.equal(malformed.previewStatuses[0], 'failed');
 });
 
 test('deployment explanations use native pickers and removed generic messages are rejected', async () => {

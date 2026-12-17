@@ -1738,8 +1738,9 @@ class ApmExtension implements vscode.Disposable {
         });
         return commandOutcome(result, command, scope.label);
       } catch (error) {
+        const partial = error instanceof ApmError ? error.result : undefined;
         if (controller.signal.aborted) {
-          return commandOutcome({ stdout: '', stderr: '', exitCode: -1 }, command, scope.label, {
+          return commandOutcome(partial ?? { stdout: '', stderr: '', exitCode: -1 }, command, scope.label, {
             cancelled: true,
             error: error instanceof Error ? error.message : 'APM operation was cancelled. Partial changes may remain.'
           });
@@ -1807,7 +1808,8 @@ class ApmExtension implements vscode.Disposable {
       `Exit code: ${tree.exitCode}\n\n${tree.output || 'APM exited without returning report text.'}`, {
       result: {
         stdout: tree.stdout ?? tree.output ?? '', stderr: tree.stderr ?? '', exitCode: tree.exitCode ?? 0,
-        command: tree.command ?? redactApmCommand(args), scope: scope.label, status: tree.status ?? 'success'
+        command: tree.command ?? redactApmCommand(args), scope: scope.label,
+        status: tree.status === 'cancelled' ? 'cancelled' : tree.error ? 'failed' : tree.status ?? 'success'
       }
     });
   }
@@ -1900,6 +1902,7 @@ class ApmExtension implements vscode.Disposable {
       status: options.status ?? outcome.status,
       stdout: redact(outcome.stdout),
       stderr: redact(outcome.stderr),
+      error: outcome.error ? redact(outcome.error) : undefined,
       exitCode: outcome.exitCode,
       command: outcome.command ? redact(outcome.command) : undefined,
       scope: outcome.scope ? redact(outcome.scope) : undefined,
@@ -3121,6 +3124,10 @@ class ApmExtension implements vscode.Disposable {
         }
       } catch (error) {
         if (error instanceof RepositoryAccessError) context.authenticationRepository = error.repository;
+        if (context.commandResult) {
+          context.commandResult.status = controller.signal.aborted ? 'cancelled' : 'failed';
+          context.commandResult.error = redact(error instanceof Error ? error.message : String(error));
+        }
         context.extra.actionResult = { action, title, command, status: controller.signal.aborted ? 'cancelled' : 'failed',
           summary: redact(error instanceof Error ? error.message : String(error)),
           ...(context.commandResult ? {
@@ -3286,9 +3293,17 @@ class ApmExtension implements vscode.Disposable {
           context.commandResult = { ...result, executionScope: { ...scope } };
           context.extra.result = redact(`Exit code: ${result.exitCode}\n${result.stdout}\n${result.stderr}`);
           if (descriptor.id === 'audit' && options['--format'] === 'json') {
-            const audit = parseAudit(result.stdout);
+            let audit: ReturnType<typeof parseAudit>;
+            try { audit = parseAudit(result.stdout); }
+            catch (error) {
+              context.commandResult.status = 'failed';
+              context.commandResult.error = redact(error instanceof Error ? error.message : String(error));
+              context.extra.error = 'Unrecognized APM JSON audit report. Review APM Output.';
+              audit = undefined;
+            }
             if (!audit) {
               context.extra.error = 'Unrecognized APM JSON audit report. Review APM Output.';
+              if (context.commandResult.status !== 'cancelled') context.commandResult.status = 'failed';
             } else {
               if (result.exitCode !== 0) audit.passed = false;
               await this.publishAudit(context, scope, audit, ticket);

@@ -23,6 +23,7 @@ export interface CommandResultPresentation {
   exitCode?: number;
   stdout: string;
   stderr?: string;
+  error?: string;
   summary?: string;
   display?: string;
 }
@@ -173,6 +174,8 @@ export function formatCommandResult(input: CommandResultPresentation): string {
   const originalStderr = stripAnsi(input.stderr ?? '');
   const cleanStdout = stripAnsi(input.stdout).trim();
   const cleanStderr = stripAnsi(input.stderr ?? '').trim();
+  const executionError = stripAnsi(input.error ?? '').trim();
+  const diagnostics = [cleanStderr, ...(executionError && executionError !== cleanStderr ? [executionError] : [])].join('\n\n');
   const display = stripAnsi(input.display ?? cleanStdout).trim();
   const presentation = presentCommandOutput(display, display === cleanStdout ? cleanStderr : '');
   const summary = input.summary ?? presentation.summary;
@@ -195,7 +198,7 @@ export function formatCommandResult(input: CommandResultPresentation): string {
     '',
     presentation.body
   ];
-  if (cleanStderr) lines.push('', '## Diagnostics', '', fence(cleanStderr));
+  if (diagnostics) lines.push('', '## Diagnostics', '', fence(diagnostics));
   if (originalStdout || originalStderr) {
     lines.push('', '## Redacted original output', '', '<details>',
       '<summary>View APM stdout and stderr</summary>', '');

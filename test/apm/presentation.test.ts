@@ -69,6 +69,20 @@ test('complete reports normalize metadata, diagnostics, and raw output', () => {
   assert.match(report, /lockfile missing/);
 });
 
+test('execution errors render as diagnostics without replacing captured streams', () => {
+  const report = formatCommandResult({
+    title: 'Timed out audit',
+    status: 'failed',
+    exitCode: -1,
+    stdout: 'partial stdout',
+    stderr: 'partial stderr',
+    error: 'APM operation timed out; partial changes may remain.'
+  });
+  assert.match(report, /## Diagnostics[\s\S]*partial stderr[\s\S]*APM operation timed out/);
+  assert.match(report, /### stdout[\s\S]*partial stdout/);
+  assert.match(report, /### stderr[\s\S]*partial stderr/);
+});
+
 test('specialized reports remain the primary result while raw JSON is preserved', () => {
   const report = formatCommandResult({
     title: 'Workspace audit',
