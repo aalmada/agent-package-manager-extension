@@ -142,6 +142,10 @@
         "title": "APM: Find File Owner"
       },
       {
+        "command": "apm.duplicateSkills",
+        "title": "APM: Compare Duplicate Skills"
+      },
+      {
         "command": "apm.policy.review",
         "title": "APM: Review Executable Trust"
       },
@@ -716,6 +720,10 @@
         {
           "command": "apm.dependencies.find",
           "when": "isWorkspaceTrusted && workspaceFolderCount != 0"
+        },
+        {
+          "command": "apm.duplicateSkills",
+          "when": "isWorkspaceTrusted"
         },
         {
           "command": "apm.policy.review",
