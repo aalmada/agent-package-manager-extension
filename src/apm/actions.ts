@@ -163,14 +163,17 @@ export function parseAudit(text: string): AuditReport | undefined {
         for (const finding of contentFindings) {
           findings.push(parseAuditFinding(finding, { severity: 'warning', message: check.message, category: check.name }));
         }
-      } else if (!check.passed) {
+      }
+      if (!check.passed) {
         const details = Array.isArray(check.details) ? check.details.filter((entry): entry is string => typeof entry === 'string') : [];
-        findings.push({
-          severity: 'warning',
-          file: 'apm.yml',
-          message: check.message,
-          category: check.name,
-          ...(details.length ? { remediation: details.join(' ') } : {})
+        const structuredMessages = new Set(contentFindings.flatMap(finding => {
+          const message = finding.message ?? finding.description;
+          return typeof message === 'string' ? [message] : [];
+        }));
+        const additional = details.filter(detail => !structuredMessages.has(detail));
+        if (!contentFindings.length || additional.length) findings.push({
+          severity: 'warning', file: 'apm.yml', message: check.message, category: check.name,
+          ...(additional.length ? { remediation: additional.join(' ') } : {})
         });
       }
       if (Array.isArray(check.primitive_coverage)) for (const entry of check.primitive_coverage) {

@@ -3167,7 +3167,16 @@ class ApmExtension implements vscode.Disposable {
           action === 'audit' && result.status === 'failed' && !result.error && !!result.exitCode
         );
         const interpreted = canInterpret ? interpret!(result.stdout) : {};
-        context.extra.actionResult = { ...base, ...interpreted };
+        context.extra.actionResult = {
+          ...base,
+          ...interpreted,
+          ...(result.status !== 'success' || interpreted.status === 'failed'
+            ? { status: 'failed' as const }
+            : result.status === 'success' && result.exitCode === 0 ? {} : { status: base.status })
+        };
+        if (action === 'audit' && context.extra.actionResult.audit && result.exitCode !== 0) {
+          context.extra.actionResult.audit.passed = false;
+        }
         if (context.extra.actionResult.status === 'failed') context.commandResult.status = 'failed';
         if (context.extra.actionResult.audit) {
           await this.publishAudit(context, scope, context.extra.actionResult.audit, ticket);
@@ -3356,7 +3365,8 @@ class ApmExtension implements vscode.Disposable {
           });
           context.commandResult = { ...result, executionScope: { ...scope } };
           context.extra.result = redact(`Exit code: ${result.exitCode}\n${result.stdout}\n${result.stderr}`);
-          if (result.status !== 'cancelled' && descriptor.id === 'audit' && options['--format'] === 'json') {
+          if ((result.status === 'success' || result.status === 'failed' && !result.error) &&
+              descriptor.id === 'audit' && options['--format'] === 'json') {
             let audit: ReturnType<typeof parseAudit>;
             try { audit = parseAudit(result.stdout); }
             catch (error) {
@@ -3369,7 +3379,7 @@ class ApmExtension implements vscode.Disposable {
               context.extra.error = 'Unrecognized APM JSON audit report. Review APM Output.';
               if (context.commandResult.status !== 'cancelled') context.commandResult.status = 'failed';
             } else {
-              if (result.status !== 'success' || result.exitCode !== 0) audit.passed = false;
+              if (result.exitCode !== 0) audit.passed = false;
               await this.publishAudit(context, scope, audit, ticket);
               context.extra.actionResult = { action: 'audit', title: 'Workspace audit', command: redactApmCommand(args),
                 status: audit.passed ? 'success' : 'failed', audit, exitCode: result.exitCode, summary: audit.stale ? 'Files changed or a newer audit started. Run the audit again.' : audit.coverage?.complete === false ? 'Audit coverage is incomplete.' : `${audit.findings.length} findings.` };
@@ -3378,7 +3388,7 @@ class ApmExtension implements vscode.Disposable {
           } else if (result.status === 'cancelled' && descriptor.id === 'audit') {
             context.extra.actionResult = undefined;
           }
-          if ((result.status === 'cancelled' || result.status === 'failed') && !context.extra.error) context.extra.error =
+          if ((result.status === 'cancelled' || result.status === 'failed' && !context.extra.actionResult?.audit) && !context.extra.error) context.extra.error =
             result.error ?? (result.exitCode !== 0
               ? `APM exited with code ${result.exitCode}. Review the result; diagnostic commands can report findings through a nonzero exit status.`
               : 'APM execution failed. Review the result document and APM Output.');

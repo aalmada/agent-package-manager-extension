@@ -3427,6 +3427,26 @@ test('package audit interprets findings from a nonzero completed result', async 
   assert.equal(published, 1);
 });
 
+test('package audit cannot promote a nonzero exit to success', async () => {
+  const item: PackageItem = {
+    id: 'installed::owner/package', name: 'package', marketplace: '', version: '1.2.0',
+    installed: true, scope: { kind: 'workspace', label: 'project', path: '/project' },
+    metadata: { cliIdentity: 'owner/package' }
+  };
+  const host = harness({
+    installed: [item],
+    output: () => ({
+      stdout: JSON.stringify({ passed: true, summary: { files_scanned: 1 }, findings: [] }),
+      stderr: 'Audit gate failed.', exitCode: 1
+    })
+  });
+  Reflect.set(host.extension, 'publishAudit', async () => {});
+  const panel: Panel = { mode: 'details', scope: item.scope, item, extra: {} };
+  await host.extension.packageAction('audit', panel);
+  assert.equal(panel.extra.actionResult?.status, 'failed');
+  assert.equal(panel.extra.actionResult?.audit?.passed, false);
+});
+
 test('native audit opens a readable report and Problems even when findings cause a nonzero exit', async () => {
   const host = harness({ output: () => ({ stdout: JSON.stringify({ passed: false, summary: { files_scanned: 2, critical: 1 },
     findings: [{ severity: 'critical', file: 'source.md', line: 3, message: 'Hidden character', remediation: 'Review source.' }] }), stderr: '', exitCode: 1 }) });
