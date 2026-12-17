@@ -1280,7 +1280,8 @@ class ApmExtension implements vscode.Disposable {
       }
       await this.showContextResult(`Workspace audit - ${scope.label}`,
         formatWorkspaceAudit(result.audit, scope.label, result.exitCode), context, {
-          display: formatWorkspaceAudit(result.audit, scope.label, result.exitCode)
+          display: formatWorkspaceAudit(result.audit, scope.label, result.exitCode),
+          status: result.status === 'success' ? 'success' : result.status === 'cancelled' ? 'cancelled' : 'failed'
         });
       await vscode.commands.executeCommand('workbench.actions.view.problems');
       void vscode.window.showInformationMessage(`Workspace audit completed with ${result.audit.findings.length} finding${result.audit.findings.length === 1 ? '' : 's'}.`);
@@ -1897,13 +1898,13 @@ class ApmExtension implements vscode.Disposable {
     const formatted = outcome ? formatCommandResult({
       title,
       status: options.status ?? outcome.status,
-      stdout: outcome.stdout,
-      stderr: outcome.stderr,
+      stdout: redact(outcome.stdout),
+      stderr: redact(outcome.stderr),
       exitCode: outcome.exitCode,
-      command: outcome.command || undefined,
-      scope: outcome.scope || undefined,
-      summary: options.summary,
-      display: options.display
+      command: outcome.command ? redact(outcome.command) : undefined,
+      scope: outcome.scope ? redact(outcome.scope) : undefined,
+      summary: options.summary ? redact(options.summary) : undefined,
+      display: options.display ? redact(options.display) : undefined
     }) : content;
     const uri = vscode.Uri.from({ scheme: 'apm-result', path: `/${title.replace(/[^a-zA-Z0-9._-]/g, '-')}.md`, query: String(++this.resultId) });
     this.results.set(uri.toString(), formatted);

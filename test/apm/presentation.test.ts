@@ -39,6 +39,7 @@ test('flat JSON arrays render as Markdown tables', () => {
   assert.equal(presentation.summary, 'APM returned 2 items.');
   assert.match(presentation.body, /\| target \| status \| deploy\\_dir \|/);
   assert.match(presentation.body, /\| copilot \| active \| \.github\/ \|/);
+  assert.match(presentCommandOutput('{"command":"echo ready | cat"}').body, /echo ready \\\\?\| cat/);
 });
 
 test('trees retain structure and simple output stays concise', () => {

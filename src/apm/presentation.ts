@@ -40,7 +40,7 @@ function escapeMarkdown(value: string): string {
   const slash = String.fromCodePoint(92);
   return value.replaceAll(slash, slash + slash).replaceAll('`', slash + '`').replaceAll('*', slash + '*')
     .replaceAll('_', slash + '_').replaceAll('[', slash + '[').replaceAll(']', slash + ']')
-    .replaceAll('<', slash + '<').replaceAll('>', slash + '>').replace(/\r?\n/g, ' ');
+    .replaceAll('<', slash + '<').replaceAll('>', slash + '>').replaceAll('|', slash + '|').replace(/\r?\n/g, ' ');
 }
 
 function fence(text: string): string {

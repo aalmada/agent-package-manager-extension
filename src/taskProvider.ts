@@ -10,8 +10,7 @@ const commands = {
   compile: ['compile'], watch: ['compile', '--watch'], validate: ['compile', '--validate'], audit: ['audit', '--ci']
 } as const;
 export const taskTimeoutMs = (workflow: ApmTaskDefinition['workflow']): number | null =>
-  workflow === 'script' ? null :
-  workflow === 'watch' ? null : workflow === 'validate' ? 5 * 60_000 : 30 * 60_000;
+  workflow === 'audit' ? 30 * 60_000 : null;
 export interface ApmTaskDefinition extends vscode.TaskDefinition { type: 'apm'; workflow: keyof typeof commands | 'script'; script?: string }
 export function taskArguments(definition: ApmTaskDefinition): string[] {
   if (definition.workflow === 'script') {

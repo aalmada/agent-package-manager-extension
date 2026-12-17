@@ -248,8 +248,8 @@ test('task discovery and resolution are local, folder-bound and scripts opt in',
     assert.throws(() => provider.resolveTask({ definition: { type: 'apm', workflow: 'compile' }, scope: 1 }), /explicit/);
     assert.deepEqual(Array.from(host.api.taskArguments({ type: 'apm', workflow: 'watch' })), ['compile', '--watch']);
     assert.equal(host.api.taskTimeoutMs('watch'), null);
-    assert.equal(host.api.taskTimeoutMs('validate'), 5 * 60_000);
-    assert.equal(host.api.taskTimeoutMs('compile'), 30 * 60_000);
+    assert.equal(host.api.taskTimeoutMs('validate'), null);
+    assert.equal(host.api.taskTimeoutMs('compile'), null);
     assert.equal(host.api.taskTimeoutMs('audit'), 30 * 60_000);
     assert.throws(() => host.api.taskArguments({ type: 'apm', workflow: 'script', script: '--unsafe' }), /valid/);
     registration.dispose();

@@ -4,6 +4,8 @@ const assignment = /(?:token|password|secret|_PAT|(?:^|[-_])auth(?:entication)?(
 const urlOrAssignment = new RegExp(`\\b[a-z][a-z0-9+.-]*:\\/\\/[^\\s"'<>]+|(${assignment})[^\\s,;]+`, 'gi');
 const plainAssignment = new RegExp(`(${assignment})[^\\s,;]+`, 'gi');
 const queryAssignment = new RegExp(`(${assignment})[^\\s,;&#]+`, 'gi');
+const sensitiveOptionValue =
+  /((?:^|\s)--?(?:token|password|secret|authorization|auth(?:entication)?|api[-_]?key|access[-_]?key|private[-_]?key|credential|pat)\s+)("[^"]*"|'[^']*'|\S+)/gi;
 
 function maskUrlCredentials(text: string, onMatch?: () => void): string {
   const mask = (_match: string, scheme: string) => {
@@ -41,6 +43,10 @@ function redactUrlAssignments(url: string): string {
 export function redact(text: string): string {
   let result = maskUrlCredentials(text).replace(urlOrAssignment, (match, prefix: string | undefined) =>
     prefix ? `${prefix}[redacted]` : redactUrlAssignments(match))
+    .replace(sensitiveOptionValue, (_match, prefix: string, value: string) => {
+      const quote = value.startsWith('"') || value.startsWith("'") ? value[0] : '';
+      return `${prefix}${quote}[redacted]${quote}`;
+    })
     .replace(/\b(?:gh[pousr]_[A-Za-z0-9_]+|github_pat_[A-Za-z0-9_]+)\b/g, '[redacted]')
     .replace(/(authorization\s*[:=]\s*)(?:(?:bearer|basic)\s+)?[^\s"'<>;,]+/gi, '$1[redacted]')
     .replace(/(["'][^"']*(?:token|password|secret|authorization|(?:api|access)[_-]?key|private[_-]?key|credential|_PAT)["']\s*:\s*["'])[^"']*(["'])/gi, '$1[redacted]$2');

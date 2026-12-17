@@ -109,7 +109,7 @@ function harness(options: { failStart?: boolean; finishDuringStart?: boolean; fi
   const progressMessages: string[] = [];
   const pickers: { title: string; items: readonly { label: string }[] }[] = [];
   const prompts: string[] = [], notices: string[] = [], previews: { title: string; content: string }[] = [];
-  const previewStatuses: string[] = [], opened: string[] = [], commands: string[] = [];
+  const previewStatuses: string[] = [], previewCommands: string[] = [], opened: string[] = [], commands: string[] = [];
   const externals: string[] = [];
   const choices: { title: string; labels: string[]; details: (string | undefined)[] }[] = [];
   const executionScopes: (Scope | undefined)[] = [];
@@ -248,9 +248,12 @@ function harness(options: { failStart?: boolean; finishDuringStart?: boolean; fi
     settingsSync: { retry() {}, settled: async () => {} },
     commandEnvironment: async () => options.token ? { GITHUB_APM_PAT: options.token } : {},
     allowRemoteImages: () => false,
-    showTextResult: async (title: string, content: string, options?: { status?: string; result?: { status?: string } }) => {
+    showTextResult: async (title: string, content: string, options?: {
+      status?: string; result?: { status?: string; command?: string }
+    }) => {
       previews.push({ title, content });
       previewStatuses.push(options?.status ?? options?.result?.status ?? '');
+      previewCommands.push(options?.result?.command ?? '');
     },
     publishAudit: async () => {},
     loadDetails: async () => {},
@@ -287,7 +290,7 @@ function harness(options: { failStart?: boolean; finishDuringStart?: boolean; fi
   const run = (id: string, commandOptions: Record<string, unknown> = {}) =>
     extension.runCommand({ type: 'command', id, args: {}, options: commandOptions }, panel);
   return {
-    extension, panel, run, finish, executions, argv, executionInputs, executionScopes, capabilityChecks, registryCommands, choices, messages, confirmations, confirmationDetails, progressLocations, progressMessages, pickers, prompts, notices, errors, errorActions, previews, previewStatuses, opened, commands, contexts, saved, vscode, externals,
+    extension, panel, run, finish, executions, argv, executionInputs, executionScopes, capabilityChecks, registryCommands, choices, messages, confirmations, confirmationDetails, progressLocations, progressMessages, pickers, prompts, notices, errors, errorActions, previews, previewStatuses, previewCommands, opened, commands, contexts, saved, vscode, externals,
     RepositoryAccessError: Reflect.get(module.exports, 'RepositoryAccessError') as new (repository: NonNullable<Panel['authenticationRepository']>) => Error,
     counts: () => ({ serializations, refreshes, terminations, processListeners: processListeners.size, endListeners: endListeners.size })
   };
@@ -2765,6 +2768,8 @@ test('dependency reports check outdated packages and export SBOMs in both format
   ]);
   assert.match(saved.confirmations[0], /Write the spdx SBOM from User to/);
   assert.match(saved.previews[0].content, /Wrote SPDX SBOM/);
+  assert.equal(saved.previewCommands[0],
+    'apm lock export --global --format spdx --timestamp 2026-01-01T00:00:00+00:00 --output /home/test/.apm/reports/apm-sbom.spdx.json');
   assert.equal(saved.counts().refreshes, 0, 'SBOM export does not trigger an unrelated package refresh');
 
   const failedExport = harness({
@@ -3163,6 +3168,26 @@ test('package actions can reopen their structured full result', async () => {
   assert.match(host.previews[0].content, /Installed sample/);
 });
 
+test('native result documents redact command outcome and presentation overrides', async () => {
+  const host = harness();
+  Reflect.deleteProperty(host.extension, 'showTextResult');
+  Reflect.set(host.extension, 'resultId', 0);
+  await Reflect.get(host.extension, 'showTextResult').call(host.extension, 'Sensitive report',
+    'https://user:ignored@example.test', {
+      result: {
+        stdout: '{"endpoint":"https://user:stdout@example.test?token=stdout-token"}',
+        stderr: 'password=stderr-secret',
+        exitCode: 1, command: 'apm audit --token command-secret',
+        scope: 'Project https://user:scope@example.test', status: 'failed'
+      },
+      summary: 'authorization: summary-secret',
+      display: 'https://user:display@example.test?api_key=display-secret'
+    });
+  const rendered = [...(Reflect.get(host.extension, 'results') as Map<string, string>).values()][0];
+  assert.doesNotMatch(rendered, /stdout-token|stderr-secret|command-secret|scope@example|summary-secret|display-secret/);
+  assert.match(rendered, /\[redacted\]/);
+});
+
 test('dependency links navigate to the package scope in the existing browser without running a tree command', async () => {
   const host = harness();
   await host.extension.handle({ type: 'dependencies' }, {
@@ -3281,6 +3306,7 @@ test('workspace audit report surfaces success, incomplete coverage, stale result
   });
   await stale.extension.workflow('auditWorkspace');
   assert.match(stale.previews[0].content, /Result: Out of date/);
+  assert.equal(stale.previewStatuses[0], 'failed');
   const failed = harness({ output: response({ passed: true, findings: [] }, 2) });
   await failed.extension.workflow('auditWorkspace');
   assert.match(failed.previews[0].content, /Result: Needs attention[\s\S]*APM exit code: 2/);

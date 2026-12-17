@@ -117,7 +117,7 @@ To save a task in `.vscode/tasks.json`, use the `apm` task type:
 
 Supported `workflow` values are `compile`, `watch`, `validate`, `audit`, and `script`. Built-in workflows stream through a managed task terminal that redacts output. Running `compile` or `watch` asks for confirmation naming the workspace and host; `validate` and `audit` do not. Tasks check CLI capabilities when they run. Watch has no time limit and does not block package actions or settings synchronization.
 
-Audit tasks emit a one-minute heartbeat while APM is silent and stop with an explicit timeout after 30 minutes. Validate tasks stop after 5 minutes, and compile tasks stop after 30 minutes. Watch remains intentionally unbounded.
+Audit tasks emit a one-minute heartbeat while APM is silent and stop with an explicit timeout after 30 minutes. Compile, validate, and watch retain their existing unbounded task behavior.
 
 ### Manifest scripts
 
