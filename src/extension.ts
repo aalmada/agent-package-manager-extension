@@ -258,8 +258,12 @@ class ApmExtension implements vscode.Disposable {
       }),
       vscode.window.onDidChangeActiveTextEditor(editor => {
         if (editor?.document.uri.scheme === 'apm-result') this.updateResultPageContext(editor.document.uri);
-        else if (editor) this.updateResultPageContext();
-      }));
+        else this.updateResultPageContext(this.activeResultUri());
+      }),
+      vscode.window.tabGroups.onDidChangeTabs(() =>
+        this.updateResultPageContext(this.activeResultUri())
+      )
+    );
     this.subscriptions.push(registerManifestAssistance({
       details: (dependency, uri) => this.findDependency(dependency, uri)
     }));
@@ -2138,16 +2142,17 @@ class ApmExtension implements vscode.Disposable {
   }
   private resultPage(target?: unknown) {
     const candidate = Array.isArray(target) ? target[0] : target;
-    const activeInput = vscode.window.tabGroups?.activeTabGroup.activeTab?.input;
-    const activeResultUri = activeInput && activeInput instanceof vscode.TabInputCustom
-      && activeInput.viewType === resultViewType ? activeInput.uri : undefined;
     const uri = candidate instanceof vscode.Uri ? candidate
       : vscode.window.activeTextEditor?.document.uri.scheme === 'apm-result' ? vscode.window.activeTextEditor.document.uri
-        : activeResultUri;
-    const key = uri?.scheme === 'apm-result' ? uri.toString() : this.activeResultKey;
+        : this.activeResultUri();
+    const key = uri?.scheme === 'apm-result' ? uri.toString() : undefined;
     const content = key ? this.results.get(key) : undefined;
     if (!key || content === undefined) throw new Error('Open an APM result page first.');
     return { key, content, actions: this.resultPageActions.get(key) };
+  }
+  private activeResultUri() {
+    const input = vscode.window.tabGroups.activeTabGroup.activeTab?.input;
+    return input instanceof vscode.TabInputCustom && input.viewType === resultViewType ? input.uri : undefined;
   }
   async copyResult(target?: unknown) {
     const result = this.resultPage(target);

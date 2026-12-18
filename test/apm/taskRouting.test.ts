@@ -121,6 +121,8 @@ function harness(options: { failStart?: boolean; finishDuringStart?: boolean; fi
   const outputFocus: (boolean | undefined)[] = [];
   const clipboard: string[] = [];
   const choices: { title: string; labels: string[]; details: (string | undefined)[] }[] = [];
+  const tabGroups = { activeTabGroup: { activeTab: undefined as { input: unknown } | undefined },
+    onDidChangeTabs: () => ({ dispose() {} }) };
   const executionScopes: (Scope | undefined)[] = [];
   const contexts = new Map<string, unknown>();
   const saved = new Map<string, unknown>();
@@ -148,6 +150,7 @@ function harness(options: { failStart?: boolean; finishDuringStart?: boolean; fi
     },
     TreeItem: class { contextValue?: string; constructor(readonly label: string, readonly collapsibleState: number) {} },
     TreeItemCollapsibleState: { None: 0, Collapsed: 1 },
+    TabInputCustom: class { constructor(readonly uri: { scheme: string }, readonly viewType: string) {} },
     commands: { executeCommand: async (id: string, key?: string, value?: unknown) => {
       commands.push(id);
       if (id === 'setContext' && key) contexts.set(key, value);
@@ -157,6 +160,7 @@ function harness(options: { failStart?: boolean; finishDuringStart?: boolean; fi
     QuickPickItemKind: { Separator: -1 },
     Uri: class {
       private constructor(readonly scheme: string, readonly fsPath: string) {}
+      toString() { return `${this.scheme}:${this.fsPath}`; }
       static file(path: string) { return new this('file', path); }
       static from(value: { scheme: string; path: string }) { return new this(value.scheme, value.path); }
       static parse(value: string) { return { toString: () => value, scheme: new URL(value).protocol.slice(0, -1) }; }
@@ -174,6 +178,7 @@ function harness(options: { failStart?: boolean; finishDuringStart?: boolean; fi
       openTextDocument: async (uri: { fsPath: string }) => { opened.push(uri.fsPath); return { uri, getText: () => readFileSync(uri.fsPath, 'utf8') }; }
     },
     window: {
+      tabGroups,
       activeTextEditor: options.activeFile
         ? { document: { uri: { scheme: 'file', fsPath: options.activeFile } } }
         : undefined,
@@ -313,7 +318,7 @@ function harness(options: { failStart?: boolean; finishDuringStart?: boolean; fi
   const run = (id: string, commandOptions: Record<string, unknown> = {}) =>
     extension.runCommand({ type: 'command', id, args: {}, options: commandOptions }, panel);
   return {
-    extension, panel, run, finish, executions, argv, executionInputs, executionScopes, capabilityChecks, registryCommands, choices, messages, confirmations, confirmationDetails, progressLocations, progressMessages, pickers, prompts, notices, errors, errorActions, previews, previewStatuses, previewCommands, opened, commands, contexts, saved, vscode, externals, clipboard, outputFocus,
+    extension, panel, run, finish, executions, argv, executionInputs, executionScopes, capabilityChecks, registryCommands, choices, messages, confirmations, confirmationDetails, progressLocations, progressMessages, pickers, prompts, notices, errors, errorActions, previews, previewStatuses, previewCommands, opened, commands, contexts, saved, vscode, externals, clipboard, outputFocus, tabGroups,
     ApmError: Reflect.get(module.exports, 'ApmError') as new (message: string, result?: { stdout: string; stderr: string; exitCode: number }) => Error,
     RepositoryAccessError: Reflect.get(module.exports, 'RepositoryAccessError') as new (repository: NonNullable<Panel['authenticationRepository']>) => Error,
     counts: () => ({ serializations, refreshes, terminations, processListeners: processListeners.size, endListeners: endListeners.size })
@@ -4217,22 +4222,36 @@ test('result editor actions use page-specific redacted metadata and safe replay'
   assert.deepEqual(host.outputFocus, [true], 'The result page keeps focus while its output panel opens');
   const uri = host.vscode.Uri.from({ scheme: 'apm-result', path: '/audit.md' });
   const key = uri.toString();
+  const otherUri = host.vscode.Uri.from({ scheme: 'apm-result', path: '/report.md' });
+  const otherKey = otherUri.toString();
   let replayed = 0;
   Reflect.get(host.extension, 'results').set(key, '# Audit\n\nRedacted result');
   Reflect.get(host.extension, 'resultPageActions').set(key, {
     command: 'apm audit --json',
     replay: async () => { replayed++; }
   });
-  Reflect.set(host.extension, 'activeResultKey', key);
+  Reflect.get(host.extension, 'results').set(otherKey, '# Report\n\nOther result');
+  Reflect.get(host.extension, 'resultPageActions').set(otherKey, { command: 'apm list' });
+  host.tabGroups.activeTabGroup.activeTab = { input: new host.vscode.TabInputCustom(uri, 'apm.result') };
 
-  await host.extension.copyResult(uri);
-  await host.extension.copyResultCommand(uri);
-  await host.extension.rerunResult(uri);
+  await host.extension.copyResult();
+  await host.extension.copyResultCommand();
+  await host.extension.rerunResult();
   assert.deepEqual(host.clipboard, ['# Audit\n\nRedacted result', 'apm audit --json']);
   assert.equal(replayed, 1);
 
+  host.tabGroups.activeTabGroup.activeTab = { input: new host.vscode.TabInputCustom(otherUri, 'apm.result') };
+  await host.extension.copyResult();
+  await host.extension.copyResultCommand();
+  assert.deepEqual(host.clipboard.slice(-2), ['# Report\n\nOther result', 'apm list'],
+    'Switching result tabs changes the command target');
+
+  host.tabGroups.activeTabGroup.activeTab = { input: { kind: 'source' } };
+  await assert.rejects(host.extension.copyResult(), /Open an APM result page first/);
+
+  host.tabGroups.activeTabGroup.activeTab = { input: new host.vscode.TabInputCustom(uri, 'apm.result') };
   Reflect.get(host.extension, 'resultPageActions').delete(key);
-  await assert.rejects(host.extension.rerunResult(uri), /cannot be safely rerun/);
+  await assert.rejects(host.extension.rerunResult(), /cannot be safely rerun/);
 });
 
 test('update previews and their application use canonical keys in the selected installation scope', async () => {
