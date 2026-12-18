@@ -1047,6 +1047,7 @@ class ApmExtension implements vscode.Disposable {
   }
   private hostLabel() { return vscode.env.remoteName ? `Remote: ${vscode.env.remoteName}` : 'Local'; }
   showOutput() { this.output.show(); }
+  showResultOutput() { this.output.show(true); }
   async chooseAnyScope() {
     const picked = await vscode.window.showQuickPick(this.state.scopes.map(scope => ({
       label: scope.kind === 'global' ? '$(account) User' : `$(folder) Project: ${scope.label}`,
@@ -3707,6 +3708,7 @@ export function activate(context: vscode.ExtensionContext) {
     ['apm.refresh', () => extension.refreshAll()],
     ['apm.refreshPackageDetails', () => extension.refreshPackageDetails()],
     ['apm.copyPackageReference', () => extension.copyPackageReference()],
+    ['apm.showResultOutput', () => extension.showResultOutput()],
     ['apm.copyResult', (uri?: unknown) => extension.copyResult(uri)],
     ['apm.copyResultCommand', (uri?: unknown) => extension.copyResultCommand(uri)],
     ['apm.rerunResult', (uri?: unknown) => extension.rerunResult(uri)],

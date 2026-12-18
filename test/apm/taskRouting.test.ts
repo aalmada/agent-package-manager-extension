@@ -62,6 +62,7 @@ interface Harness {
   showTargets(context?: Panel): Promise<void>;
   refreshPackageDetails(): Promise<void>;
   copyPackageReference(): Promise<void>;
+  showResultOutput(): void;
   copyResult(target?: unknown): Promise<void>;
   copyResultCommand(target?: unknown): Promise<void>;
   rerunResult(target?: unknown): Promise<void>;
@@ -117,6 +118,7 @@ function harness(options: { failStart?: boolean; finishDuringStart?: boolean; fi
   const prompts: string[] = [], notices: string[] = [], previews: { title: string; content: string }[] = [];
   const previewStatuses: string[] = [], previewCommands: string[] = [], opened: string[] = [], commands: string[] = [];
   const externals: string[] = [];
+  const outputFocus: (boolean | undefined)[] = [];
   const clipboard: string[] = [];
   const choices: { title: string; labels: string[]; details: (string | undefined)[] }[] = [];
   const executionScopes: (Scope | undefined)[] = [];
@@ -245,7 +247,7 @@ function harness(options: { failStart?: boolean; finishDuringStart?: boolean; fi
   });
   const extension: Harness = Object.assign(Object.create(module.exports.ApmExtension.prototype), {
     context: { extension: { id: 'antao-almada.apm-package-manager' }, workspaceState: { get: (_key: string, fallback: unknown) => fallback, update: async (key: string, value: unknown) => { saved.set(key, value); } } },
-    output: { appendLine() {}, show() {} },
+    output: { appendLine() {}, show: (preserveFocus?: boolean) => { outputFocus.push(preserveFocus); } },
     diagnostics: { clear() {}, begin: (key: string) => ({ key, generation: 0, run: 1 }) },
     state: { scopeKey: `workspace:${root}`, installed: [], catalog: [], marketplaces: options.marketplaces ?? [], scopes: [
       { kind: 'workspace', label: 'project', path: root },
@@ -311,7 +313,7 @@ function harness(options: { failStart?: boolean; finishDuringStart?: boolean; fi
   const run = (id: string, commandOptions: Record<string, unknown> = {}) =>
     extension.runCommand({ type: 'command', id, args: {}, options: commandOptions }, panel);
   return {
-    extension, panel, run, finish, executions, argv, executionInputs, executionScopes, capabilityChecks, registryCommands, choices, messages, confirmations, confirmationDetails, progressLocations, progressMessages, pickers, prompts, notices, errors, errorActions, previews, previewStatuses, previewCommands, opened, commands, contexts, saved, vscode, externals, clipboard,
+    extension, panel, run, finish, executions, argv, executionInputs, executionScopes, capabilityChecks, registryCommands, choices, messages, confirmations, confirmationDetails, progressLocations, progressMessages, pickers, prompts, notices, errors, errorActions, previews, previewStatuses, previewCommands, opened, commands, contexts, saved, vscode, externals, clipboard, outputFocus,
     ApmError: Reflect.get(module.exports, 'ApmError') as new (message: string, result?: { stdout: string; stderr: string; exitCode: number }) => Error,
     RepositoryAccessError: Reflect.get(module.exports, 'RepositoryAccessError') as new (repository: NonNullable<Panel['authenticationRepository']>) => Error,
     counts: () => ({ serializations, refreshes, terminations, processListeners: processListeners.size, endListeners: endListeners.size })
@@ -4211,6 +4213,8 @@ test('package details editor actions target only the active details page', async
 
 test('result editor actions use page-specific redacted metadata and safe replay', async () => {
   const host = harness();
+  host.extension.showResultOutput();
+  assert.deepEqual(host.outputFocus, [true], 'The result page keeps focus while its output panel opens');
   const uri = host.vscode.Uri.from({ scheme: 'apm-result', path: '/audit.md' });
   const key = uri.toString();
   let replayed = 0;

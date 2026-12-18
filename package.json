@@ -210,6 +210,11 @@
         "icon": "$(copy)"
       },
       {
+        "command": "apm.showResultOutput",
+        "title": "Show APM Output",
+        "icon": "$(output)"
+      },
+      {
         "command": "apm.copyResult",
         "title": "Copy Result",
         "icon": "$(copy)"
@@ -423,7 +428,7 @@
           "group": "navigation@2"
         },
         {
-          "command": "apm.output",
+          "command": "apm.showResultOutput",
           "when": "resourceScheme == apm-result || (activeWebviewPanelId == 'markdown.preview' && apm.resultActive)",
           "group": "navigation@3"
         },
@@ -691,6 +696,10 @@
         },
         {
           "command": "apm.copyPackageReference",
+          "when": "false"
+        },
+        {
+          "command": "apm.showResultOutput",
           "when": "false"
         },
         {

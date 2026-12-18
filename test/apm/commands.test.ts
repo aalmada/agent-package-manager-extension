@@ -93,15 +93,15 @@ test('package details editor actions stay contextual', () => {
 test('result editor actions stay on APM result pages and hide unsafe replay', () => {
   const manifest = JSON.parse(readFileSync('package.json', 'utf8'));
   const menu = manifest.contributes.menus;
-  for (const command of ['apm.output', 'apm.copyResult', 'apm.copyResultCommand', 'apm.rerunResult']) {
+  for (const command of ['apm.showResultOutput', 'apm.copyResult', 'apm.copyResultCommand', 'apm.rerunResult']) {
     assert.ok(manifest.contributes.commands.some((entry: { command: string }) => entry.command === command), command);
     assert.equal(menu.commandPalette.find((entry: { command: string }) => entry.command === command)?.when, 'false', command);
   }
-  for (const command of ['apm.refreshPackageDetails', 'apm.copyPackageReference', 'apm.output',
+  for (const command of ['apm.refreshPackageDetails', 'apm.copyPackageReference', 'apm.showResultOutput',
     'apm.copyResult', 'apm.copyResultCommand', 'apm.rerunResult']) {
     assert.ok(!manifest.contributes.commands.find((entry: { command: string }) => entry.command === command)?.title.startsWith('APM:'), command);
   }
-  for (const command of ['apm.output', 'apm.copyResult']) {
+  for (const command of ['apm.showResultOutput', 'apm.copyResult']) {
     assert.ok(menu['editor/title'].some((entry: { command: string; when: string }) =>
       entry.command === command
       && entry.when.includes('resourceScheme == apm-result')
