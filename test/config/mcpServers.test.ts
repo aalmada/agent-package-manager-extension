@@ -177,6 +177,15 @@ test('preflight uses installed configuration when present and rejects unknown se
   assert.throws(() => mcpServerConfiguration(manifest, 'mcp_configs: [bad]', 'fetch'), /invalid or has an unsupported/);
 });
 
+test('preflight looks up special server names using only own locked properties', () => {
+  const declared = 'dependencies:\n  mcp:\n    - name: __proto__\n      command: declared-server\n';
+  assert.equal(mcpServerConfiguration(declared, undefined, '__proto__').command, 'declared-server');
+  assert.deepEqual(mcpServerConfiguration(undefined, 'mcp_servers: [__proto__]\n', '__proto__'), {});
+  assert.deepEqual(mcpServerConfiguration(declared, 'mcp_configs:\n  __proto__: {command: locked-server}\n', '__proto__'),
+    { command: 'locked-server' });
+  assert.throws(() => mcpServerConfiguration(undefined, undefined, '__proto__'), /no longer available/);
+});
+
 test('registry references expose the raw registry and pin only to the host', () => {
   const source = `${manifest}  # pinned\n`.replace('    - io.github.example/server\n', '    - name: io.github.example/server\n      version: 1.2.0\n');
   assert.deepEqual(declaredMcpRegistryReference(source, 'io.github.example/server'), { version: '1.2.0' });

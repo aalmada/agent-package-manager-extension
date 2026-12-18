@@ -81,12 +81,35 @@ export class McpStdioTransport implements Transport {
         throw new Error('Could not terminate the MCP server process tree. The launcher may have already exited.');
       }
     } else {
-      try {
-        // The launcher leads a separate process group, including ordinary wrapper children.
-        process.kill(-pid, 'SIGKILL');
-      } catch (error) {
-        if (!(error instanceof Error && 'code' in error && error.code === 'ESRCH')) throw error;
+      this.child?.stdin?.end();
+      await this.waitForClose(250);
+      if (this.signalGroup(pid, 'SIGTERM')) {
+        await new Promise(resolve => setTimeout(resolve, 250));
+        this.signalGroup(pid, 'SIGKILL');
       }
+    }
+  }
+
+  private signalGroup(pid: number, signal: 'SIGTERM' | 'SIGKILL'): boolean {
+    try {
+      // The launcher leads a separate process group, including ordinary wrapper children.
+      process.kill(-pid, signal);
+      return true;
+    } catch (error) {
+      if (error instanceof Error && 'code' in error && error.code === 'ESRCH') return false;
+      throw error;
+    }
+  }
+
+  private async waitForClose(ms: number): Promise<boolean> {
+    let timer: NodeJS.Timeout | undefined;
+    try {
+      return await Promise.race([
+        this.closed?.then(() => true) ?? Promise.resolve(true),
+        new Promise<false>(resolve => { timer = setTimeout(() => resolve(false), ms); })
+      ]);
+    } finally {
+      if (timer) clearTimeout(timer);
     }
   }
 
@@ -99,16 +122,6 @@ export class McpStdioTransport implements Transport {
       if (child.pid !== undefined) throw error;
     }
     if (child.pid !== undefined) await this.terminate(child.pid);
-    let timer: NodeJS.Timeout | undefined;
-    try {
-      await Promise.race([
-        this.closed,
-        new Promise<never>((_resolve, reject) => {
-          timer = setTimeout(() => reject(new Error('MCP server process did not close after termination.')), 5000);
-        })
-      ]);
-    } finally {
-      if (timer) clearTimeout(timer);
-    }
+    if (!await this.waitForClose(5000)) throw new Error('MCP server process did not close after termination.');
   }
 }

@@ -105,6 +105,13 @@ test('confirmed stdio test initializes and lists tools without running them', as
     process.cwd(), signal()), /environment values or headers/);
 });
 
+test('stdio tests reject direct Docker launchers before starting a process', async () => {
+  for (const command of ['docker', '/usr/local/bin/docker', 'C:\\tools\\docker.exe', 'docker.cmd']) {
+    await assert.rejects(testMcpServer({ command, args: ['run', '-i', '--rm', 'example'] }, process.cwd(), signal()),
+      /Docker-launched servers is not supported/);
+  }
+});
+
 test('confirmed HTTP test initializes and lists tools against a local server', async () => {
   const methods: string[] = [];
   const server = createServer((request, response) => {
@@ -183,6 +190,77 @@ test('cancellation during process startup settles without leaving the transport 
   controller.abort();
   await assert.rejects(run, /cancelled/);
   await assert.rejects(testMcpServer({ command: 'apm-nonexistent-fixture' }, process.cwd(), signal()), /handshake/);
+});
+
+test('stdio tests allow graceful shutdown before terminating a server', { skip: process.platform === 'win32' }, async () => {
+  const root = await mkdtemp(join(tmpdir(), 'apm-mcp-graceful-'));
+  const marker = join(root, 'closed');
+  const script = `
+    const fs = require('node:fs');
+    process.stdin.resume();
+    process.stdin.on('end', () => { fs.writeFileSync(process.argv[1], 'graceful'); process.exit(0); });
+    ${serverScript}
+  `;
+  try {
+    const result = await testMcpServer({ command: process.execPath, args: ['-e', script, marker] }, root, signal());
+    assert.equal(result.status, 'passed');
+    assert.equal(await readFile(marker, 'utf8'), 'graceful');
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+test('stdio cancellation gives an unresponsive server time to handle SIGTERM', { skip: process.platform === 'win32' }, async () => {
+  const root = await mkdtemp(join(tmpdir(), 'apm-mcp-term-'));
+  const marker = join(root, 'term');
+  const started = join(root, 'started');
+  const controller = new AbortController();
+  const script = `
+    const fs = require('node:fs');
+    process.on('SIGTERM', () => { fs.writeFileSync(process.argv[1], 'graceful'); process.exit(0); });
+    fs.writeFileSync(process.argv[2], 'started');
+    setInterval(() => {}, 1000);
+  `;
+  const run = testMcpServer({ command: process.execPath, args: ['-e', script, marker, started] }, root, controller.signal);
+  try {
+    for (let attempt = 0; attempt < 100; attempt++) {
+      try { await readFile(started); break; } catch { await new Promise(resolve => setTimeout(resolve, 20)); }
+    }
+    assert.equal(await readFile(started, 'utf8'), 'started');
+    controller.abort();
+    await assert.rejects(run, /cancelled/);
+    assert.equal(await readFile(marker, 'utf8'), 'graceful');
+  } finally {
+    controller.abort();
+    await run.catch(() => undefined);
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test('stdio cancellation force-stops a server that ignores graceful shutdown', { skip: process.platform === 'win32' }, async () => {
+  const root = await mkdtemp(join(tmpdir(), 'apm-mcp-force-'));
+  const pidfile = join(root, 'pid');
+  const controller = new AbortController();
+  const script = `
+    process.on('SIGTERM', () => {});
+    require('node:fs').writeFileSync(process.argv[1], String(process.pid));
+    setInterval(() => {}, 1000);
+  `;
+  const run = testMcpServer({ command: process.execPath, args: ['-e', script, pidfile] }, root, controller.signal);
+  try {
+    let pid = 0;
+    for (let attempt = 0; attempt < 100; attempt++) {
+      try { pid = Number(await readFile(pidfile, 'utf8')); break; } catch { await new Promise(resolve => setTimeout(resolve, 20)); }
+    }
+    assert.ok(pid > 0, 'server started');
+    const start = Date.now();
+    controller.abort();
+    await assert.rejects(run, /cancelled/);
+    assert.ok(Date.now() - start < 5000, 'shutdown is bounded');
+    await assertStopped(pid);
+  } finally {
+    controller.abort();
+    await run.catch(() => undefined);
+    await rm(root, { recursive: true, force: true });
+  }
 });
 
 test('cancellation stops a launcher and its server child', async () => {

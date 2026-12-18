@@ -1,6 +1,6 @@
 import { access, stat } from 'node:fs/promises';
 import { constants } from 'node:fs';
-import { delimiter, extname, isAbsolute, resolve } from 'node:path';
+import { delimiter, extname, isAbsolute, resolve, win32 } from 'node:path';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { SSEClientTransport } from '@modelcontextprotocol/sdk/client/sse.js'; // NOSONAR: legacy SSE servers still need this transport.
@@ -90,6 +90,12 @@ export async function checkMcpServer(config: Record<string, unknown>, cwd: strin
   return { status: missing.length ? 'failed' : destination.status, details: [environmentDetail, ...destination.details] };
 }
 
+function validateTestCommand(command: string | undefined) {
+  if (command && /^docker(?:\.exe|\.cmd|\.bat)?$/i.test(win32.basename(command))) {
+    throw new Error('Testing Docker-launched servers is not supported because container cleanup cannot be guaranteed. Use your agent to test this server.');
+  }
+}
+
 function serverParameters(config: Record<string, unknown>) {
   validateSettings(config);
   if ((record(config.env) && Object.keys(config.env).length) || (record(config.headers) && Object.keys(config.headers).length)) {
@@ -101,6 +107,7 @@ function serverParameters(config: Record<string, unknown>) {
   const args = config.args === undefined ? [] : config.args;
   if (!Array.isArray(args) || args.some(arg => typeof arg !== 'string')) throw new Error('The server arguments are invalid.');
   if (command && transportName && transportName !== 'stdio') throw new Error('The server transport does not match its command.');
+  validateTestCommand(command);
   if (url && validateServerUrl(url)) throw new Error('The server URL is invalid or contains credentials.');
   if (!command && !url) throw new Error('No installed server command or URL is available. Install declared servers first.');
   if (!command) validateRemoteTransport(transportName);

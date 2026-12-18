@@ -103,7 +103,7 @@ function declaredConfiguration(manifest: string | undefined, name: string): Reco
 export function mcpServerConfiguration(manifest: string | undefined, lockfile: string | undefined, name: string): Record<string, unknown> {
   const locked = lockedMcpServers(lockfile);
   if ('error' in locked) throw new Error(locked.error);
-  if (record(locked.configs[name])) return locked.configs[name];
+  if (Object.hasOwn(locked.configs, name) && record(locked.configs[name])) return locked.configs[name];
   const declared = declaredConfiguration(manifest, name);
   if (declared) return declared;
   if (locked.servers.includes(name)) return {};
