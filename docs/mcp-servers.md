@@ -39,6 +39,15 @@ Each row shows the server name and badges:
 
 Below the name, a row can show the command or URL, the agents it is configured for, the packages that require it, and the names of its environment variables and headers. Their values are never shown.
 
+### Check and test a server
+
+Each server row offers **Check server** and **Test server**. Both require a trusted workspace and run on the extension host, including in SSH, WSL, and dev containers. Results appear on the row until the next refresh.
+
+- **Check server** does not start a server. It checks whether the launcher is available and whether `${NAME}` references in the server's environment and headers are set in the extension host's environment. For a remote server, it sends an unauthenticated `HEAD` request without following redirects. Any HTTP response shows that the endpoint responded, not that MCP or authentication works.
+- **Test server** asks for confirmation before starting the configured command or connecting to the URL. It performs the MCP handshake and lists tool names without calling the tools. The test stops its server process when finished or cancelled, and times out after 15 seconds. Only test servers you trust.
+
+The test does not send configured environment or header values; servers requiring them cannot currently be tested here. A missing command or URL is reported as unknown; install declared servers to obtain the resolved configuration. These checks do not prove that the server works in every agent: harnesses can run on a different host or use different environment variables. In particular, APM 0.39.4 preserves environment references for Gemini and Codex, which must be defined where that harness starts.
+
 ### Add an MCP server
 
 | Where | What to do |

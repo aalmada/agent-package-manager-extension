@@ -16,7 +16,7 @@ import { withCatalogInfo } from '../../src/apm/packageState';
 
 const bundle = buildSync({
   stdin: { contents: `${readFileSync('src/extension.ts', 'utf8')}\nexport { ApmExtension, ApmError, RepositoryAccessError };`, resolveDir: resolve('src'), loader: 'ts' },
-  bundle: true, write: false, platform: 'node', format: 'cjs', external: ['vscode', 'proper-lockfile']
+  bundle: true, write: false, platform: 'node', format: 'cjs', external: ['vscode', 'proper-lockfile', '@modelcontextprotocol/sdk/*']
 }).outputFiles[0].text;
 const nodeRequire = createRequire(resolve('test/apm/taskRouting.test.ts'));
 class ProcessExecution {
@@ -259,7 +259,7 @@ function harness(options: { failStart?: boolean; finishDuringStart?: boolean; fi
       { kind: 'workspace', label: 'other', path: '/other' },
       { kind: 'global', label: 'User', path: '/home/test/.apm' }
     ] },
-    nativeOperations: new Set(), results: new Map(), search: '', refreshNotices: new Set(), readmeNotices: new Set(),
+    nativeOperations: new Set(), mcpChecks: new Set(), mcpCheckKeys: new Set(), results: new Map(), search: '', refreshNotices: new Set(), readmeNotices: new Set(),
     catalogSnapshots: new Map(), marketplaceRecovery: new Map(), updateSnapshots: new Map(), probeSnapshots: new Map(), walkthroughContext: new Map(),
     authentication: { invalidate() {}, hosts: () => [], accessPass: () => ({ generation: 0, selections: new Map() }) },
     marketplaceManager: { retryPendingUserRegistration: async () => false, pendingRegistration: () => undefined },
@@ -2573,6 +2573,44 @@ test('MCP registry search retries first and continuation pages without losing lo
   assert.equal(context.extra.mcpSearch!.error, undefined);
   assert.match(requests[2], /cursor=next/);
   assert.match(requests[3], /cursor=next/);
+});
+
+test('MCP checks respect trust, confirmation, and configuration changes', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'apm-mcp-routing-'));
+  const manifest = join(root, 'apm.yml');
+  const source = `dependencies:\n  mcp:\n    - name: example\n      command: ${JSON.stringify(process.execPath)}\n`;
+  const message = (action: 'check' | 'test') => parseMessage({
+    type: 'mcp', action, scope: 'project', name: 'example', projectKey: `workspace:${root}`
+  });
+  const prepare = (host: ReturnType<typeof harness>) => {
+    host.extension.state.mcpConfig = {
+      global: { label: 'User', manifest: false, servers: [] },
+      project: { label: 'project', manifest: true, servers: [{ name: 'example', origin: 'selfDefined', configured: false, targets: [] }] }
+    };
+  };
+  try {
+    await writeFile(manifest, source);
+    const declined = harness({ root, cancelConfirmation: true });
+    prepare(declined);
+    await declined.extension.handle(message('test'), declined.panel);
+    assert.equal(declined.confirmations.length, 1);
+    assert.equal(declined.extension.state.mcpConfig!.project!.servers[0].test, undefined);
+    await declined.extension.handle(message('check'), declined.panel);
+    assert.equal(declined.extension.state.mcpConfig!.project!.servers[0].check?.status, 'passed');
+
+    const changed = harness({ root, onConfirmation: async () => { await writeFile(manifest, `${source}# changed\n`); } });
+    prepare(changed);
+    await assert.rejects(changed.extension.handle(message('test'), changed.panel), /configuration changed/);
+
+    const closing = harness({ root, onConfirmation: async () => { closing.extension.dispose(); } });
+    prepare(closing);
+    await assert.rejects(closing.extension.handle(message('test'), closing.panel), /shutting down/);
+
+    const untrusted = harness({ root, trusted: false });
+    prepare(untrusted);
+    await assert.rejects(untrusted.extension.handle(message('check'), untrusted.panel), /Trust this workspace/);
+    assert.equal(untrusted.confirmations.length, 0);
+  } finally { await rm(root, { recursive: true, force: true }); }
 });
 
 test('management page actions reject stale projects and scoped initialization keeps its destination', async () => {

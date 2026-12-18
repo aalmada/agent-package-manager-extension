@@ -147,12 +147,18 @@ test('marketplace icon actions keep details readable and accessible at narrow wi
   expect(await page.locator('#gallery-main').evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
 
   state.mcpConfig = {
-    project: { label: 'project', manifest: true, servers: [] },
+    project: { label: 'project', manifest: true, servers: [{
+      name: 'example', origin: 'selfDefined', configured: true, targets: [],
+      check: { status: 'failed', details: ['Missing environment variables: API_TOKEN.'] }
+    }] },
     global: { label: 'User', manifest: false, servers: [] }
   };
   await postMessage(page, { type: 'state', state });
   await page.locator('#gallery-nav-mcp').click();
   await expect(page.getByLabel('Project folder')).toBeVisible();
+  await expect(page.locator('#mcp-project-example')).toContainText('Check: failed');
+  await page.getByRole('button', { name: 'Test example' }).click();
+  await expect(page.locator('html')).toHaveAttribute('data-last-message', '{"type":"mcp","action":"test","scope":"project","name":"example","projectKey":"workspace:/project"}');
   await page.getByRole('button', { name: 'Search MCP registry' }).hover();
   await expect(tooltip).toBeVisible();
   await expect(tooltip).toHaveText('Search MCP registry (may use network)');
