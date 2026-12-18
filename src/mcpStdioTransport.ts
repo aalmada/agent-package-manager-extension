@@ -96,7 +96,7 @@ export class McpStdioTransport implements Transport {
       process.kill(-pid, signal);
       return true;
     } catch (error) {
-      if (error instanceof Error && 'code' in error && error.code === 'ESRCH') return false;
+      if (typeof error === 'object' && error !== null && 'code' in error && error.code === 'ESRCH') return false;
       throw error;
     }
   }

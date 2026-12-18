@@ -193,6 +193,7 @@ class ApmExtension implements vscode.Disposable {
   private readonly marketplaceManager: MarketplaceManager;
   private readonly mcpManager: McpManager;
   private readonly mcpChecks = new Set<AbortController>();
+  private readonly mcpCheckOperations = new Set<Promise<McpCheckResult>>();
   private readonly mcpCheckKeys = new Set<string>();
   private disposed = false;
   /** Section the next package browser should show once its webview is ready. */
@@ -310,6 +311,7 @@ class ApmExtension implements vscode.Disposable {
     this.subscriptions.push(watcher, watcher.onDidChange(callback), watcher.onDidCreate(callback), watcher.onDidDelete(callback));
   }
   dispose() {
+    if (this.disposed) return;
     this.disposed = true;
     this.operation?.abort();
     this.refreshController?.abort();
@@ -321,6 +323,23 @@ class ApmExtension implements vscode.Disposable {
     if (this.refreshTimer) clearTimeout(this.refreshTimer);
     for (const disposable of this.subscriptions) disposable.dispose();
     for (const entry of this.panels.values()) { entry.controller?.abort(); entry.detailsController?.abort(); entry.panel?.dispose(); }
+  }
+  async shutdown() {
+    this.dispose();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      const results = await Promise.race([
+        Promise.allSettled(this.mcpCheckOperations),
+        new Promise<never>((_resolve, reject) => {
+          timer = setTimeout(() => reject(new Error('Timed out waiting for MCP server cleanup.')), 4000);
+        })
+      ]);
+      const failures = results.filter((result): result is PromiseRejectedResult =>
+        result.status === 'rejected' && !(result.reason instanceof Error && /^MCP (?:test|check) cancelled\.$/.test(result.reason.message)));
+      if (failures.length) throw new AggregateError(failures.map(result => result.reason), 'MCP server cleanup failed.');
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
   }
   private rebuildScopes() {
     const previous = this.state.scopeKey || this.context.workspaceState.get<string>('scopeKey');
@@ -2394,17 +2413,19 @@ class ApmExtension implements vscode.Disposable {
         }, async (_progress, token) => {
           const listener = token.onCancellationRequested(() => controller.abort());
           if (token.isCancellationRequested) controller.abort();
+          const operation = action === 'test'
+            ? testMcpServer(original.config, target.path, controller.signal)
+            : checkMcpServer(original.config, target.path, controller.signal);
+          this.mcpCheckOperations.add(operation);
           try {
-            return await (action === 'test'
-              ? testMcpServer(original.config, target.path, controller.signal)
-              : checkMcpServer(original.config, target.path, controller.signal));
-          } finally { listener.dispose(); }
+            return await operation;
+          } finally { this.mcpCheckOperations.delete(operation); listener.dispose(); }
         });
         const current = await readConfiguration();
         if (current.manifest !== original.manifest || current.lockfile !== original.lockfile) throw new Error('The MCP configuration changed during the check. Refresh and retry.');
         this.updateMcpCheck(row(), action, result);
       } catch (error) {
-        this.updateMcpCheck(row(), action, { status: 'failed', details: ['The check did not complete. Review the notification and retry.'] });
+        if (!this.disposed) this.updateMcpCheck(row(), action, { status: 'failed', details: ['The check did not complete. Review the notification and retry.'] });
         throw error;
       } finally { this.mcpChecks.delete(controller); }
     } finally { this.mcpCheckKeys.delete(key); }
@@ -3786,8 +3807,11 @@ function openWalkthrough(context: vscode.ExtensionContext) {
   return vscode.commands.executeCommand('workbench.action.openWalkthrough', `${context.extension.id}#apm.getStarted`, false);
 }
 
+let activeExtension: ApmExtension | undefined;
+
 export function activate(context: vscode.ExtensionContext) {
   const extension = new ApmExtension(context);
+  activeExtension = extension;
   context.subscriptions.push(extension, vscode.window.registerWebviewViewProvider('apm.browser', {
     resolveWebviewView: view => extension.resolveWebviewView(view)
   }, { webviewOptions: { retainContextWhenHidden: true } }), vscode.window.registerCustomEditorProvider(packageBrowserViewType, {
@@ -3857,4 +3881,10 @@ export function activate(context: vscode.ExtensionContext) {
       context.subscriptions.push(vscode.commands.registerCommand(`${command}.checked`, handler));
     }
   }
+}
+
+export async function deactivate() {
+  const extension = activeExtension;
+  activeExtension = undefined;
+  await extension?.shutdown();
 }
