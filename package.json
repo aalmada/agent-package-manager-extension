@@ -201,27 +201,27 @@
       },
       {
         "command": "apm.refreshPackageDetails",
-        "title": "APM: Refresh Package Details",
+        "title": "Refresh Package Details",
         "icon": "$(refresh)"
       },
       {
         "command": "apm.copyPackageReference",
-        "title": "APM: Copy Package Reference",
+        "title": "Copy Package Reference",
         "icon": "$(copy)"
       },
       {
         "command": "apm.copyResult",
-        "title": "APM: Copy Result",
+        "title": "Copy Result",
         "icon": "$(copy)"
       },
       {
         "command": "apm.copyResultCommand",
-        "title": "APM: Copy APM Command",
+        "title": "Copy APM Command",
         "icon": "$(terminal)"
       },
       {
         "command": "apm.rerunResult",
-        "title": "APM: Rerun Command",
+        "title": "Rerun Command",
         "icon": "$(debug-restart)"
       },
       {
@@ -282,7 +282,7 @@
       },
       {
         "command": "apm.output",
-        "title": "APM: Show APM Output",
+        "title": "Show APM Output",
         "icon": "$(output)"
       },
       {

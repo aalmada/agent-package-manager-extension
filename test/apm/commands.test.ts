@@ -97,6 +97,10 @@ test('result editor actions stay on APM result pages and hide unsafe replay', ()
     assert.ok(manifest.contributes.commands.some((entry: { command: string }) => entry.command === command), command);
     assert.equal(menu.commandPalette.find((entry: { command: string }) => entry.command === command)?.when, 'false', command);
   }
+  for (const command of ['apm.refreshPackageDetails', 'apm.copyPackageReference', 'apm.output',
+    'apm.copyResult', 'apm.copyResultCommand', 'apm.rerunResult']) {
+    assert.ok(!manifest.contributes.commands.find((entry: { command: string }) => entry.command === command)?.title.startsWith('APM:'), command);
+  }
   for (const command of ['apm.output', 'apm.copyResult']) {
     assert.ok(menu['editor/title'].some((entry: { command: string; when: string }) =>
       entry.command === command
