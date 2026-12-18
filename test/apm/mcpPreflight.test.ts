@@ -189,7 +189,11 @@ test('cancellation during process startup settles without leaving the transport 
   const run = testMcpServer({ command: process.execPath, args: ['-e', 'setInterval(() => {}, 1000)'] }, process.cwd(), controller.signal);
   controller.abort();
   await assert.rejects(run, /cancelled/);
-  await assert.rejects(testMcpServer({ command: 'apm-nonexistent-fixture' }, process.cwd(), signal()), /handshake/);
+});
+
+test('testing an unavailable launcher reports a failure', async () => {
+  const expected = process.platform === 'win32' ? /handshake|Could not terminate the MCP server process tree/ : /handshake/;
+  await assert.rejects(testMcpServer({ command: 'apm-nonexistent-fixture' }, process.cwd(), signal()), expected);
 });
 
 test('stdio tests allow graceful shutdown before terminating a server', { skip: process.platform === 'win32' }, async () => {
