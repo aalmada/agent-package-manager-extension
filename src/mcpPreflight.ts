@@ -1,13 +1,13 @@
 import { access, stat } from 'node:fs/promises';
 import { constants } from 'node:fs';
-import { delimiter, extname, isAbsolute, join, resolve } from 'node:path';
+import { delimiter, extname, isAbsolute, resolve } from 'node:path';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
-import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { SSEClientTransport } from '@modelcontextprotocol/sdk/client/sse.js'; // NOSONAR: legacy SSE servers still need this transport.
 import type { Transport } from '@modelcontextprotocol/sdk/shared/transport.js';
 import { record } from './apm/adapters';
 import { validateServerUrl } from './config/mcpServers';
+import { McpStdioTransport } from './mcpStdioTransport';
 import type { McpCheckResult } from './protocol';
 
 const timeoutMs = 15_000;
@@ -45,9 +45,10 @@ async function executableFile(path: string): Promise<boolean> {
 }
 
 async function executableExists(command: string, cwd: string, env: NodeJS.ProcessEnv): Promise<boolean> {
+  const searchPath = env.PATH ?? (process.platform === 'win32' ? process.env.PATH ?? '' : '/usr/bin:/bin');
   const paths = command.includes('/') || command.includes('\\') || isAbsolute(command)
     ? [resolve(cwd, command)]
-    : (env.PATH ?? '').split(delimiter).filter(Boolean).map(path => join(path, command));
+    : searchPath.split(delimiter).map(path => resolve(cwd, path, command));
   const extensions = process.platform === 'win32' && !extname(command)
     ? ['', ...(env.PATHEXT ?? '.COM;.EXE;.BAT;.CMD').split(';')] : [''];
   const results = await Promise.all(paths.flatMap(path => extensions.map(extension => executableFile(path + extension))));
@@ -136,7 +137,7 @@ function boundedFetch(signal: AbortSignal): typeof fetch {
 }
 
 function serverTransport(config: ReturnType<typeof serverParameters>, cwd: string, signal: AbortSignal): Transport {
-  if (config.command) return new StdioClientTransport({ command: config.command, args: config.args, cwd, stderr: 'ignore', maxBufferSize: 1024 * 1024 });
+  if (config.command) return new McpStdioTransport(config.command, config.args, cwd);
   const url = new URL(config.url!);
   const options = { fetch: boundedFetch(signal), requestInit: { redirect: 'error' as const } };
   if (config.transportName === 'sse') return new SSEClientTransport(url, options); // NOSONAR: legacy SSE servers still need this transport.
@@ -168,10 +169,10 @@ export async function testMcpServer(config: Record<string, unknown>, cwd: string
   const transport = serverTransport(parameters, cwd, combined);
   const client = new Client({ name: 'apm-vscode-preflight', version: '1.0.0' });
   let closing: Promise<void> | undefined;
-  const close = () => closing ??= client.close();
+  const close = () => closing ??= transport.close();
   let rejectAbort: (reason: Error) => void = () => {};
   const aborted = new Promise<never>((_resolve, reject) => { rejectAbort = reject; });
-  const abort = () => { void close(); rejectAbort(new Error('MCP test aborted.')); };
+  const abort = () => { void close().catch(() => undefined); rejectAbort(new Error('MCP test aborted.')); };
   combined.addEventListener('abort', abort, { once: true });
   try {
     combined.throwIfAborted();

@@ -2,12 +2,32 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import { once } from 'node:events';
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { checkMcpServer, testMcpServer } from '../../src/mcpPreflight';
 
 const signal = () => new AbortController().signal;
+async function assertStopped(pid: number) {
+  for (let attempt = 0; attempt < 100; attempt++) {
+    try {
+      process.kill(pid, 0);
+    } catch (error) {
+      if (error instanceof Error && 'code' in error && error.code === 'ESRCH') return;
+      throw error;
+    }
+    if (process.platform === 'linux') {
+      try {
+        if (/^\d+ \(.*\) Z /.test(await readFile(`/proc/${pid}/stat`, 'utf8'))) return;
+      } catch (error) {
+        if (error instanceof Error && 'code' in error && error.code === 'ENOENT') return;
+        throw error;
+      }
+    }
+    await new Promise(resolve => setTimeout(resolve, 20));
+  }
+  assert.fail(`Process ${pid} is still running`);
+}
 const serverScript = `
 const readline = require('node:readline');
 readline.createInterface({input: process.stdin}).on('line', line => {
@@ -34,6 +54,30 @@ test('preflight checks launcher and environment references without disclosing va
   assert.equal(empty.status, 'passed');
   await assert.rejects(checkMcpServer({ command: process.execPath, env: [] }, process.cwd(), signal()), /settings are invalid/);
   assert.equal((await checkMcpServer({}, process.cwd(), signal())).status, 'unknown');
+});
+
+test('preflight resolves relative and empty PATH entries against the server working directory', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'apm-mcp-path-'));
+  try {
+    await mkdir(join(root, 'bin'));
+    const extension = process.platform === 'win32' ? '.EXE' : '';
+    const launcher = `apm-path-fixture${extension}`;
+    await writeFile(join(root, 'bin', launcher), '');
+    await writeFile(join(root, launcher), '');
+    await chmod(join(root, 'bin', launcher), 0o755);
+    await chmod(join(root, launcher), 0o755);
+    const name = process.platform === 'win32' ? 'apm-path-fixture' : launcher;
+    for (const path of ['./bin', '']) {
+      const result = await checkMcpServer({ command: name }, root, signal(), { PATH: path, PATHEXT: '.EXE' });
+      assert.equal(result.status, 'passed', `PATH=${path}`);
+      const missing = await checkMcpServer({ command: name }, tmpdir(), signal(), { PATH: path, PATHEXT: '.EXE' });
+      assert.equal(missing.status, 'failed', `PATH=${path} in a different working directory`);
+    }
+    if (process.platform !== 'win32') {
+      const noPath = await checkMcpServer({ command: name }, root, signal(), {});
+      assert.equal(noPath.status, 'failed', 'an unset PATH does not search the working directory on POSIX');
+    }
+  } finally { await rm(root, { recursive: true, force: true }); }
 });
 
 test('preflight sends only an explicit HEAD request to the configured URL', async () => {
@@ -125,10 +169,78 @@ test('cancellation stops a server that does not respond to initialization', asyn
     assert.ok(pid > 0, 'server started');
     controller.abort();
     await assert.rejects(run, /cancelled/);
-    assert.throws(() => process.kill(pid, 0), /ESRCH/);
+    await assertStopped(pid);
   } finally {
     controller.abort();
     await run.catch(() => undefined);
     await rm(root, { recursive: true, force: true });
   }
+});
+
+test('cancellation during process startup settles without leaving the transport open', async () => {
+  const controller = new AbortController();
+  const run = testMcpServer({ command: process.execPath, args: ['-e', 'setInterval(() => {}, 1000)'] }, process.cwd(), controller.signal);
+  controller.abort();
+  await assert.rejects(run, /cancelled/);
+  await assert.rejects(testMcpServer({ command: 'apm-nonexistent-fixture' }, process.cwd(), signal()), /handshake/);
+});
+
+test('cancellation stops a launcher and its server child', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'apm-mcp-tree-'));
+  const pidfile = join(root, 'pid');
+  const controller = new AbortController();
+  const wrapper = `
+    const { spawn } = require('node:child_process');
+    const child = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'inherit' });
+    require('node:fs').writeFileSync(process.argv[1], JSON.stringify([process.pid, child.pid]));
+    setInterval(() => {}, 1000);
+  `;
+  const run = testMcpServer({ command: process.execPath, args: ['-e', wrapper, pidfile] }, root, controller.signal);
+  try {
+    let pids: number[] = [];
+    for (let attempt = 0; attempt < 100; attempt++) {
+      try { pids = JSON.parse(await readFile(pidfile, 'utf8')); break; } catch { await new Promise(resolve => setTimeout(resolve, 20)); }
+    }
+    assert.equal(pids.length, 2, 'launcher and server started');
+    controller.abort();
+    await assert.rejects(run, /cancelled/);
+    for (const pid of pids) await assertStopped(pid);
+  } finally {
+    controller.abort();
+    await run.catch(() => undefined);
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test('a successful handshake stops a launcher and its server child', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'apm-mcp-tree-'));
+  const pidfile = join(root, 'pid');
+  const wrapper = `
+    const { spawn } = require('node:child_process');
+    const child = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore' });
+    require('node:fs').writeFileSync(process.argv[1], JSON.stringify([process.pid, child.pid]));
+    ${serverScript}
+  `;
+  try {
+    const result = await testMcpServer({ command: process.execPath, args: ['-e', wrapper, pidfile] }, root, signal());
+    assert.equal(result.status, 'passed');
+    const pids: number[] = JSON.parse(await readFile(pidfile, 'utf8'));
+    for (const pid of pids) await assertStopped(pid);
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+test('an exited launcher does not leave its child running on POSIX', { skip: process.platform === 'win32' }, async () => {
+  const root = await mkdtemp(join(tmpdir(), 'apm-mcp-tree-'));
+  const pidfile = join(root, 'pid');
+  const wrapper = `
+    const { spawn } = require('node:child_process');
+    const child = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore' });
+    require('node:fs').writeFileSync(process.argv[1], String(child.pid));
+    process.exit(0);
+  `;
+  try {
+    await assert.rejects(testMcpServer({ command: process.execPath, args: ['-e', wrapper, pidfile] }, root, signal()), /handshake/);
+    const pid = Number(await readFile(pidfile, 'utf8'));
+    await assertStopped(pid);
+  } finally { await rm(root, { recursive: true, force: true }); }
 });
