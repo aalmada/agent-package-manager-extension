@@ -109,6 +109,10 @@ interface PanelContext {
   /** Package browser window only; survives moving between its list and details pages. */
   dependencyTrees?: Map<string, StoredDependencyTree>;
 }
+interface ResultPageActions {
+  command?: string;
+  replay?: () => Promise<unknown>;
+}
 
 const remoteRefreshInterval = 5 * 60_000;
 const maxMcpSearchResults = 500;
@@ -172,6 +176,8 @@ class ApmExtension implements vscode.Disposable {
   private readonly commandTasks = new Map<PanelContext, { execution?: vscode.TaskExecution; cancelled: boolean }>();
   private readonly nativeOperations = new Set<PanelContext>();
   private readonly results = new Map<string, string>();
+  private readonly resultPageActions = new Map<string, ResultPageActions>();
+  private activeResultKey?: string;
   /** Anonymous registry responses keyed by registry, name, and version; explicit refresh bypasses them. */
   private readonly mcpDetailCache = new Map<string, { at: number; server: McpServerDetail }>();
   private readonly mcpRegistryFetch: typeof fetch = (input, init) => fetch(input, init);
@@ -242,8 +248,16 @@ class ApmExtension implements vscode.Disposable {
     this.subscriptions.push(this.output, this.diagnostics);
     this.subscriptions.push(registerResultProvider('apm-result', this.results, 'This APM result has expired. Run the action again.'),
       vscode.workspace.onDidCloseTextDocument(document => {
-      if (document.uri.scheme === 'apm-result') this.results.delete(document.uri.toString());
-    }));
+        if (document.uri.scheme !== 'apm-result') return;
+        const key = document.uri.toString();
+        this.results.delete(key);
+        this.resultPageActions.delete(key);
+        if (this.activeResultKey === key) this.updateResultPageContext();
+      }),
+      vscode.window.onDidChangeActiveTextEditor(editor => {
+        if (editor?.document.uri.scheme === 'apm-result') this.updateResultPageContext(editor.document.uri);
+        else if (editor) this.updateResultPageContext();
+      }));
     this.subscriptions.push(registerManifestAssistance({
       details: (dependency, uri) => this.findDependency(dependency, uri)
     }));
@@ -1159,7 +1173,11 @@ class ApmExtension implements vscode.Disposable {
     if (!context.extra.result) return;
     const report = context.extra.actionResult?.audit;
     if (!report || context.extra.actionResult?.exitCode === undefined) {
-      await this.showContextResult(title, context.extra.result, context);
+      await this.showContextResult(title, context.extra.result, context, {
+        ...((options['--strip'] !== true || options['--dry-run'] === true) && typeof options['--output'] !== 'string'
+          ? { replay: () => this.runAuditCommand({ ...scope }, title, { ...args }, { ...options }, [...coverageNotes]) }
+          : {})
+      });
       throw new Error(context.extra.error ?? 'The APM audit did not return a readable result. Review APM Output.');
     }
     const formatted = formatWorkspaceAudit(report, scope.label, context.extra.actionResult.exitCode);
@@ -1170,6 +1188,9 @@ class ApmExtension implements vscode.Disposable {
     await this.showContextResult(title, display, context, {
       display, ...(coverageNotes.length && report.passed && context.extra.actionResult.exitCode === 0
         ? { status: 'warning' as const }
+        : {}),
+      ...((options['--strip'] !== true || options['--dry-run'] === true) && typeof options['--output'] !== 'string'
+        ? { replay: () => this.runAuditCommand({ ...scope }, title, { ...args }, { ...options }, [...coverageNotes]) }
         : {})
     });
     await vscode.commands.executeCommand('workbench.actions.view.problems');
@@ -1182,7 +1203,11 @@ class ApmExtension implements vscode.Disposable {
     try { await this.runCommand({ type: 'command', id: 'audit', args: {}, options }, context, undefined, beforeExecute); }
     finally { this.nativeOperations.delete(context); }
     if (!context.commandResult) return;
-    await this.showContextResult(title, inspectionOutput(context.commandResult), context);
+    await this.showContextResult(title, inspectionOutput(context.commandResult), context, {
+      ...((options['--strip'] !== true || options['--dry-run'] === true) && typeof options['--output'] !== 'string'
+        ? { replay: () => this.runTextAuditCommand({ ...scope }, title, { ...options }, beforeExecute) }
+        : {})
+    });
     if (context.commandResult.status === 'cancelled' || context.commandResult.status === 'failed') {
       throw commandFailure(context.commandResult, `${title} failed. Review the result document and APM Output.`);
     }
@@ -1746,7 +1771,8 @@ class ApmExtension implements vscode.Disposable {
     }
     await this.showTextResult(title, `Exit code: ${result.exitCode}\n\n${output || 'APM exited without returning report text.'}`, {
       result,
-      status: validationError ? 'failed' : result.status === 'cancelled' ? 'cancelled' : result.exitCode === 0 ? 'success' : 'warning'
+      status: validationError ? 'failed' : result.status === 'cancelled' ? 'cancelled' : result.exitCode === 0 ? 'success' : 'warning',
+      replay: () => this.showInspectionReport({ ...scope }, title, [...args], { ...options })
     });
     if (validationError) throw validationError;
     if (result.status === 'cancelled') {
@@ -1837,7 +1863,9 @@ class ApmExtension implements vscode.Disposable {
       await this.showTextResult(title, inspectionOutput(result), { result, status: 'failed' });
       throw new Error('APM returned an empty policy report. Review the result document and APM Output.');
     }
-    await this.showTextResult(title, output, { result });
+    await this.showTextResult(title, output, {
+      result, replay: () => this.showPolicyReport({ ...scope }, title, [...args], json)
+    });
   }
   private async executeCapturedCommand(scope: Scope, title: string, args: string[], options: {
     controller?: AbortController;
@@ -1962,7 +1990,8 @@ class ApmExtension implements vscode.Disposable {
         stdout: tree.stdout ?? tree.output ?? '', stderr: tree.stderr ?? '', exitCode: tree.exitCode ?? 0,
         command: tree.command ?? redactApmCommand(args), scope: scope.label,
         status: tree.status === 'cancelled' ? 'cancelled' : tree.error ? 'failed' : tree.status ?? 'success'
-      }
+      },
+      replay: () => this.refreshDependencyTree({ ...scope })
     });
   }
   async refreshDependencyTree(capturedScope?: Scope) {
@@ -1995,7 +2024,7 @@ class ApmExtension implements vscode.Disposable {
       throw new Error('APM returned an invalid dependency explanation. Review the result document and APM Output.');
     }
     await this.showTextResult(`Why ${packageName} is installed`, formatted, {
-      result
+      result, replay: () => this.explainDependency(packageName, { ...scope })
     });
   }
   async findDependencyFile(target?: unknown) {
@@ -2024,7 +2053,9 @@ class ApmExtension implements vscode.Disposable {
     if (result.exitCode !== 0) {
       const output = redact(result.stderr || result.stdout).trim();
       const untracked = /\bnot tracked\b/i.test(output) || /\bunknown file\b/i.test(output);
-      await this.showTextResult(`APM file ownership: ${path}`, inspectionOutput(result), { result });
+      await this.showTextResult(`APM file ownership: ${path}`, inspectionOutput(result), {
+        result, replay: () => this.findDependencyFile(uri)
+      });
       if (untracked) throw new Error(`No installed APM package owns ${path}. Only files deployed by an installed package are tracked by APM.`);
       throw commandFailure(result,
         `APM could not trace this file: ${output || 'APM exited with code ' + result.exitCode + '.'}`);
@@ -2032,7 +2063,8 @@ class ApmExtension implements vscode.Disposable {
     const owner = redact(result.stdout).trim();
     const presentation = presentCommandOutput(owner);
     await this.showTextResult(`APM file ownership: ${path}`, owner, {
-      result, summary: `APM found the owner: ${presentation.summary}`
+      result, summary: `APM found the owner: ${presentation.summary}`,
+      replay: () => this.findDependencyFile(uri)
     });
     void vscode.window.showInformationMessage(`APM found the owner of ${path}: ${presentation.summary}`, 'Show Output')
       .then(choice => { if (choice) this.output.show(); });
@@ -2044,6 +2076,7 @@ class ApmExtension implements vscode.Disposable {
     status?: CommandResultStatus;
     summary?: string;
     display?: string;
+    replay?: () => Promise<unknown>;
   } = {}) {
     const result = options.result;
     const outcome = result && 'status' in result ? result : result
@@ -2071,14 +2104,52 @@ class ApmExtension implements vscode.Disposable {
       display: options.display ? redact(options.display) : undefined
     });
     const uri = vscode.Uri.from({ scheme: 'apm-result', path: `/${title.replace(/[^a-zA-Z0-9._-]/g, '-')}.md`, query: String(++this.resultId) });
-    this.results.set(uri.toString(), formatted);
+    const key = uri.toString();
+    const command = outcome?.command || options.command;
+    this.results.set(key, formatted);
+    this.resultPageActions.set(key, { ...(command ? { command } : {}), ...(options.replay ? { replay: options.replay } : {}) });
+    this.updateResultPageContext(uri);
     await vscode.workspace.openTextDocument(uri);
     await vscode.commands.executeCommand('markdown.showPreview', uri);
+  }
+  private updateResultPageContext(uri?: vscode.Uri) {
+    this.activeResultKey = uri?.toString();
+    const actions = this.activeResultKey ? this.resultPageActions.get(this.activeResultKey) : undefined;
+    void vscode.commands.executeCommand('setContext', 'apm.resultActive', !!this.activeResultKey);
+    void vscode.commands.executeCommand('setContext', 'apm.resultHasCommand', !!actions?.command);
+    void vscode.commands.executeCommand('setContext', 'apm.resultCanReplay', !!actions?.replay);
+  }
+  private resultPage(target?: unknown) {
+    const candidate = Array.isArray(target) ? target[0] : target;
+    const uri = candidate instanceof vscode.Uri ? candidate
+      : vscode.window.activeTextEditor?.document.uri.scheme === 'apm-result' ? vscode.window.activeTextEditor.document.uri
+        : undefined;
+    const key = uri?.scheme === 'apm-result' ? uri.toString() : this.activeResultKey;
+    const content = key ? this.results.get(key) : undefined;
+    if (!key || content === undefined) throw new Error('Open an APM result page first.');
+    return { key, content, actions: this.resultPageActions.get(key) };
+  }
+  async copyResult(target?: unknown) {
+    const result = this.resultPage(target);
+    await vscode.env.clipboard.writeText(result.content);
+    void vscode.window.showInformationMessage('Copied the redacted APM result.');
+  }
+  async copyResultCommand(target?: unknown) {
+    const command = this.resultPage(target).actions?.command;
+    if (!command) throw new Error('This APM result did not record a command.');
+    await vscode.env.clipboard.writeText(command);
+    void vscode.window.showInformationMessage('Copied the APM command.');
+  }
+  async rerunResult(target?: unknown) {
+    const replay = this.resultPage(target).actions?.replay;
+    if (!replay) throw new Error('This APM result cannot be safely rerun. Run the original workflow again.');
+    await replay();
   }
   private showContextResult(title: string, content: string, context: PanelContext, options: {
     summary?: string;
     display?: string;
     status?: CommandResultStatus;
+    replay?: () => Promise<unknown>;
   } = {}) {
     return this.showTextResult(title, content, {
       ...options,
@@ -3636,6 +3707,9 @@ export function activate(context: vscode.ExtensionContext) {
     ['apm.refresh', () => extension.refreshAll()],
     ['apm.refreshPackageDetails', () => extension.refreshPackageDetails()],
     ['apm.copyPackageReference', () => extension.copyPackageReference()],
+    ['apm.copyResult', (uri?: unknown) => extension.copyResult(uri)],
+    ['apm.copyResultCommand', (uri?: unknown) => extension.copyResultCommand(uri)],
+    ['apm.rerunResult', (uri?: unknown) => extension.rerunResult(uri)],
     ['apm.openPackageBrowser', () => extension.openPackageBrowser()],
     ['apm.marketplaces', () => extension.openPackageBrowser('marketplaces')],
     ['apm.mcpServers', () => extension.openPackageBrowser('mcp')],

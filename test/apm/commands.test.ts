@@ -90,6 +90,26 @@ test('package details editor actions stay contextual', () => {
   }
 });
 
+test('result editor actions stay on APM result pages and hide unsafe replay', () => {
+  const manifest = JSON.parse(readFileSync('package.json', 'utf8'));
+  const menu = manifest.contributes.menus;
+  for (const command of ['apm.output', 'apm.copyResult', 'apm.copyResultCommand', 'apm.rerunResult']) {
+    assert.ok(manifest.contributes.commands.some((entry: { command: string }) => entry.command === command), command);
+    assert.equal(menu.commandPalette.find((entry: { command: string }) => entry.command === command)?.when, 'false', command);
+  }
+  for (const command of ['apm.output', 'apm.copyResult']) {
+    assert.ok(menu['editor/title'].some((entry: { command: string; when: string }) =>
+      entry.command === command
+      && entry.when.includes('resourceScheme == apm-result')
+      && entry.when.includes("activeWebviewPanelId == 'markdown.preview'")
+      && entry.when.includes('apm.resultActive')));
+  }
+  assert.ok(menu['editor/title'].some((entry: { command: string; when: string }) =>
+    entry.command === 'apm.copyResultCommand' && entry.when.includes('apm.resultHasCommand')));
+  assert.ok(menu['editor/title'].some((entry: { command: string; when: string }) =>
+    entry.command === 'apm.rerunResult' && entry.when.includes('apm.resultCanReplay')));
+});
+
 test('baseline contains every command family and nested marketplace workflow', () => {
   const expected = ['approve', 'audit', 'auth', 'cache', 'compile', 'config', 'deny', 'deps', 'doctor', 'experimental', 'export-patch', 'find', 'init', 'install', 'lifecycle', 'list', 'lock', 'marketplace', 'mcp', 'outdated', 'pack', 'plugin', 'policy', 'preview', 'prune', 'publish', 'run', 'runtime', 'search', 'self-update', 'targets', 'uninstall', 'unpack', 'update', 'view'];
   assert.deepEqual([...new Set(descriptors.map(d => d.command[0]))].sort(), expected.sort());

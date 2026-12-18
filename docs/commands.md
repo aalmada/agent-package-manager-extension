@@ -12,6 +12,13 @@ Concise notifications report the outcome without duplicating multiline CLI outpu
 
 The extension exposes curated controls rather than arbitrary APM flags. It keeps output format, CI mode, output-file routing, and package installation transport handled by the workflow. Experimental external scanners, raw compiler cleanup modes, executable-trust bypasses, and registry credentials remain CLI or configuration concerns until they have a dedicated, safe editor workflow. Useful read-only and reproducibility controls such as policy refresh, strict marketplace audits, prereleases, outdated concurrency, and SBOM timestamps are available in their focused commands.
 
+APM result previews use editor-title actions instead of adding commands to the Command Palette:
+
+- **Show APM Output** opens the full output channel.
+- **Copy Result** copies the rendered, redacted result.
+- **Copy APM Command** is available when the result recorded a command.
+- **Rerun Command** is available only for explicitly supported read-only workflows. Mutating commands never gain a one-click replay action.
+
 ## Command Palette commands
 
 "Trusted" means the command appears only in a trusted workspace. "Folder" means it also needs an open workspace folder.

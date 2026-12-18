@@ -62,6 +62,9 @@ interface Harness {
   showTargets(context?: Panel): Promise<void>;
   refreshPackageDetails(): Promise<void>;
   copyPackageReference(): Promise<void>;
+  copyResult(target?: unknown): Promise<void>;
+  copyResultCommand(target?: unknown): Promise<void>;
+  rerunResult(target?: unknown): Promise<void>;
   reviewExecutableTrust(): Promise<void>;
   manageExecutableTrust(): Promise<void>;
   marketplaceHealth(): Promise<void>;
@@ -274,6 +277,7 @@ function harness(options: { failStart?: boolean; finishDuringStart?: boolean; fi
     publishAudit: async () => {},
     loadDetails: async () => {},
     commandTasks: new Map(), queues: new Map(), panels: new Map(), subscriptions: [],
+    resultPageActions: new Map(),
     requireTrust: () => { if (options.trusted === false) throw new Error('Trust this workspace'); },
     scope: (panel?: Panel) => panel?.scope ?? options.scope ?? ({ kind: 'workspace', label: 'project', path: root }),
     client: (scope?: Scope) => ({
@@ -4203,6 +4207,28 @@ test('package details editor actions target only the active details page', async
   Reflect.apply(Reflect.get(host.extension, 'updatePackageDetailsContext'), host.extension, []);
   assert.equal(host.contexts.get('apm.packageDetails'), false);
   await assert.rejects(host.extension.refreshPackageDetails(), /Open a package details page first/);
+});
+
+test('result editor actions use page-specific redacted metadata and safe replay', async () => {
+  const host = harness();
+  const uri = host.vscode.Uri.from({ scheme: 'apm-result', path: '/audit.md' });
+  const key = uri.toString();
+  let replayed = 0;
+  Reflect.get(host.extension, 'results').set(key, '# Audit\n\nRedacted result');
+  Reflect.get(host.extension, 'resultPageActions').set(key, {
+    command: 'apm audit --json',
+    replay: async () => { replayed++; }
+  });
+  Reflect.set(host.extension, 'activeResultKey', key);
+
+  await host.extension.copyResult(uri);
+  await host.extension.copyResultCommand(uri);
+  await host.extension.rerunResult(uri);
+  assert.deepEqual(host.clipboard, ['# Audit\n\nRedacted result', 'apm audit --json']);
+  assert.equal(replayed, 1);
+
+  Reflect.get(host.extension, 'resultPageActions').delete(key);
+  await assert.rejects(host.extension.rerunResult(uri), /cannot be safely rerun/);
 });
 
 test('update previews and their application use canonical keys in the selected installation scope', async () => {
