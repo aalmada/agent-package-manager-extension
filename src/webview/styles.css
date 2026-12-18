@@ -135,6 +135,12 @@ button.badge.update-type[aria-pressed="false"] { font-weight: normal; }
 .readme table { border-collapse: collapse; }
 .readme th, .readme td { border: 1px solid var(--vscode-widget-border); padding: 6px; }
 .readme pre { padding: 12px; background: var(--vscode-textCodeBlock-background); }
+.result-preview { box-sizing: border-box; max-width: 960px; margin: 0 auto; padding: 20px 32px 48px; overflow-wrap: anywhere; }
+.result-preview h1 { margin-top: 0; }
+.result-preview table { border-collapse: collapse; }
+.result-preview th, .result-preview td { border: 1px solid var(--vscode-widget-border); padding: 6px 8px; text-align: left; }
+.result-preview pre { padding: 12px; background: var(--vscode-textCodeBlock-background); overflow-x: auto; }
+.result-preview details { margin-top: 12px; }
 @media (max-width: 500px) { .editor { padding: 16px; } .detail-fields { grid-template-columns: 1fr; gap: 4px; } .detail-fields dd { margin-bottom: 10px; } }
 .gallery { height: 100vh; display: grid; grid-template-columns: minmax(150px, 200px) minmax(0, 1fr); gap: 8px; padding: 4px 8px 8px; overflow: hidden; background: var(--vscode-sideBar-background, var(--vscode-editor-background)); }
 .gallery-sidebar { min-height: 0; min-width: 0; overflow-y: auto; scrollbar-color: var(--vscode-scrollbarSlider-background) transparent; }

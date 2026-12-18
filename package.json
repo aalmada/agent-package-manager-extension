@@ -73,6 +73,16 @@
           }
         ],
         "priority": "option"
+      },
+      {
+        "viewType": "apm.result",
+        "displayName": "APM Result",
+        "selector": [
+          {
+            "filenamePattern": "*.apm-result"
+          }
+        ],
+        "priority": "default"
       }
     ],
     "commands": [
@@ -200,6 +210,36 @@
         "icon": "$(screen-full)"
       },
       {
+        "command": "apm.refreshPackageDetails",
+        "title": "Refresh Package Details",
+        "icon": "$(refresh)"
+      },
+      {
+        "command": "apm.copyPackageReference",
+        "title": "Copy Package Reference",
+        "icon": "$(copy)"
+      },
+      {
+        "command": "apm.showResultOutput",
+        "title": "Show APM Output",
+        "icon": "$(output)"
+      },
+      {
+        "command": "apm.copyResult",
+        "title": "Copy Result",
+        "icon": "$(copy)"
+      },
+      {
+        "command": "apm.copyResultCommand",
+        "title": "Copy APM Command",
+        "icon": "$(terminal)"
+      },
+      {
+        "command": "apm.rerunResult",
+        "title": "Rerun Command",
+        "icon": "$(debug-restart)"
+      },
+      {
         "command": "apm.marketplaces",
         "title": "APM: Manage Marketplaces"
       },
@@ -257,7 +297,8 @@
       },
       {
         "command": "apm.output",
-        "title": "APM: Show Output"
+        "title": "Show APM Output",
+        "icon": "$(output)"
       },
       {
         "command": "apm.getStarted",
@@ -384,6 +425,36 @@
         {
           "command": "apm.previewCompile",
           "when": "resourceFilename == apm.yml && isWorkspaceTrusted",
+          "group": "apm@2"
+        },
+        {
+          "command": "apm.refreshPackageDetails",
+          "when": "activeWebviewPanelId == 'apm.details' || (activeCustomEditorId == 'apm.packageBrowser' && apm.packageDetails)",
+          "group": "navigation@1"
+        },
+        {
+          "command": "apm.copyPackageReference",
+          "when": "activeWebviewPanelId == 'apm.details' || (activeCustomEditorId == 'apm.packageBrowser' && apm.packageDetails)",
+          "group": "navigation@2"
+        },
+        {
+          "command": "apm.showResultOutput",
+          "when": "resourceScheme == apm-result || (activeCustomEditorId == 'apm.result' && apm.resultActive)",
+          "group": "navigation@3"
+        },
+        {
+          "command": "apm.copyResult",
+          "when": "resourceScheme == apm-result || (activeCustomEditorId == 'apm.result' && apm.resultActive)",
+          "group": "navigation@4"
+        },
+        {
+          "command": "apm.copyResultCommand",
+          "when": "(resourceScheme == apm-result || (activeCustomEditorId == 'apm.result' && apm.resultActive)) && apm.resultHasCommand",
+          "group": "apm@1"
+        },
+        {
+          "command": "apm.rerunResult",
+          "when": "(resourceScheme == apm-result || (activeCustomEditorId == 'apm.result' && apm.resultActive)) && apm.resultCanReplay",
           "group": "apm@2"
         }
       ],
@@ -629,6 +700,30 @@
         }
       ],
       "commandPalette": [
+        {
+          "command": "apm.refreshPackageDetails",
+          "when": "false"
+        },
+        {
+          "command": "apm.copyPackageReference",
+          "when": "false"
+        },
+        {
+          "command": "apm.showResultOutput",
+          "when": "false"
+        },
+        {
+          "command": "apm.copyResult",
+          "when": "false"
+        },
+        {
+          "command": "apm.copyResultCommand",
+          "when": "false"
+        },
+        {
+          "command": "apm.rerunResult",
+          "when": "false"
+        },
         {
           "command": "apm.views.catalog",
           "when": "false"

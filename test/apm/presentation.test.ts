@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { commandOutcome, formatCommandResult, presentCommandOutput } from '../../src/apm/presentation';
+import { renderMarkdown, renderResultMarkdown } from '../../src/views/markdown';
 
 test('command outcomes preserve command, scope, status, and cancellation', () => {
   const failed = commandOutcome({ stdout: 'partial', stderr: 'diagnostic', exitCode: 2 },
@@ -71,6 +72,12 @@ test('complete reports normalize metadata, diagnostics, and raw output', () => {
   assert.match(report, /### stdout[\s\S]*partial table/);
   assert.match(report, /### stderr[\s\S]*lockfile missing/);
   assert.match(report, /lockfile missing/);
+  const rendered = renderResultMarkdown(report).html;
+  assert.match(rendered, /<details>/);
+  assert.match(rendered, /<summary>View APM stdout and stderr<\/summary>/);
+  assert.doesNotMatch(renderMarkdown(report).html, /<details>/, 'README rendering keeps raw HTML disabled');
+  assert.doesNotMatch(renderResultMarkdown(`${report}\n<script>alert(1)</script>`).html, /script|alert\(1\)/,
+    'Result rendering sanitizes raw HTML outside the supported report markup');
 });
 
 test('execution errors render as diagnostics without replacing captured streams', () => {
