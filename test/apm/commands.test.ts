@@ -105,13 +105,15 @@ test('result editor actions stay on APM result pages and hide unsafe replay', ()
     assert.ok(menu['editor/title'].some((entry: { command: string; when: string }) =>
       entry.command === command
       && entry.when.includes('resourceScheme == apm-result')
-      && entry.when.includes("activeWebviewPanelId == 'markdown.preview'")
+      && entry.when.includes("activeCustomEditorId == 'apm.result'")
       && entry.when.includes('apm.resultActive')));
   }
   assert.ok(menu['editor/title'].some((entry: { command: string; when: string }) =>
     entry.command === 'apm.copyResultCommand' && entry.when.includes('apm.resultHasCommand')));
   assert.ok(menu['editor/title'].some((entry: { command: string; when: string }) =>
     entry.command === 'apm.rerunResult' && entry.when.includes('apm.resultCanReplay')));
+  assert.ok(manifest.contributes.customEditors.some((entry: { viewType: string }) => entry.viewType === 'apm.result'));
+  assert.ok(!menu['editor/title'].some((entry: { command: string }) => entry.command === 'markdown.showSource'));
 });
 
 test('baseline contains every command family and nested marketplace workflow', () => {

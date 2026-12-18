@@ -18,6 +18,7 @@ import { assertWorkspaceOpen } from './workspaceScope';
 import { declaredMcpRegistryReference, describeMcpServers } from './config/mcpServers';
 import { fetchMcpServer, searchMcpServers, type McpSearchPage, mcpRegistryCommandEnvironment, needsMcpRegistryConfig, readConfiguredMcpRegistry, resolveMcpRegistry, type McpRegistry, type McpServerDetail } from './apm/mcpRegistry';
 import { webviewHtml } from './views/html';
+import { resultHtml } from './views/result';
 import { filterTokens, normalizeScopeTokens, withStatus, withToken, type Ordering } from './webview/filter';
 import { renderMarkdown } from './views/markdown';
 import { containsUrlCredentials, redact, redactApmCommand, safePayload } from './apm/redact';
@@ -117,6 +118,7 @@ interface ResultPageActions {
 const remoteRefreshInterval = 5 * 60_000;
 const maxMcpSearchResults = 500;
 const packageBrowserViewType = 'apm.packageBrowser';
+const resultViewType = 'apm.result';
 const packageBrowserUri = () => vscode.Uri.from({ scheme: 'apm-browser', path: '/Agent Package Manager' });
 function inspectionOutput(result: ExecutionResult): string {
   return [result.stdout.trim(), result.stderr.trim()].filter(Boolean).join('\n');
@@ -2104,14 +2106,28 @@ class ApmExtension implements vscode.Disposable {
       summary: options.summary ? redact(options.summary) : undefined,
       display: options.display ? redact(options.display) : undefined
     });
-    const uri = vscode.Uri.from({ scheme: 'apm-result', path: `/${title.replace(/[^a-zA-Z0-9._-]/g, '-')}.md`, query: String(++this.resultId) });
+    const uri = vscode.Uri.from({ scheme: 'apm-result', path: `/${title.replace(/[^a-zA-Z0-9._-]/g, '-')}.apm-result`, query: String(++this.resultId) });
     const key = uri.toString();
     const command = outcome?.command || options.command;
     this.results.set(key, formatted);
     this.resultPageActions.set(key, { ...(command ? { command } : {}), ...(options.replay ? { replay: options.replay } : {}) });
     this.updateResultPageContext(uri);
-    await vscode.workspace.openTextDocument(uri);
-    await vscode.commands.executeCommand('markdown.showPreview', uri);
+    await vscode.commands.executeCommand('vscode.openWith', uri, resultViewType, vscode.ViewColumn.Active);
+  }
+  resolveResultPage(document: vscode.CustomDocument, panel: vscode.WebviewPanel) {
+    const key = document.uri.toString();
+    const content = this.results.get(key);
+    if (content === undefined) throw new Error('This APM result has expired. Run the action again.');
+    panel.webview.options = { enableScripts: false, localResourceRoots: [vscode.Uri.joinPath(this.context.extensionUri, 'dist')] };
+    panel.webview.html = resultHtml(panel.webview, this.context.extensionUri, content);
+    if (panel.active) this.updateResultPageContext(document.uri);
+    this.subscriptions.push(panel.onDidChangeViewState(() => this.updateResultPageContext(panel.active ? document.uri : undefined)));
+  }
+  disposeResult(uri: vscode.Uri) {
+    const key = uri.toString();
+    this.results.delete(key);
+    this.resultPageActions.delete(key);
+    if (this.activeResultKey === key) this.updateResultPageContext();
   }
   private updateResultPageContext(uri?: vscode.Uri) {
     this.activeResultKey = uri?.toString();
@@ -2122,9 +2138,12 @@ class ApmExtension implements vscode.Disposable {
   }
   private resultPage(target?: unknown) {
     const candidate = Array.isArray(target) ? target[0] : target;
+    const activeInput = vscode.window.tabGroups?.activeTabGroup.activeTab?.input;
+    const activeResultUri = activeInput && activeInput instanceof vscode.TabInputCustom
+      && activeInput.viewType === resultViewType ? activeInput.uri : undefined;
     const uri = candidate instanceof vscode.Uri ? candidate
       : vscode.window.activeTextEditor?.document.uri.scheme === 'apm-result' ? vscode.window.activeTextEditor.document.uri
-        : undefined;
+        : activeResultUri;
     const key = uri?.scheme === 'apm-result' ? uri.toString() : this.activeResultKey;
     const content = key ? this.results.get(key) : undefined;
     if (!key || content === undefined) throw new Error('Open an APM result page first.');
@@ -3684,6 +3703,10 @@ export function activate(context: vscode.ExtensionContext) {
     openCustomDocument: (uri: vscode.Uri): vscode.CustomDocument => ({ uri, dispose() {} }),
     resolveCustomEditor: (_document: vscode.CustomDocument, panel: vscode.WebviewPanel) => extension.resolvePackageBrowser(panel)
   }, { webviewOptions: { retainContextWhenHidden: true }, supportsMultipleEditorsPerDocument: false }));
+  context.subscriptions.push(vscode.window.registerCustomEditorProvider(resultViewType, {
+    openCustomDocument: uri => ({ uri, dispose: () => extension.disposeResult(uri) }),
+    resolveCustomEditor: (document, panel) => extension.resolveResultPage(document, panel)
+  }, { webviewOptions: { retainContextWhenHidden: true } }));
   for (const [command, callback] of [
     ...Object.keys(workflowCommands).filter(workflow => workflow !== 'previewInstall' && workflow !== 'policy').map(workflow => [`apm.${workflow}`, (uri?: unknown) => extension.workflow(workflow as Workflow, uri instanceof vscode.Uri ? uri : undefined)] as const),
     ['apm.targets', (uri?: unknown) => extension.showTargets(undefined, uri instanceof vscode.Uri ? uri : undefined)],

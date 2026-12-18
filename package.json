@@ -73,6 +73,16 @@
           }
         ],
         "priority": "option"
+      },
+      {
+        "viewType": "apm.result",
+        "displayName": "APM Result",
+        "selector": [
+          {
+            "filenamePattern": "*.apm-result"
+          }
+        ],
+        "priority": "default"
       }
     ],
     "commands": [
@@ -429,22 +439,22 @@
         },
         {
           "command": "apm.showResultOutput",
-          "when": "resourceScheme == apm-result || (activeWebviewPanelId == 'markdown.preview' && apm.resultActive)",
+          "when": "resourceScheme == apm-result || (activeCustomEditorId == 'apm.result' && apm.resultActive)",
           "group": "navigation@3"
         },
         {
           "command": "apm.copyResult",
-          "when": "resourceScheme == apm-result || (activeWebviewPanelId == 'markdown.preview' && apm.resultActive)",
+          "when": "resourceScheme == apm-result || (activeCustomEditorId == 'apm.result' && apm.resultActive)",
           "group": "navigation@4"
         },
         {
           "command": "apm.copyResultCommand",
-          "when": "(resourceScheme == apm-result || (activeWebviewPanelId == 'markdown.preview' && apm.resultActive)) && apm.resultHasCommand",
+          "when": "(resourceScheme == apm-result || (activeCustomEditorId == 'apm.result' && apm.resultActive)) && apm.resultHasCommand",
           "group": "apm@1"
         },
         {
           "command": "apm.rerunResult",
-          "when": "(resourceScheme == apm-result || (activeWebviewPanelId == 'markdown.preview' && apm.resultActive)) && apm.resultCanReplay",
+          "when": "(resourceScheme == apm-result || (activeCustomEditorId == 'apm.result' && apm.resultActive)) && apm.resultCanReplay",
           "group": "apm@2"
         }
       ],
