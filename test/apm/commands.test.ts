@@ -72,6 +72,24 @@ test('utility commands stay contextual instead of cluttering the Command Palette
   assert.ok(menus['explorer/context'].some((entry: { command: string }) => entry.command === 'apm.dependencies.find'));
 });
 
+test('package details editor actions stay contextual', () => {
+  const manifest = JSON.parse(readFileSync('package.json', 'utf8'));
+  const commands = new Map((manifest.contributes.commands as { command: string; icon?: string }[]).map(command => [command.command, command]));
+  const expected = [
+    ['apm.refreshPackageDetails', '$(refresh)'],
+    ['apm.copyPackageReference', '$(copy)']
+  ];
+  for (const [command, icon] of expected) {
+    assert.equal(commands.get(command)?.icon, icon);
+    assert.equal(manifest.contributes.menus.commandPalette.find((entry: { command: string }) => entry.command === command)?.when, 'false');
+    assert.ok(manifest.contributes.menus['editor/title'].some((entry: { command: string; when: string }) =>
+      entry.command === command
+      && entry.when.includes("activeWebviewPanelId == 'apm.details'")
+      && entry.when.includes("activeCustomEditorId == 'apm.packageBrowser'")
+      && entry.when.includes('apm.packageDetails')));
+  }
+});
+
 test('baseline contains every command family and nested marketplace workflow', () => {
   const expected = ['approve', 'audit', 'auth', 'cache', 'compile', 'config', 'deny', 'deps', 'doctor', 'experimental', 'export-patch', 'find', 'init', 'install', 'lifecycle', 'list', 'lock', 'marketplace', 'mcp', 'outdated', 'pack', 'plugin', 'policy', 'preview', 'prune', 'publish', 'run', 'runtime', 'search', 'self-update', 'targets', 'uninstall', 'unpack', 'update', 'view'];
   assert.deepEqual([...new Set(descriptors.map(d => d.command[0]))].sort(), expected.sort());

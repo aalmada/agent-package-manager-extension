@@ -431,6 +431,7 @@ class ApmExtension implements vscode.Disposable {
     this.invalidateDetails(context);
     this.invalidateMcpSearch(context);
     this.panels.delete(key);
+    this.updatePackageDetailsContext();
   }
   private invalidateDetails(context: PanelContext) {
     context.pageGeneration = (context.pageGeneration ?? 0) + 1;
@@ -444,7 +445,35 @@ class ApmExtension implements vscode.Disposable {
     this.subscriptions.push(webview.onDidReceiveMessage((raw: unknown) => {
       void Promise.resolve().then(() => this.handle(parseMessage(raw), context)).catch(error => this.report(error, context));
     }));
+    if (panel) {
+      const viewState = panel.onDidChangeViewState?.(() => this.updatePackageDetailsContext());
+      if (viewState) this.subscriptions.push(viewState);
+    }
     return context;
+  }
+  private updatePackageDetailsContext() {
+    const active = [...this.panels.values()].some(entry =>
+      entry.gallery && entry.mode === 'details' && entry.panel?.active);
+    void vscode.commands.executeCommand('setContext', 'apm.packageDetails', active);
+  }
+  private activePackageDetailsContext() {
+    const active = [...this.panels.values()].find(entry => entry.mode === 'details' && entry.panel?.active);
+    if (!active?.item) throw new Error('Open a package details page first.');
+    return active;
+  }
+  async refreshPackageDetails() {
+    const context = this.activePackageDetailsContext();
+    if (context.controller) throw new Error('Another action is already running on this page. Wait for it or cancel it.');
+    await this.loadDetails(context);
+  }
+  async copyPackageReference() {
+    const context = this.activePackageDetailsContext();
+    const item = context.item!;
+    const installed = item.installed ? item : undefined;
+    const identity = packageIdentity(item, installed, !installed);
+    if (!identity) throw new Error('The package reference is not available.');
+    await vscode.env.clipboard.writeText(identity);
+    void vscode.window.showInformationMessage(`Copied ${identity}.`);
   }
   private send(context: PanelContext) {
     if (!context.webview || context.mode === 'native') return;
@@ -2436,6 +2465,7 @@ class ApmExtension implements vscode.Disposable {
     Object.assign(context, { mode, scope: undefined, marketplaces: undefined, item: undefined, extra: {}, navigation: undefined, retry: undefined, forceUpdate: undefined,
       preview: undefined, refreshError: undefined, authenticationRepository: undefined, marketplaceRegistration: undefined,
       authorizationUrl: undefined });
+    this.updatePackageDetailsContext();
   }
   private async openPackageDetails(item: PackageItem, scope: Scope) {
     this.requireTrust();
@@ -2454,6 +2484,7 @@ class ApmExtension implements vscode.Disposable {
     entry.scope = scope; entry.item = item;
     if (entry.panel) entry.panel.title = `APM: ${item.name}`;
     entry.panel?.reveal();
+    this.updatePackageDetailsContext();
     await this.loadDetails(entry);
     return entry;
   }
@@ -3603,6 +3634,8 @@ export function activate(context: vscode.ExtensionContext) {
     ['apm.lifecycle', () => extension.lifecycleWorkflows()],
     ['apm.reports.dependencies', () => extension.dependencyReports()],
     ['apm.refresh', () => extension.refreshAll()],
+    ['apm.refreshPackageDetails', () => extension.refreshPackageDetails()],
+    ['apm.copyPackageReference', () => extension.copyPackageReference()],
     ['apm.openPackageBrowser', () => extension.openPackageBrowser()],
     ['apm.marketplaces', () => extension.openPackageBrowser('marketplaces')],
     ['apm.mcpServers', () => extension.openPackageBrowser('mcp')],

@@ -200,6 +200,16 @@
         "icon": "$(screen-full)"
       },
       {
+        "command": "apm.refreshPackageDetails",
+        "title": "APM: Refresh Package Details",
+        "icon": "$(refresh)"
+      },
+      {
+        "command": "apm.copyPackageReference",
+        "title": "APM: Copy Package Reference",
+        "icon": "$(copy)"
+      },
+      {
         "command": "apm.marketplaces",
         "title": "APM: Manage Marketplaces"
       },
@@ -385,6 +395,16 @@
           "command": "apm.previewCompile",
           "when": "resourceFilename == apm.yml && isWorkspaceTrusted",
           "group": "apm@2"
+        },
+        {
+          "command": "apm.refreshPackageDetails",
+          "when": "activeWebviewPanelId == 'apm.details' || (activeCustomEditorId == 'apm.packageBrowser' && apm.packageDetails)",
+          "group": "navigation@1"
+        },
+        {
+          "command": "apm.copyPackageReference",
+          "when": "activeWebviewPanelId == 'apm.details' || (activeCustomEditorId == 'apm.packageBrowser' && apm.packageDetails)",
+          "group": "navigation@2"
         }
       ],
       "explorer/context": [
@@ -629,6 +649,14 @@
         }
       ],
       "commandPalette": [
+        {
+          "command": "apm.refreshPackageDetails",
+          "when": "false"
+        },
+        {
+          "command": "apm.copyPackageReference",
+          "when": "false"
+        },
         {
           "command": "apm.views.catalog",
           "when": "false"

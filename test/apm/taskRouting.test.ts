@@ -60,6 +60,8 @@ interface Harness {
   workflow(workflow: Workflow, uri?: unknown, scope?: Scope): Promise<void>;
   installPackage(scope?: Scope, preview?: boolean, fixed?: boolean, development?: boolean): Promise<void>;
   showTargets(context?: Panel): Promise<void>;
+  refreshPackageDetails(): Promise<void>;
+  copyPackageReference(): Promise<void>;
   reviewExecutableTrust(): Promise<void>;
   manageExecutableTrust(): Promise<void>;
   marketplaceHealth(): Promise<void>;
@@ -112,6 +114,7 @@ function harness(options: { failStart?: boolean; finishDuringStart?: boolean; fi
   const prompts: string[] = [], notices: string[] = [], previews: { title: string; content: string }[] = [];
   const previewStatuses: string[] = [], previewCommands: string[] = [], opened: string[] = [], commands: string[] = [];
   const externals: string[] = [];
+  const clipboard: string[] = [];
   const choices: { title: string; labels: string[]; details: (string | undefined)[] }[] = [];
   const executionScopes: (Scope | undefined)[] = [];
   const contexts = new Map<string, unknown>();
@@ -133,7 +136,11 @@ function harness(options: { failStart?: boolean; finishDuringStart?: boolean; fi
   };
   const vscode = {
     authentication: { getSession: async () => options.token ? { accessToken: options.token } : undefined },
-    env: { remoteName: undefined, openExternal: async (uri: { toString(): string }) => { externals.push(uri.toString()); return true; } },
+    env: {
+      remoteName: undefined,
+      clipboard: { writeText: async (text: string) => { clipboard.push(text); } },
+      openExternal: async (uri: { toString(): string }) => { externals.push(uri.toString()); return true; }
+    },
     TreeItem: class { contextValue?: string; constructor(readonly label: string, readonly collapsibleState: number) {} },
     TreeItemCollapsibleState: { None: 0, Collapsed: 1 },
     commands: { executeCommand: async (id: string, key?: string, value?: unknown) => {
@@ -300,7 +307,7 @@ function harness(options: { failStart?: boolean; finishDuringStart?: boolean; fi
   const run = (id: string, commandOptions: Record<string, unknown> = {}) =>
     extension.runCommand({ type: 'command', id, args: {}, options: commandOptions }, panel);
   return {
-    extension, panel, run, finish, executions, argv, executionInputs, executionScopes, capabilityChecks, registryCommands, choices, messages, confirmations, confirmationDetails, progressLocations, progressMessages, pickers, prompts, notices, errors, errorActions, previews, previewStatuses, previewCommands, opened, commands, contexts, saved, vscode, externals,
+    extension, panel, run, finish, executions, argv, executionInputs, executionScopes, capabilityChecks, registryCommands, choices, messages, confirmations, confirmationDetails, progressLocations, progressMessages, pickers, prompts, notices, errors, errorActions, previews, previewStatuses, previewCommands, opened, commands, contexts, saved, vscode, externals, clipboard,
     ApmError: Reflect.get(module.exports, 'ApmError') as new (message: string, result?: { stdout: string; stderr: string; exitCode: number }) => Error,
     RepositoryAccessError: Reflect.get(module.exports, 'RepositoryAccessError') as new (repository: NonNullable<Panel['authenticationRepository']>) => Error,
     counts: () => ({ serializations, refreshes, terminations, processListeners: processListeners.size, endListeners: endListeners.size })
@@ -4167,6 +4174,35 @@ test('the package browser command prefers a modal editor, falls back to an edito
   dispose.forEach(close => close());
   assert.equal(controller.signal.aborted, true);
   assert.ok(![...host.extension.panels.values()].some(entry => entry.gallery));
+});
+
+test('package details editor actions target only the active details page', async () => {
+  const host = harness();
+  const scope = host.extension.state.scopes[0];
+  const installed: PackageItem = {
+    id: 'installed::example', name: 'Example', marketplace: 'example-marketplace', installed: true, version: '1.2.3', scope,
+    metadata: { lockIdentity: 'marketplace/example' }
+  };
+  const active = { active: true };
+  const hidden = { active: false };
+  const activeDetails: Panel = { mode: 'details', gallery: true, panel: active, scope, item: installed, extra: {} };
+  const hiddenDetails: Panel = { mode: 'details', panel: hidden, scope, item: { ...installed, id: 'installed::other' }, extra: {} };
+  host.extension.panels.set('gallery:1', activeDetails);
+  host.extension.panels.set('details', hiddenDetails);
+  Reflect.apply(Reflect.get(host.extension, 'updatePackageDetailsContext'), host.extension, []);
+  assert.equal(host.contexts.get('apm.packageDetails'), true);
+  let refreshed: Panel | undefined;
+  Reflect.set(host.extension, 'loadDetails', async (context: Panel) => { refreshed = context; });
+
+  await host.extension.refreshPackageDetails();
+  assert.equal(refreshed, activeDetails);
+  await host.extension.copyPackageReference();
+  assert.deepEqual(host.clipboard, ['marketplace/example']);
+
+  Reflect.set(active, 'active', false);
+  Reflect.apply(Reflect.get(host.extension, 'updatePackageDetailsContext'), host.extension, []);
+  assert.equal(host.contexts.get('apm.packageDetails'), false);
+  await assert.rejects(host.extension.refreshPackageDetails(), /Open a package details page first/);
 });
 
 test('update previews and their application use canonical keys in the selected installation scope', async () => {

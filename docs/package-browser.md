@@ -118,6 +118,13 @@ Select a package in the APM view to open its page in an editor tab titled **APM:
 
 ![A package page with actions, tags, contents, package information, and README](images/package-details.png)
 
+The editor title bar has page-level actions for both the standalone details tab and details opened inside the package browser:
+
+- **Refresh Package Details** reloads the current package page without refreshing every package list.
+- **Copy Package Reference** copies the package identity appropriate for the displayed installation or catalog entry.
+
+Package mutations such as install, update, uninstall, and audit remain in the page's **Actions** area, where their scope and confirmation are visible.
+
 The page shows:
 
 - Compact installation badges with the active scope marked, without a separate project-name line. Keyword tags from package metadata use the same badge style.
