@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.13.0
+
+- Normalize captured APM command results with structured status, scope, command, diagnostics, and separate stdout/stderr, while preserving specialized package, audit, dependency, MCP, and terminal experiences.
+- Add cancellable progress and bounded audit tasks, plus focused audit controls for CI policy enforcement, package/file scope, reduced coverage, and hidden-character remediation.
+- Add duplicate skill comparison across project and user inventories, with provenance, active-owner metadata, file opening, and VS Code side-by-side diffs.
+- Improve report safety and reliability for malformed output, cancellation, timeouts, zero-exit execution failures, symlink changes, and marketplace or MCP postconditions.
+
 ## 0.12.4
 
 - Remove the redundant scope filter from the package browser modal while preserving separate Project and User listings.
