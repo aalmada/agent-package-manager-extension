@@ -5,7 +5,7 @@ import { parseDocument } from 'yaml';
 import { ApmClient, ApmError, resolveApmHome } from './apm/client';
 import { record, type VariablePrompt } from './apm/adapters';
 import { descriptors, buildCommandArguments, requiresTerminal } from './apm/commands';
-import type { ExecutionResult, Marketplace, PackageItem, Probe, Scope } from './apm/types';
+import type { ExecutionResult, Marketplace, PackageItem, Probe, Scope, SkillCopy } from './apm/types';
 import type { DependencyTreeView, McpConfig, McpDetailView, McpScope, McpSearchAction, McpSearchView, McpServerGroup, Message, Mode, PackageSection, State } from './protocol';
 import { inScope, isSameScope, parseMessage, scopeKey, scopeLabel, validMcpSearchQuery } from './protocol';
 import { SettingsSync } from './config/sync';
@@ -35,6 +35,7 @@ import { cliEnvironment } from './auth/cli';
 import { repositoryFromPackageSource, repositoryKey, type Repository } from './auth/repositories';
 import { parseDependencyTree } from './apm/dependencyTree';
 import { commandOutcome, formatCommandResult, presentCommandOutput, type CommandOutcome, type CommandResultStatus } from './apm/presentation';
+import { duplicateSkillGroups, type SkillCopyGroup } from './apm/skillCopies';
 
 /** Package browser pages a command can open directly. */
 type GallerySection = 'marketplaces' | 'mcp';
@@ -1490,6 +1491,7 @@ class ApmExtension implements vscode.Disposable {
         { label: 'Strip Hidden Characters', description: 'Preview and remove hidden characters from one file', run: () => this.stripHiddenCharacters() }
       ] : []),
       { label: 'Dependency Reports', description: 'Check outdated packages or generate an SBOM', run: () => this.dependencyReports() },
+      { label: 'Compare Duplicate Skills', description: 'Compare same-name skill copies across project and user scopes', run: () => this.compareDuplicateSkills() },
       { label: 'View Dependency Tree', description: 'Inspect the selected scope dependency tree', run: () => this.refreshDependencyTree() },
       { label: 'Explain Dependency', description: 'Inspect why an installed package is present', run: () => this.explainDependency() },
       ...(hasWorkspace ? [{ label: 'Find File Owner', description: 'Find which APM package deployed a file', run: () => this.findDependencyFile() }] : []),
@@ -1512,6 +1514,83 @@ class ApmExtension implements vscode.Disposable {
       placeHolder: 'Search audit, dependency, policy, marketplace, MCP, and lifecycle workflows'
     });
     await selected?.run();
+  }
+  async compareDuplicateSkills() {
+    this.requireTrust();
+    const copies = (await Promise.all(this.state.scopes.map(scope => {
+      const metadataScope = scope.kind === 'global'
+        ? { ...scope, path: resolveApmHome(homedir(), homedir(), process.env.APM_HOME, 'skill inventory') }
+        : scope;
+      return this.client(scope).getSkillCopies(metadataScope, scope.kind === 'global' ? homedir() : scope.path);
+    }))).flat();
+    const groups = duplicateSkillGroups(copies);
+    if (!groups.length) {
+      void vscode.window.showInformationMessage('No duplicate skill names were found in the project and user APM inventories.');
+      return;
+    }
+    const selected = groups.length === 1 ? { group: groups[0] } : await vscode.window.showQuickPick(groups.map(group => ({
+      label: group.name,
+      description: `${group.copies.length} copies`,
+      detail: group.copies.map(copy => copy.scope.label).join(', '),
+      group
+    })), { title: 'Compare duplicate APM skills', placeHolder: 'Choose a skill name found in multiple locations' });
+    if (!selected) return;
+    await this.showDuplicateSkillReport(selected.group);
+  }
+  private async showDuplicateSkillReport(group: SkillCopyGroup) {
+    const currentPath = (copy: SkillCopy) => this.duplicateSkillCurrentPath(copy);
+    const rows = group.copies.map(copy => ({
+      Scope: copy.scope.kind === 'workspace' ? `Project: ${copy.scope.label}` : 'User',
+      Skill: copy.name,
+      Package: copy.packageName,
+      Version: copy.version,
+      Direct: copy.direct ? 'Yes' : 'No',
+      'APM active owner': copy.activeOwner === true ? 'Yes' : copy.activeOwner === false ? 'No' : 'Not reported',
+      'Ownership claims': copy.ownershipClaims.join(', '),
+      Evidence: 'On-disk APM inventory only; VS Code/Copilot loaded copy is not reported',
+      'Relative path': copy.relativePath,
+      'Absolute path': copy.absolutePath,
+      Source: copy.source
+    }));
+    const summary = `APM found ${group.copies.length} copies of "${group.name}". ` +
+      'This report describes the on-disk APM inventory and deployment ownership. VS Code/Copilot does not report which copy it actually loaded.';
+    await this.showTextResult(`Duplicate skill: ${group.name}`, JSON.stringify(rows, null, 2), {
+      status: 'success', scope: 'Project and user inventories', summary
+    });
+    const choice = await vscode.window.showInformationMessage(
+      `Compare ${group.copies.length} copies of "${group.name}".`, 'Compare Files', 'Open Copy');
+    if (!choice) return;
+    const chooseCopy = (title: string, options = group.copies) =>
+      vscode.window.showQuickPick(options.map(copy => ({
+        label: `${copy.scope.kind === 'workspace' ? 'Project' : 'User'}: ${copy.scope.label}`,
+        description: copy.relativePath,
+        detail: redact(`${copy.packageName}${copy.version !== 'Not specified' ? `@${copy.version}` : ''} — ${copy.source}`),
+        copy
+      })), { title, placeHolder: 'Choose a skill copy', ignoreFocusOut: true });
+    if (choice === 'Open Copy') {
+      const picked = await chooseCopy(`Open ${group.name}`);
+      if (picked) await vscode.workspace.openTextDocument(vscode.Uri.file(await currentPath(picked.copy)))
+        .then(document => vscode.window.showTextDocument(document, { preview: true }));
+      return;
+    }
+    let left = group.copies[0], right = group.copies[1];
+    if (group.copies.length > 2) {
+      const first = await chooseCopy(`Compare ${group.name}: first copy`);
+      if (!first) return;
+      const second = await chooseCopy(`Compare ${group.name}: second copy`, group.copies.filter(copy => copy !== first.copy));
+      if (!second) return;
+      left = first.copy; right = second.copy;
+    }
+    await vscode.commands.executeCommand('vscode.diff',
+      vscode.Uri.file(await currentPath(left)), vscode.Uri.file(await currentPath(right)),
+      `${group.name}: ${left.scope.label} ↔ ${right.scope.label}`);
+  }
+  private async duplicateSkillCurrentPath(copy: SkillCopy) {
+    const path = await resolveContained(copy.deploymentRoot, copy.relativePath);
+    if (!path || path !== copy.absolutePath) {
+      throw new Error(`The skill copy "${copy.relativePath}" changed after the comparison was loaded. Refresh and compare again.`);
+    }
+    return path;
   }
   async dependencyReports() {
     const scope = await this.workflowScope();
@@ -3508,6 +3587,7 @@ export function activate(context: vscode.ExtensionContext) {
     ['apm.dependencies.refresh', () => extension.refreshDependencyTree()],
     ['apm.dependencies.why', (item?: unknown) => extension.explainDependency(item)],
     ['apm.dependencies.find', (uri?: unknown) => extension.findDependencyFile(uri)],
+    ['apm.duplicateSkills', () => extension.compareDuplicateSkills()],
     ['apm.auditOptions', () => extension.auditWithOptions()],
     ['apm.auditFile', (uri?: unknown) => extension.auditFile(uri)],
     ['apm.auditStrip', (uri?: unknown) => extension.stripHiddenCharacters(uri)],

@@ -24,6 +24,20 @@ export interface PackageItem {
   catalogMarketplace?: string;
   metadata?: Record<string, unknown>;
 }
+export interface SkillCopy {
+  name: string;
+  relativePath: string;
+  absolutePath: string;
+  /** Root used to re-resolve and contain the path immediately before opening it. */
+  deploymentRoot: string;
+  scope: Scope;
+  packageName: string;
+  version: string;
+  source: string;
+  direct: boolean;
+  activeOwner: boolean | null;
+  ownershipClaims: string[];
+}
 export interface Marketplace {
   name: string;
   source: string;

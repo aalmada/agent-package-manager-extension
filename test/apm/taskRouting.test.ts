@@ -75,6 +75,7 @@ interface Harness {
   explainDependency(target?: unknown, scope?: Scope): Promise<void>;
   findDependencyFile(target?: unknown): Promise<void>;
   moreActions(): Promise<void>;
+  compareDuplicateSkills(): Promise<void>;
   openPackageBrowser(): Promise<void>;
   resolvePackageBrowser(panel: object): void;
   setup(): Promise<void>;
@@ -278,6 +279,7 @@ function harness(options: { failStart?: boolean; finishDuringStart?: boolean; fi
       },
       getCatalog: async () => ({ items: options.catalog ?? [], errors: [] }),
       getInstalled: async () => options.installed ?? [],
+      getSkillCopies: async () => [],
       execute: async (args: string[], execution?: { inputLines?: readonly string[] }) => {
         argv.push(args); executionInputs.push(execution?.inputLines); executionScopes.push(scope);
         if (options.rejectWithResult) throw Reflect.construct(Reflect.get(module.exports, 'ApmError'), [
@@ -2982,23 +2984,85 @@ test('the package browser loads dependency trees in place per scope and reuses t
 });
 
 test('More APM actions picker exposes recently added workflows', async () => {
-  const host = harness({ picks: [11] });
+  const host = harness({ picks: [12] });
   let invoked = false;
   Reflect.set(host.extension, 'discoverMcpServers', async () => { invoked = true; });
   await host.extension.moreActions();
   assert.equal(invoked, true);
   assert.deepEqual(host.choices[0].labels, [
     'Audit with Options', 'Strip Hidden Characters',
-    'Dependency Reports', 'View Dependency Tree', 'Explain Dependency', 'Find File Owner',
+    'Dependency Reports', 'Compare Duplicate Skills', 'View Dependency Tree', 'Explain Dependency', 'Find File Owner',
     'Review Executable Trust', 'Manage Executable Trust', 'Explain Package Policy',
     'Manage Marketplaces', 'Check Marketplace Health', 'Discover MCP Servers', 'Add MCP Server', 'Manage MCP Servers',
     'Manage Lifecycle Workflows', 'Restore Dependencies', 'Restore Dependencies (Frozen)', 'Install Development Dependency', 'Get Started'
   ]);
-  const dev = harness({ picks: [17] });
+  const dev = harness({ picks: [18] });
   let devArgs: unknown[] = [];
   Reflect.set(dev.extension, 'installPackage', async (...args: unknown[]) => { devArgs = args; });
   await dev.extension.moreActions();
   assert.deepEqual(devArgs, [undefined, false, false, true]);
+});
+
+test('duplicate skills compare project and user deployment copies', async () => {
+  const host = harness({ picks: [0, 0] });
+  Reflect.set(host.extension, 'duplicateSkillCurrentPath', async (copy: { absolutePath: string }) => copy.absolutePath);
+  const previousApmHome = process.env.APM_HOME;
+  process.env.APM_HOME = '.custom-apm';
+  const originalClient = Reflect.get(host.extension, 'client') as (scope?: Scope) => object;
+  const calls: { scope: Scope; deploymentRoot: string }[] = [];
+  Reflect.set(host.extension, 'client', (scope: Scope) => ({
+    ...originalClient(scope),
+    getSkillCopies: async (metadataScope: Scope, deploymentRoot: string) => {
+      calls.push({ scope: metadataScope, deploymentRoot });
+      return scope.kind === 'workspace'
+      ? [{
+        name: 'review', relativePath: '.agents/skills/review/SKILL.md',
+        absolutePath: '/project/.agents/skills/review/SKILL.md', deploymentRoot: '/project', scope,
+        packageName: 'acme/review-project', version: '1.0.0', source: 'acme/review-project', direct: true, activeOwner: true
+        , ownershipClaims: ['acme/review-project']
+      }]
+      : [{
+        name: 'review', relativePath: '.agents/skills/review/SKILL.md',
+        absolutePath: '/home/test/.agents/skills/review/SKILL.md', deploymentRoot: homedir(), scope,
+        packageName: 'acme/review-user', version: '2.0.0', source: 'https://user:secret@example.test/acme/review-user', direct: true, activeOwner: null,
+        ownershipClaims: ['acme/review-user']
+      }];
+    }
+  }));
+  Reflect.set(host.vscode.window, 'showInformationMessage', async (message: string, ...actions: string[]) => {
+    host.notices.push(message);
+    return actions[0];
+  });
+  try { await host.extension.compareDuplicateSkills(); }
+  finally {
+    if (previousApmHome === undefined) delete process.env.APM_HOME;
+    else process.env.APM_HOME = previousApmHome;
+  }
+  assert.equal(host.previews[0].title, 'Duplicate skill: review');
+  assert.match(host.previews[0].content, /acme\/review-project/);
+  assert.match(host.previews[0].content, /acme\/review-user/);
+  assert.match(host.previews[0].content, /loaded copy is not reported/i);
+  assert.doesNotMatch(host.choices.at(-1)?.details.join(' ') ?? '', /secret/);
+  assert.equal(host.commands.at(-1), 'vscode.diff');
+  assert.equal(calls.find(call => call.scope.kind === 'global')?.deploymentRoot, homedir());
+  assert.equal(calls.find(call => call.scope.kind === 'global')?.scope.path, join(homedir(), '.custom-apm'));
+});
+
+test('duplicate skill opening rejects a copy changed after inventory', async () => {
+  const host = harness({ picks: [0], confirmInformation: true });
+  const copy = {
+    name: 'review', relativePath: '.agents/skills/review/SKILL.md',
+    absolutePath: '/project/.agents/skills/review/SKILL.md', deploymentRoot: '/project',
+    scope: { kind: 'workspace' as const, label: 'project', path: '/project' },
+    packageName: 'acme/review', version: '1.0.0', source: 'acme/review',
+    direct: true, activeOwner: true, ownershipClaims: ['acme/review']
+  };
+  Reflect.set(host.extension, 'duplicateSkillCurrentPath', async () => {
+    throw new Error('The skill copy changed after the comparison was loaded. Refresh and compare again.');
+  });
+  await assert.rejects(Reflect.get(host.extension, 'showDuplicateSkillReport').call(host.extension, {
+    name: 'review', copies: [copy, { ...copy, absolutePath: '/user/review/SKILL.md', deploymentRoot: '/user' }]
+  }), /changed after/);
 });
 
 test('audit commands expose scoped policy, detail, cache, and drift controls', async () => {
@@ -3171,7 +3235,7 @@ test('Find File Owner preserves unexpected APM failures', async () => {
 });
 
 test('More APM actions opens the walkthrough last', async () => {
-  const host = harness({ picks: [18] });
+  const host = harness({ picks: [19] });
   await host.extension.moreActions();
   assert.equal(host.choices[0].labels.at(-1), 'Get Started');
   assert.ok(host.commands.includes('workbench.action.openWalkthrough'));
@@ -3203,7 +3267,7 @@ test('More APM actions hides project-only workflows without hiding global report
   assert.ok(withWorkspace.choices[0].labels.includes('Find File Owner'));
   assert.ok(withWorkspace.choices[0].labels.includes('Manage Lifecycle Workflows'));
 
-  for (const [index, method] of [[3, 'reviewExecutableTrust'], [7, 'marketplaceHealth']] as const) {
+  for (const [index, method] of [[4, 'reviewExecutableTrust'], [8, 'marketplaceHealth']] as const) {
     const withoutWorkspace = harness({ scope: global, picks: [index] });
     withoutWorkspace.extension.state.scopes = [global];
     Reflect.set(withoutWorkspace.vscode.workspace, 'workspaceFolders', undefined);

@@ -12,6 +12,7 @@ import { containsUrlCredentials } from './redact';
 import { remotePackageIdentity } from './remoteMetadata';
 import type { RepositoryHost } from '../auth/repositories';
 import { catalogApmHome, type ExecutionResult, type Marketplace, type PackageItem, type Probe, type Scope, type UpdateRow } from './types';
+import { dependencyIdentity, readSkillCopies } from './skillCopies';
 
 export class ApmError extends Error {
   constructor(message: string, public readonly result?: ExecutionResult) { super(message); this.name = 'ApmError'; }
@@ -329,6 +330,9 @@ export class ApmClient {
       };
     }), dependencies);
   }
+  getSkillCopies(scope: Scope, deploymentRoot = scope.path) {
+    return readSkillCopies(scope, deploymentRoot);
+  }
   async checkUpdates(scope: Scope, installed?: PackageItem[]): Promise<UpdateRow[]> {
     const result = await this.checked(['outdated', ...(scope.kind === 'global' ? ['--global'] : [])], scope.kind === 'global' ? this.home : scope.path);
     const items = installed ?? await this.getInstalled(scope);
@@ -427,16 +431,6 @@ export class ApmClient {
     if (packageMetadata?.localRoot) metadata.localContentRoot = packageMetadata.localRoot;
     return metadata;
   }
-}
-
-function dependencyIdentity(dep: Record<string, unknown>): string | undefined {
-  if (dep.source === 'local' && typeof dep.local_path === 'string') {
-    return typeof dep.anchored_local_path === 'string' ? `local:${dep.anchored_local_path}` : dep.local_path;
-  }
-  if (typeof dep.repo_url !== 'string' || !dep.repo_url) return undefined;
-  const host = typeof dep.host === 'string' && dep.host !== 'github.com' && !dep.registry_prefix ? `${dep.host}/` : '';
-  const virtual = dep.is_virtual && typeof dep.virtual_path === 'string' ? `/${dep.virtual_path}` : '';
-  return `${host}${dep.repo_url}${virtual}`;
 }
 
 /**

@@ -130,3 +130,7 @@ The page shows:
 For awesome-copilot plugins, APM installs only the plugin's manifest and README. The page resolves the contents declared for the published build from the repository and labels them.
 
 The extension also recognizes standalone skills, skill bundles, and marketplace plugins recorded in the lockfile when the package cache is missing. It verifies deployed files locally, without repository authentication. A manifest entry, stale lock entry, or leftover files alone do not count as installed.
+
+When the same skill name is deployed in multiple project or user locations, run **APM: Compare Duplicate Skills** from the Command Palette or More APM Actions. The report lists each relative and absolute path, owning package, version, source, dependency kind, and APM active-owner state. **Compare Files** opens a VS Code side-by-side diff; **Open Copy** opens one file directly.
+
+The comparison is an on-disk inventory from `apm.lock.yaml`. It does **not** claim which duplicate Copilot or VS Code actually loaded; those products do not expose a verified loaded-copy result through this extension.

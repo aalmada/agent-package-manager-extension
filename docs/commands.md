@@ -55,6 +55,7 @@ The extension exposes curated controls rather than arbitrary APM flags. It keeps
 | **APM: View Dependency Tree** | Open `apm deps tree` for the current scope. See [Dependencies](dependencies.md#view-the-dependency-tree). | **View dependency tree** in dependency mode; **Tree** on the package browser window's **Dependencies** page; More APM Actions | Trusted |
 | **APM: Explain Dependency** | Explain why an installed package is present. | **Explain dependency** on package pages; More APM Actions | Trusted |
 | **APM: Find File Owner** | Find which package deployed a file. | Explorer and editor context menus; More APM Actions | Trusted, folder |
+| **APM: Compare Duplicate Skills** | Compare same-name skill copies found in project and user lockfiles. Shows deployment paths, APM active ownership, package source, and a side-by-side diff. | More APM Actions | Trusted |
 | **APM: Dependency Reports** | Check outdated dependencies, or view or save an SBOM. | More APM Actions | Trusted |
 
 ### Trust, marketplaces, and MCP
@@ -74,7 +75,7 @@ The extension exposes curated controls rather than arbitrary APM flags. It keeps
 **More APM Actions** groups the less frequent workflows in one searchable picker. Open **More APM Action...** from the **...** menu at the top right of the APM view, or run **APM: More APM Action...** from the Command Palette. It contains:
 
 - **Audit with Options** and **Strip Hidden Characters**.
-- **Dependency Reports**, **View Dependency Tree**, **Explain Dependency**, and **Find File Owner**.
+- **Dependency Reports**, **Compare Duplicate Skills**, **View Dependency Tree**, **Explain Dependency**, and **Find File Owner**.
 - **Restore Dependencies** and **Restore Dependencies (Frozen)**.
 - **Install Development Dependency**.
 - **Review Executable Trust**, **Manage Executable Trust**, and **Explain Package Policy**.
