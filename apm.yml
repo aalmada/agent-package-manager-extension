@@ -15,3 +15,6 @@ dependencies:
   mcp: []
 includes: auto
 scripts: {}
+marketplaces:
+  - name: intelligentium
+    source: https://github.com/netfabric/intelligentium
