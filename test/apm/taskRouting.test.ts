@@ -4245,6 +4245,11 @@ test('result editor actions use page-specific redacted metadata and safe replay'
   await host.extension.copyResultCommand();
   assert.deepEqual(host.clipboard.slice(-2), ['# Report\n\nOther result', 'apm list'],
     'Switching result tabs changes the command target');
+  Reflect.apply(Reflect.get(host.extension, 'resultViewStateChanged'), host.extension, [key, false, uri]);
+  Reflect.apply(Reflect.get(host.extension, 'updateResultPageContext'), host.extension, [otherUri]);
+  Reflect.apply(Reflect.get(host.extension, 'resultViewStateChanged'), host.extension, [key, false, uri]);
+  assert.equal(Reflect.get(host.extension, 'activeResultKey'), otherKey,
+    'An inactive panel cannot clear another result panel context');
 
   host.tabGroups.activeTabGroup.activeTab = { input: { kind: 'source' } };
   await assert.rejects(host.extension.copyResult(), /Open an APM result page first/);

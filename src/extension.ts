@@ -2125,7 +2125,11 @@ class ApmExtension implements vscode.Disposable {
     panel.webview.options = { enableScripts: false, localResourceRoots: [vscode.Uri.joinPath(this.context.extensionUri, 'dist')] };
     panel.webview.html = resultHtml(panel.webview, this.context.extensionUri, content);
     if (panel.active) this.updateResultPageContext(document.uri);
-    this.subscriptions.push(panel.onDidChangeViewState(() => this.updateResultPageContext(panel.active ? document.uri : undefined)));
+    this.subscriptions.push(panel.onDidChangeViewState(() => this.resultViewStateChanged(key, panel.active, document.uri)));
+  }
+  private resultViewStateChanged(key: string, active: boolean, uri: vscode.Uri) {
+    if (active) this.updateResultPageContext(uri);
+    else if (this.activeResultKey === key) this.updateResultPageContext(this.activeResultUri());
   }
   disposeResult(uri: vscode.Uri) {
     const key = uri.toString();
