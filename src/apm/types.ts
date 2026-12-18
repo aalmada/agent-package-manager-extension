@@ -28,6 +28,8 @@ export interface SkillCopy {
   name: string;
   relativePath: string;
   absolutePath: string;
+  /** Root used to re-resolve and contain the path immediately before opening it. */
+  deploymentRoot: string;
   scope: Scope;
   packageName: string;
   version: string;

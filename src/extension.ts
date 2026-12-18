@@ -5,7 +5,7 @@ import { parseDocument } from 'yaml';
 import { ApmClient, ApmError, resolveApmHome } from './apm/client';
 import { record, type VariablePrompt } from './apm/adapters';
 import { descriptors, buildCommandArguments, requiresTerminal } from './apm/commands';
-import type { ExecutionResult, Marketplace, PackageItem, Probe, Scope } from './apm/types';
+import type { ExecutionResult, Marketplace, PackageItem, Probe, Scope, SkillCopy } from './apm/types';
 import type { DependencyTreeView, McpConfig, McpDetailView, McpScope, McpSearchAction, McpSearchView, McpServerGroup, Message, Mode, PackageSection, State } from './protocol';
 import { inScope, isSameScope, parseMessage, scopeKey, scopeLabel, validMcpSearchQuery } from './protocol';
 import { SettingsSync } from './config/sync';
@@ -1538,6 +1538,7 @@ class ApmExtension implements vscode.Disposable {
     await this.showDuplicateSkillReport(selected.group);
   }
   private async showDuplicateSkillReport(group: SkillCopyGroup) {
+    const currentPath = (copy: SkillCopy) => this.duplicateSkillCurrentPath(copy);
     const rows = group.copies.map(copy => ({
       Scope: copy.scope.kind === 'workspace' ? `Project: ${copy.scope.label}` : 'User',
       Skill: copy.name,
@@ -1568,7 +1569,7 @@ class ApmExtension implements vscode.Disposable {
       })), { title, placeHolder: 'Choose a skill copy', ignoreFocusOut: true });
     if (choice === 'Open Copy') {
       const picked = await chooseCopy(`Open ${group.name}`);
-      if (picked) await vscode.workspace.openTextDocument(vscode.Uri.file(picked.copy.absolutePath))
+      if (picked) await vscode.workspace.openTextDocument(vscode.Uri.file(await currentPath(picked.copy)))
         .then(document => vscode.window.showTextDocument(document, { preview: true }));
       return;
     }
@@ -1581,8 +1582,15 @@ class ApmExtension implements vscode.Disposable {
       left = first.copy; right = second.copy;
     }
     await vscode.commands.executeCommand('vscode.diff',
-      vscode.Uri.file(left.absolutePath), vscode.Uri.file(right.absolutePath),
+      vscode.Uri.file(await currentPath(left)), vscode.Uri.file(await currentPath(right)),
       `${group.name}: ${left.scope.label} ↔ ${right.scope.label}`);
+  }
+  private async duplicateSkillCurrentPath(copy: SkillCopy) {
+    const path = await resolveContained(copy.deploymentRoot, copy.relativePath);
+    if (!path || path !== copy.absolutePath) {
+      throw new Error(`The skill copy "${copy.relativePath}" changed after the comparison was loaded. Refresh and compare again.`);
+    }
+    return path;
   }
   async dependencyReports() {
     const scope = await this.workflowScope();

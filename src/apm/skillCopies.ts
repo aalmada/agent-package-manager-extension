@@ -79,6 +79,7 @@ export async function readSkillCopies(scope: Scope, deploymentRoot = scope.path)
       name: basename(dirname(value)),
       relativePath: value.replaceAll('\\', '/'),
       absolutePath,
+      deploymentRoot,
       scope,
       packageName: claim,
       version: projectRoot ? 'Project file' : typeof dep.version === 'string' && dep.version !== 'unknown' ? dep.version : 'Not specified',

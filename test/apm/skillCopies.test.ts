@@ -30,6 +30,7 @@ test('skill inventory preserves project and user deployment provenance', async (
     assert.equal(copies[0].name, 'review');
     assert.equal(copies[0].relativePath, '.agents/skills/review/SKILL.md');
     assert.equal(copies[0].absolutePath, await realpath(join(root, '.agents', 'skills', 'review', 'SKILL.md')));
+    assert.equal(copies[0].deploymentRoot, root);
     assert.equal(copies[0].packageName, 'review-package');
     assert.equal(copies[0].version, '1.2.3');
     assert.equal(copies[0].activeOwner, true);
@@ -60,12 +61,14 @@ test('duplicate skill groups reject symlink escapes and match names case-insensi
 
   const base = {
     relativePath: '.agents/skills/review/SKILL.md', absolutePath: '/project/.agents/skills/review/SKILL.md',
+    deploymentRoot: '/project',
     packageName: 'acme/review', version: '1.0.0', source: 'acme/review', direct: true, activeOwner: true,
     ownershipClaims: ['acme/review']
   };
   const copies = [
     { ...base, name: 'Review', scope: { kind: 'workspace' as const, label: 'project', path: '/project' } },
     { ...base, name: 'review', absolutePath: '/user/.agents/skills/review/SKILL.md',
+      deploymentRoot: '/user',
       scope: { kind: 'global' as const, label: 'User', path: '/user' } }
   ];
   assert.equal(duplicateSkillGroups(copies)[0].copies.length, 2);
@@ -111,6 +114,7 @@ test('duplicate skill groups merge multiple ownership claims for one physical pa
   const base = {
     name: 'review', relativePath: '.agents/skills/review/SKILL.md',
     absolutePath: '/project/.agents/skills/review/SKILL.md',
+    deploymentRoot: '/project',
     scope: { kind: 'workspace' as const, label: 'project', path: '/project' },
     packageName: 'owner/first', version: '1.0.0', source: 'owner/first',
     direct: true, activeOwner: true as boolean | null, ownershipClaims: ['owner/first']
@@ -119,6 +123,7 @@ test('duplicate skill groups merge multiple ownership claims for one physical pa
     base,
     { ...base, packageName: 'owner/second', ownershipClaims: ['owner/second'] },
     { ...base, absolutePath: '/user/.agents/skills/review/SKILL.md', relativePath: '.agents/skills/review/SKILL.md',
+      deploymentRoot: '/user',
       scope: { kind: 'global' as const, label: 'User', path: '/user' } }
   ]);
   assert.equal(groups.length, 1);

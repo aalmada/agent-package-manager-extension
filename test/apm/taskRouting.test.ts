@@ -3005,6 +3005,7 @@ test('More APM actions picker exposes recently added workflows', async () => {
 
 test('duplicate skills compare project and user deployment copies', async () => {
   const host = harness({ picks: [0, 0] });
+  Reflect.set(host.extension, 'duplicateSkillCurrentPath', async (copy: { absolutePath: string }) => copy.absolutePath);
   const previousApmHome = process.env.APM_HOME;
   process.env.APM_HOME = '.custom-apm';
   const originalClient = Reflect.get(host.extension, 'client') as (scope?: Scope) => object;
@@ -3016,13 +3017,13 @@ test('duplicate skills compare project and user deployment copies', async () => 
       return scope.kind === 'workspace'
       ? [{
         name: 'review', relativePath: '.agents/skills/review/SKILL.md',
-        absolutePath: '/project/.agents/skills/review/SKILL.md', scope,
+        absolutePath: '/project/.agents/skills/review/SKILL.md', deploymentRoot: '/project', scope,
         packageName: 'acme/review-project', version: '1.0.0', source: 'acme/review-project', direct: true, activeOwner: true
         , ownershipClaims: ['acme/review-project']
       }]
       : [{
         name: 'review', relativePath: '.agents/skills/review/SKILL.md',
-        absolutePath: '/home/test/.apm/.agents/skills/review/SKILL.md', scope,
+        absolutePath: '/home/test/.agents/skills/review/SKILL.md', deploymentRoot: homedir(), scope,
         packageName: 'acme/review-user', version: '2.0.0', source: 'https://user:secret@example.test/acme/review-user', direct: true, activeOwner: null,
         ownershipClaims: ['acme/review-user']
       }];
@@ -3045,6 +3046,23 @@ test('duplicate skills compare project and user deployment copies', async () => 
   assert.equal(host.commands.at(-1), 'vscode.diff');
   assert.equal(calls.find(call => call.scope.kind === 'global')?.deploymentRoot, homedir());
   assert.equal(calls.find(call => call.scope.kind === 'global')?.scope.path, join(homedir(), '.custom-apm'));
+});
+
+test('duplicate skill opening rejects a copy changed after inventory', async () => {
+  const host = harness({ picks: [0], confirmInformation: true });
+  const copy = {
+    name: 'review', relativePath: '.agents/skills/review/SKILL.md',
+    absolutePath: '/project/.agents/skills/review/SKILL.md', deploymentRoot: '/project',
+    scope: { kind: 'workspace' as const, label: 'project', path: '/project' },
+    packageName: 'acme/review', version: '1.0.0', source: 'acme/review',
+    direct: true, activeOwner: true, ownershipClaims: ['acme/review']
+  };
+  Reflect.set(host.extension, 'duplicateSkillCurrentPath', async () => {
+    throw new Error('The skill copy changed after the comparison was loaded. Refresh and compare again.');
+  });
+  await assert.rejects(Reflect.get(host.extension, 'showDuplicateSkillReport').call(host.extension, {
+    name: 'review', copies: [copy, { ...copy, absolutePath: '/user/review/SKILL.md', deploymentRoot: '/user' }]
+  }), /changed after/);
 });
 
 test('audit commands expose scoped policy, detail, cache, and drift controls', async () => {
