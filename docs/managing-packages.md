@@ -30,6 +30,12 @@ A package installed in both scopes appears as two separate entries, each with it
 
 When installation finishes, choose **Open Package** in the notification to open the package page.
 
+APM validates source formats, including repositories hosted outside GitHub. If it rejects a Git URL with an embedded subpath, the notification explains how to declare `git:`, `path:`, and `ref:` separately in `apm.yml`, or use APM-supported host-qualified shorthand. **Show APM Output** preserves the CLI's original diagnostic and examples. The extension does not guess the branch or rewrite your source.
+
+To install a package that is already installed in one scope into another, choose **Install in…** on its page. Select a **Project** or **User** installation badge to switch between existing installations; hover over a badge to see its installed version.
+
+Installs leave target selection to APM and the project's `apm.yml`; the extension does not pass target overrides. To change the default targets, see [Deployment targets](projects.md#deployment-targets).
+
 ### Add an Install in VS Code link
 
 Package authors can link directly to the install flow:
@@ -40,13 +46,15 @@ vscode://antao-almada.apm-package-manager/install?package=owner%2Frepository
 
 URL-encode the complete package reference as the `package` value. For example, encode `/` as `%2F` and `#` as `%23`. Use only the `package` parameter. References containing `&`, URL credentials, or control characters are not supported in install links.
 
-The link opens the install flow with the reference prefilled; users still choose a destination and confirm before APM installs anything. Links require the APM extension, and an untrusted workspace shows Workspace Trust guidance.
+The link opens the install flow with the reference prefilled; users still choose a destination and confirm before APM installs anything. Links require the APM extension, and an untrusted workspace shows Workspace Trust guidance. The URI scheme is editor-specific; use the scheme for the target VS Code editor, such as `vscode` or `vscode-insiders`.
 
-APM validates source formats, including repositories hosted outside GitHub. If it rejects a Git URL with an embedded subpath, the notification explains how to declare `git:`, `path:`, and `ref:` separately in `apm.yml`, or use APM-supported host-qualified shorthand. **Show APM Output** preserves the CLI's original diagnostic and examples. The extension does not guess the branch or rewrite your source.
+For clickable links in GitHub READMEs, wrap the install URI in the `vscode.dev` redirect:
 
-To install a package that is already installed in one scope into another, choose **Install in…** on its page. Select a **Project** or **User** installation badge to switch between existing installations; hover over a badge to see its installed version.
+```markdown
+[Install in VS Code](https://vscode.dev/redirect?url=vscode%3A%2F%2Fantao-almada.apm-package-manager%2Finstall%3Fpackage%3Downer%252Frepository)
+```
 
-Installs leave target selection to APM and the project's `apm.yml`; the extension does not pass target overrides. To change the default targets, see [Deployment targets](projects.md#deployment-targets).
+The redirect's `url` parameter encodes the complete install URI, including the already-encoded package reference.
 
 ## Install a development dependency
 

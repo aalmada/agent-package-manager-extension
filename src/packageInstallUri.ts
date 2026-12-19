@@ -2,7 +2,6 @@ import { hasControlCharacters } from './apm/adapters';
 import { containsUrlCredentials } from './apm/redact';
 
 export interface PackageInstallUri {
-  scheme: string;
   authority: string;
   path: string;
   query: string;
@@ -10,7 +9,8 @@ export interface PackageInstallUri {
 }
 
 export function packageSourceValidationError(value: string): string | undefined {
-  if (!value.trim() || value.startsWith('-') || /[\s\0]/.test(value) || hasControlCharacters(value)) {
+  if (!value.trim() || value.startsWith('-') || /[\s\0]/.test(value) || hasControlCharacters(value) ||
+    /[\u0080-\u009f]|\p{Cf}/u.test(value)) {
     return 'Enter a package source without whitespace, control characters, or leading flags.';
   }
   if (containsUrlCredentials(value)) return 'Do not put credentials in package source URLs.';
@@ -18,7 +18,7 @@ export function packageSourceValidationError(value: string): string | undefined 
 }
 
 export function packageSourceFromUri(uri: PackageInstallUri, extensionId: string): string {
-  if (uri.scheme !== 'vscode' || uri.authority.toLowerCase() !== extensionId.toLowerCase() || uri.path !== '/install') {
+  if (uri.authority.toLowerCase() !== extensionId.toLowerCase() || uri.path !== '/install') {
     throw new Error('This is not a valid APM package install link.');
   }
   if (uri.fragment) throw new Error('Encode the complete package reference in the package query parameter, including any # ref.');

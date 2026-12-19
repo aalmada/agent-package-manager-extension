@@ -3558,15 +3558,24 @@ test('native install gathers package source and leaves manifest targets unchange
 test('package install URI opens the trusted destination and prefilled-source flow', async () => {
   const source = 'owner/repo#v2';
   const uri = {
-    scheme: 'vscode', authority: 'antao-almada.apm-package-manager', path: '/install',
+    authority: 'antao-almada.apm-package-manager', path: '/install',
     query: `package=${source}`, fragment: ''
   };
-  const host = harness({ picks: [0], inputs: [source] });
+  const installed: PackageItem = {
+    id: 'installed::owner/repo', name: 'repo', source: 'owner/repo', marketplace: '', version: '2.0.0', installed: true,
+    scope: { kind: 'global', label: 'User', path: '/home/test/.apm' },
+    metadata: { cliIdentity: source }
+  };
+  const host = harness({ picks: [0], inputs: [source], installed: [installed], confirmInformation: true });
+  let openedItem: PackageItem | undefined;
+  Reflect.set(host.extension, 'openPackageDetails', async (item: PackageItem) => { openedItem = item; });
   await host.extension.installPackageFromUri(uri);
   assert.deepEqual(host.prompts, ['Install APM package: destination', 'Install APM package']);
   assert.deepEqual(host.inputValues, [source]);
   assert.deepEqual(Array.from(host.argv[0]), ['install', '--global', source]);
   assert.equal(host.confirmations.length, 1, 'URI links must retain the existing confirmation');
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(openedItem, installed, 'Open Package must use the refreshed installed entry, not the pre-install placeholder');
 
   const cancelled = harness({ picks: [0], inputs: [source], cancelConfirmation: true });
   await cancelled.extension.installPackageFromUri(uri);

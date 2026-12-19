@@ -2262,7 +2262,8 @@ class ApmExtension implements vscode.Disposable {
     return item;
   }
   private async completePackageInstall(
-    scope: Scope, item: PackageItem, marketplaces: Marketplace[] | undefined, preview: boolean, development: boolean
+    scope: Scope, item: PackageItem, marketplaces: Marketplace[] | undefined, preview: boolean, development: boolean,
+    refreshInstalledPackage: boolean
   ) {
     const context: PanelContext = { mode: 'details', scope, ...(marketplaces ? { marketplaces } : {}), item, extra: {} };
     this.nativeOperations.add(context);
@@ -2294,8 +2295,18 @@ class ApmExtension implements vscode.Disposable {
       return;
     }
     void vscode.window.showInformationMessage(`${item.name} installed in ${scope.label}.`, 'Open Package').then(choice => {
-      if (choice) void this.openPackageDetails(context.item ?? item, scope).catch(error => this.report(error));
+      if (!choice) return;
+      const openPackage = refreshInstalledPackage ? this.openInstalledPackageDetails(item, scope) : this.openPackageDetails(context.item ?? item, scope);
+      void openPackage.catch(error => this.report(error));
     });
+  }
+  private async openInstalledPackageDetails(item: PackageItem, scope: Scope) {
+    const installed = await this.client(scope).getInstalled(scope);
+    const identity = packageIdentity(item, item, true);
+    const refreshed = findInstalledPackage({ ...item, scope }, installed) ??
+      installed.find(candidate => packageIdentity(candidate, candidate, false).toLowerCase() === identity.toLowerCase());
+    if (!refreshed) throw new Error(`Could not find ${item.name} in the refreshed ${scope.label} installation. Refresh and retry.`);
+    await this.openPackageDetails(refreshed, scope);
   }
   /** `fixed` installs into `capturedScope` without asking for a destination. */
   async installPackage(capturedScope?: Scope, preview = false, fixed = false, development = false, initialSource?: string) {
@@ -2304,7 +2315,7 @@ class ApmExtension implements vscode.Disposable {
     const catalog = initialSource === undefined ? await this.installCatalog(scope) : undefined;
     const item = await this.choosePackageInstallItem(scope, catalog, initialSource, preview, development);
     if (!item) return;
-    await this.completePackageInstall(scope, item, catalog?.marketplaces, preview, development);
+    await this.completePackageInstall(scope, item, catalog?.marketplaces, preview, development, initialSource !== undefined);
   }
   async installPackageFromUri(uri: vscode.Uri) {
     this.requireTrust();
