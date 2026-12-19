@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { applyCatalogVersions, applyUpdateRows, findInstalledPackage, getUpdateBadge, marketplaceLabel, reconcileDetailContexts, retainUpdateResults, withCatalogInfo, withInstallations } from '../../src/apm/packageState';
+import { applyCatalogVersions, applyUpdateRows, findInstalledByInstallReference, findInstalledPackage, getUpdateBadge, marketplaceLabel, reconcileDetailContexts, retainUpdateResults, withCatalogInfo, withInstallations } from '../../src/apm/packageState';
 import { catalogApmHome, type PackageItem, type Scope, type UpdateRow } from '../../src/apm/types';
 
 const workspace: Scope = { kind: 'workspace', path: '/project', label: 'project' };
@@ -46,6 +46,27 @@ test('direct installations show the marketplace of a unique catalog source witho
   assert.equal(marketplaceLabel(withCatalogInfo([{ ...direct, sourceIdentity: 'other-source' }], [entry])[0]), '');
   assert.equal(withCatalogInfo([installed], [entry])[0].catalogMarketplace, undefined);
   assert.equal(marketplaceLabel(installed), 'market');
+});
+
+test('install references resolve pinned and marketplace packages by normalized source identities', () => {
+  const pinned: PackageItem = {
+    ...installed, id: 'installed::owner/repo', name: 'repo', marketplace: '', source: 'https://github.com/owner/repo',
+    metadata: { cliIdentity: 'owner/repo', lockIdentity: 'owner/repo', installExpression: 'owner/repo' }
+  };
+  const marketplace: PackageItem = {
+    ...installed, id: 'catalog::authoring', name: 'authoring', marketplace: 'catalog',
+    metadata: { cliIdentity: 'owner/catalog/plugins/authoring', installExpression: 'authoring@catalog' }
+  };
+  assert.equal(findInstalledByInstallReference('owner/repo#v2', [pinned]), pinned);
+  assert.equal(findInstalledByInstallReference('authoring@catalog', [marketplace]), marketplace);
+});
+
+test('install reference matching preserves package subpath case and avoids ambiguous matches', () => {
+  const lower: PackageItem = { ...installed, id: 'lower', metadata: { cliIdentity: 'OWNER/REPO/plugins/review' } };
+  const upper: PackageItem = { ...installed, id: 'upper', metadata: { cliIdentity: 'owner/repo/plugins/Review' } };
+  assert.equal(findInstalledByInstallReference('owner/repo/plugins/Review#v2', [lower, upper]), upper);
+  assert.equal(findInstalledByInstallReference('owner/repo/plugins/other', [lower, upper]), undefined);
+  assert.equal(findInstalledByInstallReference('owner/repo/plugins/Review', [upper, { ...upper, id: 'duplicate' }]), undefined);
 });
 
 test('installed packages show the current registered marketplace name without changing their CLI identity', () => {

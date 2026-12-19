@@ -34,6 +34,7 @@ This extension is independently developed and is not part of the APM project.
 - **Get the APM CLI ready:** install or upgrade it from the extension, or point the extension to an existing executable.
 - **Browse and inspect packages:** search and filter marketplace catalogs, then explore package contents and documentation.
 - **Install with confidence:** preview changes, select versions, and install packages to a Project or User scope. Update or remove them from the same interface.
+- **Share install links:** add an [Install in VS Code link](docs/managing-packages.md#add-an-install-in-vs-code-link) to a package README so users can open a prefilled, confirmed install.
 - **See what needs updating:** view installed packages and available updates separately for Project and User scopes.
 - **Manage APM projects:** initialize projects, edit `apm.yml` and lockfiles with IntelliSense and local validation, and run project validation, compilation, and audits.
 - **Manage sources and access:** configure user and project marketplaces, connect to private repositories, and manage MCP servers.

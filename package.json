@@ -41,7 +41,8 @@
     }
   },
   "activationEvents": [
-    "onStartupFinished"
+    "onStartupFinished",
+    "onUri"
   ],
   "contributes": {
     "viewsContainers": {
@@ -218,6 +219,11 @@
         "command": "apm.copyPackageReference",
         "title": "Copy Package Reference",
         "icon": "$(copy)"
+      },
+      {
+        "command": "apm.copyPackageInstallLink",
+        "title": "Copy Install Link",
+        "icon": "$(link-external)"
       },
       {
         "command": "apm.showResultOutput",
@@ -436,6 +442,11 @@
           "command": "apm.copyPackageReference",
           "when": "activeWebviewPanelId == 'apm.details' || (activeCustomEditorId == 'apm.packageBrowser' && apm.packageDetails)",
           "group": "navigation@2"
+        },
+        {
+          "command": "apm.copyPackageInstallLink",
+          "when": "activeWebviewPanelId == 'apm.details' || (activeCustomEditorId == 'apm.packageBrowser' && apm.packageDetails)",
+          "group": "navigation@3"
         },
         {
           "command": "apm.showResultOutput",
@@ -706,6 +717,10 @@
         },
         {
           "command": "apm.copyPackageReference",
+          "when": "false"
+        },
+        {
+          "command": "apm.copyPackageInstallLink",
           "when": "false"
         },
         {

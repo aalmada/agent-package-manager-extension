@@ -25,7 +25,7 @@ import { renderMarkdown } from './views/markdown';
 import { containsUrlCredentials, redact, redactApmCommand, safePayload } from './apm/redact';
 import { detectInstallation, selfUpdateCommand, type InstallMethod } from './apm/installation';
 import { formatWorkspaceAudit, packageIdentity, packageUpdateCommand, parseAudit, parseTargets, parseVersions, tail, verifyPackageUpdate, versionSource, withRef, type ActionResult, type PackageAction } from './apm/actions';
-import { applyCatalogVersions, applyUpdateRows, findInstalledPackage, getUpdateBadge, reconcileDetailContexts, retainUpdateResults, withCatalogInfo, withInstallations } from './apm/packageState';
+import { applyCatalogVersions, applyUpdateRows, findInstalledByInstallReference, findInstalledPackage, getUpdateBadge, reconcileDetailContexts, retainUpdateResults, withCatalogInfo, withInstallations } from './apm/packageState';
 import { resolvedTargets, workflowCommands, recoveryActions, type Workflow, type CommandRequest, type ResolvedTarget } from './apm/workflows';
 import { AuditDiagnostics, contentNavigation, openNavigation, registerResultProvider, type NavigationTarget, type AuditTicket } from './navigation';
 import { registerManifestAssistance } from './manifestAssistance';
@@ -38,6 +38,8 @@ import { repositoryFromPackageSource, repositoryKey, type Repository } from './a
 import { parseDependencyTree } from './apm/dependencyTree';
 import { commandOutcome, formatCommandResult, presentCommandOutput, type CommandOutcome, type CommandResultStatus } from './apm/presentation';
 import { duplicateSkillGroups, type SkillCopyGroup } from './apm/skillCopies';
+import { packageSourceFromUri, packageSourceValidationError } from './packageInstallUri';
+import { packageInstallLink, type PackageInstallLinkFormat } from './packageInstallLinks';
 
 /** Package browser pages a command can open directly. */
 type GallerySection = 'marketplaces' | 'mcp';
@@ -519,6 +521,25 @@ class ApmExtension implements vscode.Disposable {
     if (!identity) throw new Error('The package reference is not available.');
     await vscode.env.clipboard.writeText(identity);
     void vscode.window.showInformationMessage(`Copied ${identity}.`);
+  }
+  async copyPackageInstallLink() {
+    const context = this.activePackageDetailsContext();
+    const item = context.item!;
+    const reference = packageIdentity(item, undefined, true);
+    if (!reference) throw new Error('The package install reference is not available.');
+    const formats: { label: string; format: PackageInstallLinkFormat }[] = [
+      { label: 'Editor URI', format: 'uri' },
+      { label: 'Markdown link for GitHub', format: 'markdown' },
+      { label: 'Markdown badge for GitHub', format: 'badge' }
+    ];
+    const selected = await vscode.window.showQuickPick(formats, {
+      title: 'Copy package install link',
+      placeHolder: 'Choose a format'
+    });
+    if (!selected) return;
+    const link = packageInstallLink(reference, vscode.env.uriScheme, this.context.extension.id, selected.format);
+    await vscode.env.clipboard.writeText(link);
+    void vscode.window.showInformationMessage(`Copied ${selected.label.toLowerCase()}.`);
   }
   private send(context: PanelContext) {
     if (!context.webview || context.mode === 'native') return;
@@ -2230,31 +2251,50 @@ class ApmExtension implements vscode.Disposable {
       });
     }
   }
-  /** `fixed` installs into `capturedScope` without asking for a destination. */
-  async installPackage(capturedScope?: Scope, preview = false, fixed = false, development = false) {
-    const scope = fixed && capturedScope ? capturedScope : await this.installScope(capturedScope);
-    if (!scope) return;
-    const catalog = await this.installCatalog(scope);
-    const choices = [
-      { label: '$(edit) Enter plugin or package source...', description: 'Repository or direct source', item: undefined as PackageItem | undefined },
-      ...catalog.items.map(item => ({ label: item.name, description: item.marketplace ?? item.source, detail: item.description, item }))
-    ];
-    const picked = await vscode.window.showQuickPick(choices, { title: development ? 'Install APM development dependency' : preview ? 'Preview package installation' : 'Install APM package',
-      placeHolder: `Choose a package for ${scope.label}`, matchOnDescription: true, matchOnDetail: true });
-    if (!picked) return;
-    let item = picked.item;
+  private installPackagePickerTitle(preview: boolean, development: boolean): string {
+    if (development) return 'Install APM development dependency';
+    if (preview) return 'Preview package installation';
+    return 'Install APM package';
+  }
+  private async choosePackageInstallItem(
+    scope: Scope, catalog: { items: PackageItem[] } | undefined, initialSource: string | undefined,
+    preview: boolean, development: boolean
+  ): Promise<PackageItem | undefined> {
+    let item: PackageItem | undefined;
+    if (initialSource === undefined) {
+      const choices = [
+        { label: '$(edit) Enter plugin or package source...', description: 'Repository or direct source', item: undefined as PackageItem | undefined },
+        ...(catalog?.items ?? []).map(item => ({ label: item.name, description: item.marketplace ?? item.source, detail: item.description, item }))
+      ];
+      const picked = await vscode.window.showQuickPick(choices, { title: this.installPackagePickerTitle(preview, development),
+        placeHolder: `Choose a package for ${scope.label}`, matchOnDescription: true, matchOnDetail: true });
+      if (!picked) return;
+      item = picked.item;
+    }
     if (!item) {
       const source = await vscode.window.showInputBox({ title: 'Install APM package',
         prompt: 'Plugin or package source, for example owner/repository or package@marketplace',
-        validateInput: value => !value.trim() || value.startsWith('-') || /[\s\0]/.test(value) || containsUrlCredentials(value)
-          ? 'Enter a package source without whitespace, leading flags, or credentials.' : undefined });
+        ...(initialSource !== undefined ? { value: initialSource } : {}),
+        validateInput: packageSourceValidationError });
       if (source === undefined) return;
       item = { id: source, name: source, source, marketplace: '', version: '', installed: false };
     }
-    const context: PanelContext = { mode: 'details', scope, marketplaces: catalog.marketplaces, item, extra: {} };
+    return item;
+  }
+  private async completePackageInstall(
+    scope: Scope, item: PackageItem, marketplaces: Marketplace[] | undefined, preview: boolean, development: boolean,
+    refreshInstalledPackage: boolean
+  ) {
+    const context: PanelContext = { mode: 'details', scope, ...(marketplaces ? { marketplaces } : {}), item, extra: {} };
     this.nativeOperations.add(context);
-    try { await this.packageAction(development ? 'installDev' : preview ? 'previewInstall' : 'install', context, true); }
-    finally { this.nativeOperations.delete(context); }
+    try {
+      let action: PackageAction = 'install';
+      if (preview) action = 'previewInstall';
+      if (development) action = 'installDev';
+      await this.packageAction(action, context, true);
+    } finally {
+      this.nativeOperations.delete(context);
+    }
     const result = context.extra.actionResult;
     if (!result) return;
     if (result.status === 'failed') {
@@ -2268,15 +2308,39 @@ class ApmExtension implements vscode.Disposable {
       });
       return;
     }
-    if (result.preview) await this.showContextResult(`Installation preview for ${item.name}`,
-      result.output ?? result.summary ?? '', context, {
-      summary: result.summary
-    });
-    else {
-      void vscode.window.showInformationMessage(`${item.name} installed in ${scope.label}.`, 'Open Package').then(choice => {
-        if (choice) void this.openPackageDetails(context.item ?? item, scope).catch(error => this.report(error));
+    if (result.preview) {
+      await this.showContextResult(`Installation preview for ${item.name}`, result.output ?? result.summary ?? '', context, {
+        summary: result.summary
       });
+      return;
     }
+    void vscode.window.showInformationMessage(`${item.name} installed in ${scope.label}.`, 'Open Package').then(choice => {
+      if (!choice) return;
+      const openPackage = refreshInstalledPackage ? this.openInstalledPackageDetails(item, scope) : this.openPackageDetails(context.item ?? item, scope);
+      void openPackage.catch(error => this.report(error));
+    });
+  }
+  private async openInstalledPackageDetails(item: PackageItem, scope: Scope) {
+    const installed = await this.client(scope).getInstalled(scope);
+    const identity = packageIdentity(item, item, true);
+    const refreshed = findInstalledPackage({ ...item, scope }, installed) ??
+      findInstalledByInstallReference(identity, installed);
+    if (!refreshed) throw new Error(`Could not find ${item.name} in the refreshed ${scope.label} installation. Refresh and retry.`);
+    await this.openPackageDetails(refreshed, scope);
+  }
+  /** `fixed` installs into `capturedScope` without asking for a destination. */
+  async installPackage(capturedScope?: Scope, preview = false, fixed = false, development = false, initialSource?: string) {
+    const scope = fixed && capturedScope ? capturedScope : await this.installScope(capturedScope);
+    if (!scope) return;
+    const catalog = initialSource === undefined ? await this.installCatalog(scope) : undefined;
+    const item = await this.choosePackageInstallItem(scope, catalog, initialSource, preview, development);
+    if (!item) return;
+    await this.completePackageInstall(scope, item, catalog?.marketplaces, preview, development, initialSource !== undefined);
+  }
+  async installPackageFromUri(uri: vscode.Uri) {
+    this.requireTrust();
+    const source = packageSourceFromUri(uri, this.context.extension.id);
+    await this.installPackage(undefined, false, false, false, source);
   }
   private async installCatalog(scope: Scope): Promise<{ items: PackageItem[]; marketplaces: Marketplace[]; installed: PackageItem[] }> {
     if (this.refreshing) await this.refreshing;
@@ -3818,6 +3882,9 @@ export function activate(context: vscode.ExtensionContext) {
     openCustomDocument: (uri: vscode.Uri): vscode.CustomDocument => ({ uri, dispose() {} }),
     resolveCustomEditor: (_document: vscode.CustomDocument, panel: vscode.WebviewPanel) => extension.resolvePackageBrowser(panel)
   }, { webviewOptions: { retainContextWhenHidden: true }, supportsMultipleEditorsPerDocument: false }));
+  context.subscriptions.push(vscode.window.registerUriHandler({
+    handleUri: uri => { void extension.installPackageFromUri(uri).catch(error => extension.report(error)); }
+  }));
   context.subscriptions.push(vscode.window.registerCustomEditorProvider(resultViewType, {
     openCustomDocument: uri => ({ uri, dispose: () => extension.disposeResult(uri) }),
     resolveCustomEditor: (document, panel) => extension.resolveResultPage(document, panel)
@@ -3846,6 +3913,7 @@ export function activate(context: vscode.ExtensionContext) {
     ['apm.refresh', () => extension.refreshAll()],
     ['apm.refreshPackageDetails', () => extension.refreshPackageDetails()],
     ['apm.copyPackageReference', () => extension.copyPackageReference()],
+    ['apm.copyPackageInstallLink', () => extension.copyPackageInstallLink()],
     ['apm.showResultOutput', () => extension.showResultOutput()],
     ['apm.copyResult', (uri?: unknown) => extension.copyResult(uri)],
     ['apm.copyResultCommand', (uri?: unknown) => extension.copyResultCommand(uri)],

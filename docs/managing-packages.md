@@ -36,6 +36,28 @@ To install a package that is already installed in one scope into another, choose
 
 Installs leave target selection to APM and the project's `apm.yml`; the extension does not pass target overrides. To change the default targets, see [Deployment targets](projects.md#deployment-targets).
 
+### Add an Install in VS Code link
+
+On a package page, choose **Copy Install Link** and select an editor URI, a Markdown link, or a Markdown badge. Package authors can also construct an install URI directly:
+
+```text
+vscode://antao-almada.apm-package-manager/install?package=owner%2Frepository
+```
+
+URL-encode the complete package reference as the `package` value. For example, encode `/` as `%2F` and `#` as `%23`. Use only the `package` parameter. References containing `&`, URL credentials, or control characters are not supported in install links.
+
+The copied URI uses the current editor's scheme. It opens the install flow with the reference prefilled; users still choose a destination and confirm before APM installs anything. Links require the APM extension, and an untrusted workspace shows Workspace Trust guidance. URI schemes are editor-specific, such as `vscode` or `vscode-insiders`.
+
+For clickable links in GitHub READMEs, wrap the install URI in the `vscode.dev` redirect:
+
+```markdown
+[Install in VS Code](https://vscode.dev/redirect?url=vscode%3A%2F%2Fantao-almada.apm-package-manager%2Finstall%3Fpackage%3Downer%252Frepository)
+```
+
+The redirect's `url` parameter encodes the complete install URI, including the already-encoded package reference.
+
+The **Markdown link** and **Markdown badge** formats are ready to paste into a GitHub README. The badge uses Shields.io to render an **Install with APM** button and links through `vscode.dev` to the same install flow.
+
 ## Install a development dependency
 
 | Where | What to do |
