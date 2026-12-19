@@ -9,7 +9,7 @@ function packageUri(value: string): PackageInstallUri {
   return {
     authority: uri.host,
     path: uri.pathname,
-    query: decodeURIComponent(uri.search.slice(1)),
+    query: uri.search.slice(1),
     fragment: uri.hash.slice(1)
   };
 }
@@ -44,6 +44,14 @@ test('package install URI rejects fragments, URL credentials, and control charac
     `vscode://${extensionId}/install?package=owner%2Frepo%E2%80%8B`,
     `vscode://${extensionId}/install?package=%2Dglobal`,
     `vscode://${extensionId}/install?package=owner%2Frepo%20name`
+  ];
+  for (const value of cases) assert.throws(() => packageSourceFromUri(packageUri(value), extensionId));
+});
+
+test('package install URI rejects malformed encoding and encoded extra parameters', () => {
+  const cases = [
+    `vscode://${extensionId}/install?package=owner%2Frepo%ZZ`,
+    `vscode://${extensionId}/install?package=owner%2Frepo%26source%3Danother`
   ];
   for (const value of cases) assert.throws(() => packageSourceFromUri(packageUri(value), extensionId));
 });

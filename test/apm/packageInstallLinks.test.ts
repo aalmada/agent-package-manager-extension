@@ -15,7 +15,7 @@ test('creates an editor-specific install URI with an encoded package ref', () =>
   assert.equal(packageSourceFromUri({
     authority: parsed.host,
     path: parsed.pathname,
-    query: decodeURIComponent(parsed.search.slice(1)),
+    query: parsed.search.slice(1),
     fragment: parsed.hash.slice(1)
   }, 'publisher.extension'), reference);
 });

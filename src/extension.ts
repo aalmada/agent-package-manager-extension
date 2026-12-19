@@ -25,7 +25,7 @@ import { renderMarkdown } from './views/markdown';
 import { containsUrlCredentials, redact, redactApmCommand, safePayload } from './apm/redact';
 import { detectInstallation, selfUpdateCommand, type InstallMethod } from './apm/installation';
 import { formatWorkspaceAudit, packageIdentity, packageUpdateCommand, parseAudit, parseTargets, parseVersions, tail, verifyPackageUpdate, versionSource, withRef, type ActionResult, type PackageAction } from './apm/actions';
-import { applyCatalogVersions, applyUpdateRows, findInstalledPackage, getUpdateBadge, reconcileDetailContexts, retainUpdateResults, withCatalogInfo, withInstallations } from './apm/packageState';
+import { applyCatalogVersions, applyUpdateRows, findInstalledByInstallReference, findInstalledPackage, getUpdateBadge, reconcileDetailContexts, retainUpdateResults, withCatalogInfo, withInstallations } from './apm/packageState';
 import { resolvedTargets, workflowCommands, recoveryActions, type Workflow, type CommandRequest, type ResolvedTarget } from './apm/workflows';
 import { AuditDiagnostics, contentNavigation, openNavigation, registerResultProvider, type NavigationTarget, type AuditTicket } from './navigation';
 import { registerManifestAssistance } from './manifestAssistance';
@@ -2324,7 +2324,7 @@ class ApmExtension implements vscode.Disposable {
     const installed = await this.client(scope).getInstalled(scope);
     const identity = packageIdentity(item, item, true);
     const refreshed = findInstalledPackage({ ...item, scope }, installed) ??
-      installed.find(candidate => packageIdentity(candidate, candidate, false).toLowerCase() === identity.toLowerCase());
+      findInstalledByInstallReference(identity, installed);
     if (!refreshed) throw new Error(`Could not find ${item.name} in the refreshed ${scope.label} installation. Refresh and retry.`);
     await this.openPackageDetails(refreshed, scope);
   }

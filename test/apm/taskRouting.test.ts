@@ -3566,7 +3566,7 @@ test('package install URI opens the trusted destination and prefilled-source flo
   const installed: PackageItem = {
     id: 'installed::owner/repo', name: 'repo', source: 'owner/repo', marketplace: '', version: '2.0.0', installed: true,
     scope: { kind: 'global', label: 'User', path: '/home/test/.apm' },
-    metadata: { cliIdentity: source }
+    metadata: { cliIdentity: 'owner/repo', lockIdentity: 'owner/repo', installExpression: 'owner/repo' }
   };
   const host = harness({ picks: [0], inputs: [source], installed: [installed], confirmInformation: true });
   let openedItem: PackageItem | undefined;

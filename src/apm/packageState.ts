@@ -89,6 +89,54 @@ export function findInstalledPackage(item: PackageItem, installed: readonly Pack
   return candidates.find(candidate => candidate.id === item.id && samePackage(item, candidate)) ?? candidates.find(candidate => samePackage(item, candidate));
 }
 
+function installReferenceIdentity(value: string): string | undefined {
+  const reference = value.split('#', 1)[0];
+  let host = 'github.com';
+  let path: string;
+  try {
+    if (/^[A-Za-z][A-Za-z0-9+.-]*:\/\//.test(reference)) {
+      const url = new URL(reference);
+      host = url.hostname.toLowerCase();
+      path = url.pathname;
+    } else {
+      const ssh = /^git@([^:]+):(.+)$/.exec(reference);
+      if (ssh) {
+        host = ssh[1].toLowerCase();
+        path = ssh[2];
+      } else {
+        const parts = reference.split('/');
+        if (parts[0].includes('.')) host = parts.shift()!.toLowerCase();
+        path = parts.join('/');
+      }
+    }
+  } catch {
+    return undefined;
+  }
+
+  const parts = path.split('/').filter(Boolean);
+  if (parts.length < 2) return undefined;
+  if (host === 'www.github.com') host = 'github.com';
+  if (host === 'github.com') {
+    const owner = parts.shift()!.toLowerCase();
+    const repository = parts.shift()!.replace(/\.git$/i, '').toLowerCase();
+    return JSON.stringify([host, owner, repository, ...parts]);
+  }
+  return JSON.stringify([host, ...parts]);
+}
+
+/** Match an install URI reference to one refreshed package without folding case-sensitive package subpaths. */
+export function findInstalledByInstallReference(reference: string, installed: readonly PackageItem[]): PackageItem | undefined {
+  const expressionMatches = installed.filter(item => item.metadata?.installExpression === reference);
+  if (expressionMatches.length) return expressionMatches.length === 1 ? expressionMatches[0] : undefined;
+
+  const identity = installReferenceIdentity(reference);
+  if (!identity) return undefined;
+  const matches = installed.filter(item => [
+    item.metadata?.cliIdentity, item.metadata?.lockIdentity, item.metadata?.installExpression
+  ].some(value => typeof value === 'string' && installReferenceIdentity(value) === identity));
+  return matches.length === 1 ? matches[0] : undefined;
+}
+
 const catalogSource = 'marketplace catalog';
 
 function catalogResult(item: PackageItem): boolean {

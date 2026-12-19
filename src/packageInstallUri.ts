@@ -24,12 +24,17 @@ export function packageSourceFromUri(uri: PackageInstallUri, extensionId: string
   if (uri.fragment) throw new Error('Encode the complete package reference in the package query parameter, including any # ref.');
 
   const prefix = 'package=';
-  // VS Code decodes the query before dispatch, so don't form-decode it again.
   if (!uri.query.startsWith(prefix) || uri.query.includes('&')) {
     throw new Error('The APM package install link must contain exactly one package parameter.');
   }
 
-  const source = uri.query.slice(prefix.length);
+  let source: string;
+  try {
+    source = decodeURIComponent(uri.query.slice(prefix.length));
+  } catch {
+    throw new Error('The APM package install link contains invalid percent-encoding.');
+  }
+  if (source.includes('&')) throw new Error('The APM package install link must contain exactly one package parameter.');
   const validationError = packageSourceValidationError(source);
   if (validationError) throw new Error(`Invalid package reference in APM install link: ${validationError}`);
   return source;
