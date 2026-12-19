@@ -30,6 +30,18 @@ A package installed in both scopes appears as two separate entries, each with it
 
 When installation finishes, choose **Open Package** in the notification to open the package page.
 
+### Add an Install in VS Code link
+
+Package authors can link directly to the install flow:
+
+```text
+vscode://antao-almada.apm-package-manager/install?package=owner%2Frepository
+```
+
+URL-encode the complete package reference as the `package` value. For example, encode `/` as `%2F` and `#` as `%23`. Use only the `package` parameter. References containing `&`, URL credentials, or control characters are not supported in install links.
+
+The link opens the install flow with the reference prefilled; users still choose a destination and confirm before APM installs anything. Links require the APM extension, and an untrusted workspace shows Workspace Trust guidance.
+
 APM validates source formats, including repositories hosted outside GitHub. If it rejects a Git URL with an embedded subpath, the notification explains how to declare `git:`, `path:`, and `ref:` separately in `apm.yml`, or use APM-supported host-qualified shorthand. **Show APM Output** preserves the CLI's original diagnostic and examples. The extension does not guess the branch or rewrite your source.
 
 To install a package that is already installed in one scope into another, choose **Install in…** on its page. Select a **Project** or **User** installation badge to switch between existing installations; hover over a badge to see its installed version.

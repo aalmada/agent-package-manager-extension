@@ -7,6 +7,8 @@ test('every contributed command has a runtime registration', () => {
   const manifest = JSON.parse(readFileSync('package.json', 'utf8'));
   const source = readFileSync('src/extension.ts', 'utf8');
   const workflows = readFileSync('src/apm/workflows.ts', 'utf8');
+  assert.ok(manifest.activationEvents.includes('onUri'), 'Package install links must activate the extension');
+  assert.match(source, /window\.registerUriHandler\(/, 'Package install links must have a runtime URI handler');
   const runtime = new Set([...source.matchAll(/['"`](apm\.[\w.-]+)['"`]/g)].map(match => match[1]));
   for (const match of workflows.matchAll(/^\s{2}(\w+): \{ id:/gm)) runtime.add(`apm.${match[1]}`);
   for (const section of ['catalog', 'installed', 'updates']) runtime.add(`apm.views.${section}`);

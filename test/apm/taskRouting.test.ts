@@ -11,6 +11,7 @@ import type { Message, PackageSection, State } from '../../src/protocol';
 import type { PackageAction } from '../../src/apm/actions';
 import type { Marketplace, PackageItem, Probe, Scope, UpdateRow } from '../../src/apm/types';
 import type { Workflow, CommandRequest } from '../../src/apm/workflows';
+import type { PackageInstallUri } from '../../src/packageInstallUri';
 import { parseMessage } from '../../src/protocol';
 import { withCatalogInfo } from '../../src/apm/packageState';
 
@@ -59,6 +60,7 @@ interface Harness {
   packageAction(action: PackageAction, context: Panel, scopeChosen?: boolean): Promise<void>;
   workflow(workflow: Workflow, uri?: unknown, scope?: Scope): Promise<void>;
   installPackage(scope?: Scope, preview?: boolean, fixed?: boolean, development?: boolean): Promise<void>;
+  installPackageFromUri(uri: PackageInstallUri): Promise<void>;
   showTargets(context?: Panel): Promise<void>;
   refreshPackageDetails(): Promise<void>;
   copyPackageReference(): Promise<void>;
@@ -115,7 +117,7 @@ function harness(options: { failStart?: boolean; finishDuringStart?: boolean; fi
   const progressLocations: unknown[] = [];
   const progressMessages: string[] = [];
   const pickers: { title: string; items: readonly { label: string }[] }[] = [];
-  const prompts: string[] = [], notices: string[] = [], previews: { title: string; content: string }[] = [];
+  const prompts: string[] = [], inputValues: (string | undefined)[] = [], notices: string[] = [], previews: { title: string; content: string }[] = [];
   const previewStatuses: string[] = [], previewCommands: string[] = [], opened: string[] = [], commands: string[] = [];
   const externals: string[] = [];
   const outputFocus: (boolean | undefined)[] = [];
@@ -184,8 +186,9 @@ function harness(options: { failStart?: boolean; finishDuringStart?: boolean; fi
         : undefined,
       createWebviewPanel: () => assert.fail('Native commands must never create a Tools webview'),
       showTextDocument: async () => {},
-      showInputBox: async (input: { title: string; validateInput?: (value: string) => string | undefined }) => {
+      showInputBox: async (input: { title: string; value?: string; validateInput?: (value: string) => string | undefined }) => {
         prompts.push(input.title);
+        inputValues.push(input.value);
         const answer = inputs.shift();
         if (answer !== undefined) assert.equal(input.validateInput?.(answer), undefined);
         return answer;
@@ -318,7 +321,7 @@ function harness(options: { failStart?: boolean; finishDuringStart?: boolean; fi
   const run = (id: string, commandOptions: Record<string, unknown> = {}) =>
     extension.runCommand({ type: 'command', id, args: {}, options: commandOptions }, panel);
   return {
-    extension, panel, run, finish, executions, argv, executionInputs, executionScopes, capabilityChecks, registryCommands, choices, messages, confirmations, confirmationDetails, progressLocations, progressMessages, pickers, prompts, notices, errors, errorActions, previews, previewStatuses, previewCommands, opened, commands, contexts, saved, vscode, externals, clipboard, outputFocus, tabGroups,
+    extension, panel, run, finish, executions, argv, executionInputs, executionScopes, capabilityChecks, registryCommands, choices, messages, confirmations, confirmationDetails, progressLocations, progressMessages, pickers, prompts, inputValues, notices, errors, errorActions, previews, previewStatuses, previewCommands, opened, commands, contexts, saved, vscode, externals, clipboard, outputFocus, tabGroups,
     setActive: () => (Reflect.get(module.exports, 'setActiveExtensionForTest') as (value: Harness) => void)(extension),
     deactivate: Reflect.get(module.exports, 'deactivate') as () => Promise<void>,
     ApmError: Reflect.get(module.exports, 'ApmError') as new (message: string, result?: { stdout: string; stderr: string; exitCode: number }) => Error,
@@ -3550,6 +3553,30 @@ test('native install gathers package source and leaves manifest targets unchange
   const script = harness();
   await assert.rejects(script.extension.workflow('runScript'), /includeScripts/);
   assert.equal(script.executions.length, 0);
+});
+
+test('package install URI opens the trusted destination and prefilled-source flow', async () => {
+  const source = 'owner/repo#v2';
+  const uri = {
+    scheme: 'vscode', authority: 'antao-almada.apm-package-manager', path: '/install',
+    query: `package=${source}`, fragment: ''
+  };
+  const host = harness({ picks: [0], inputs: [source] });
+  await host.extension.installPackageFromUri(uri);
+  assert.deepEqual(host.prompts, ['Install APM package: destination', 'Install APM package']);
+  assert.deepEqual(host.inputValues, [source]);
+  assert.deepEqual(Array.from(host.argv[0]), ['install', '--global', source]);
+  assert.equal(host.confirmations.length, 1, 'URI links must retain the existing confirmation');
+
+  const cancelled = harness({ picks: [0], inputs: [source], cancelConfirmation: true });
+  await cancelled.extension.installPackageFromUri(uri);
+  assert.equal(cancelled.argv.length, 0, 'Dismissing confirmation must not install a URI-linked package');
+
+  const untrusted = harness({ trusted: false });
+  await untrusted.extension.installPackageFromUri(uri).catch(error => untrusted.extension.report(error));
+  await new Promise(resolve => setImmediate(resolve));
+  assert.ok(untrusted.errorActions[0]?.includes('Manage Workspace Trust'));
+  assert.equal(untrusted.argv.length, 0);
 });
 
 test('a package browser group installs into its scope without asking for a destination', async () => {
