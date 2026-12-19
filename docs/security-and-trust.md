@@ -20,6 +20,7 @@ The extension requires [Workspace Trust](https://code.visualstudio.com/docs/edit
 | Settings synchronization and default marketplace | `apm config` commands; one-time default marketplace registration when eligible | Default registration can fetch the marketplace |
 | Other marketplace changes | `apm marketplace` commands only after an explicit action; project changes edit `apm.yml` | Adding a user marketplace can fetch it |
 | Compile, validate, audit, reports, and package actions | Only after an explicit action | Depends on the action; network reports are labeled |
+| Opening an [install link](managing-packages.md#add-an-install-in-vs-code-link) | No; it prefills the install flow, which asks for a destination and confirmation | No |
 | MCP server checks | No | An explicit **Check server** sends an unauthenticated HEAD request for remote servers; **Test server** asks for confirmation and can start a process or connect to a server |
 
 **APM: Run Doctor** can make a network probe. It does not install or repair anything.

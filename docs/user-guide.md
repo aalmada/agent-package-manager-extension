@@ -45,6 +45,7 @@ Most operations have more than one entry point. Use whichever fits your workflow
 | [Add a marketplace](marketplaces.md#manage-marketplaces) | **Add marketplace**; **Marketplaces** in the package browser | **APM: Manage Marketplaces** | |
 | [Find a package](package-browser.md#search-and-filters) | Search box and filter (funnel) menu; **Open Package Browser** for a larger window | **APM: Open Package Browser** | |
 | [Install a package](managing-packages.md#install-a-package) | **Install** on a package page | **APM: Install Package** | `apm.config.target` for default targets |
+| [Share an install link for a package](managing-packages.md#add-an-install-in-vs-code-link) | | `vscode://` link in a README or document | |
 | [Install a development dependency](managing-packages.md#install-a-development-dependency) | **Install as dev…** on a package page | **APM: Install Development Dependency**; More APM Actions | |
 | [Restore declared dependencies](managing-packages.md#restore-declared-dependencies) | **Install declared servers** on the MCP servers page | **APM: Restore Dependencies**, **APM: Restore Dependencies (Frozen)**; More APM Actions | |
 | [Preview a change](managing-packages.md#preview-changes) | **Preview install**, **Preview version…**, **Preview update**, **Install as dev…** | **APM: Install Development Dependency**; More APM Actions | |
