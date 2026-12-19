@@ -122,6 +122,7 @@ The editor title bar has page-level actions for both the standalone details tab 
 
 - **Refresh Package Details** reloads the current package page without refreshing every package list.
 - **Copy Package Reference** copies the package identity appropriate for the displayed installation or catalog entry.
+- **Copy Install Link** copies an editor URI, a GitHub-ready Markdown link, or a Markdown badge for the package.
 
 Package mutations such as install, update, uninstall, and audit remain in the page's **Actions** area, where their scope and confirmation are visible.
 

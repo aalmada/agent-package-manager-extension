@@ -64,6 +64,7 @@ interface Harness {
   showTargets(context?: Panel): Promise<void>;
   refreshPackageDetails(): Promise<void>;
   copyPackageReference(): Promise<void>;
+  copyPackageInstallLink(): Promise<void>;
   showResultOutput(): void;
   copyResult(target?: unknown): Promise<void>;
   copyResultCommand(target?: unknown): Promise<void>;
@@ -147,6 +148,7 @@ function harness(options: { failStart?: boolean; finishDuringStart?: boolean; fi
     authentication: { getSession: async () => options.token ? { accessToken: options.token } : undefined },
     env: {
       remoteName: undefined,
+      uriScheme: 'vscode',
       clipboard: { writeText: async (text: string) => { clipboard.push(text); } },
       openExternal: async (uri: { toString(): string }) => { externals.push(uri.toString()); return true; }
     },
@@ -4333,7 +4335,7 @@ test('the package browser command prefers a modal editor, falls back to an edito
 });
 
 test('package details editor actions target only the active details page', async () => {
-  const host = harness();
+  const host = harness({ picks: [0] });
   const scope = host.extension.state.scopes[0];
   const installed: PackageItem = {
     id: 'installed::example', name: 'Example', marketplace: 'example-marketplace', installed: true, version: '1.2.3', scope,
@@ -4354,6 +4356,13 @@ test('package details editor actions target only the active details page', async
   assert.equal(refreshed, activeDetails);
   await host.extension.copyPackageReference();
   assert.deepEqual(host.clipboard, ['marketplace/example']);
+  await host.extension.copyPackageInstallLink();
+  assert.deepEqual(host.choices.at(-1), {
+    title: 'Copy package install link',
+    labels: ['Editor URI', 'Markdown link for GitHub', 'Markdown badge for GitHub'],
+    details: [undefined, undefined, undefined]
+  });
+  assert.equal(host.clipboard[1], 'vscode://antao-almada.apm-package-manager/install?package=marketplace%2Fexample');
 
   Reflect.set(active, 'active', false);
   Reflect.apply(Reflect.get(host.extension, 'updatePackageDetailsContext'), host.extension, []);

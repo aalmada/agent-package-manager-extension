@@ -39,6 +39,7 @@ import { parseDependencyTree } from './apm/dependencyTree';
 import { commandOutcome, formatCommandResult, presentCommandOutput, type CommandOutcome, type CommandResultStatus } from './apm/presentation';
 import { duplicateSkillGroups, type SkillCopyGroup } from './apm/skillCopies';
 import { packageSourceFromUri, packageSourceValidationError } from './packageInstallUri';
+import { packageInstallLink, type PackageInstallLinkFormat } from './packageInstallLinks';
 
 /** Package browser pages a command can open directly. */
 type GallerySection = 'marketplaces' | 'mcp';
@@ -520,6 +521,25 @@ class ApmExtension implements vscode.Disposable {
     if (!identity) throw new Error('The package reference is not available.');
     await vscode.env.clipboard.writeText(identity);
     void vscode.window.showInformationMessage(`Copied ${identity}.`);
+  }
+  async copyPackageInstallLink() {
+    const context = this.activePackageDetailsContext();
+    const item = context.item!;
+    const reference = packageIdentity(item, undefined, true);
+    if (!reference) throw new Error('The package install reference is not available.');
+    const formats: { label: string; format: PackageInstallLinkFormat }[] = [
+      { label: 'Editor URI', format: 'uri' },
+      { label: 'Markdown link for GitHub', format: 'markdown' },
+      { label: 'Markdown badge for GitHub', format: 'badge' }
+    ];
+    const selected = await vscode.window.showQuickPick(formats, {
+      title: 'Copy package install link',
+      placeHolder: 'Choose a format'
+    });
+    if (!selected) return;
+    const link = packageInstallLink(reference, vscode.env.uriScheme, this.context.extension.id, selected.format);
+    await vscode.env.clipboard.writeText(link);
+    void vscode.window.showInformationMessage(`Copied ${selected.label.toLowerCase()}.`);
   }
   private send(context: PanelContext) {
     if (!context.webview || context.mode === 'native') return;
@@ -3893,6 +3913,7 @@ export function activate(context: vscode.ExtensionContext) {
     ['apm.refresh', () => extension.refreshAll()],
     ['apm.refreshPackageDetails', () => extension.refreshPackageDetails()],
     ['apm.copyPackageReference', () => extension.copyPackageReference()],
+    ['apm.copyPackageInstallLink', () => extension.copyPackageInstallLink()],
     ['apm.showResultOutput', () => extension.showResultOutput()],
     ['apm.copyResult', (uri?: unknown) => extension.copyResult(uri)],
     ['apm.copyResultCommand', (uri?: unknown) => extension.copyResultCommand(uri)],

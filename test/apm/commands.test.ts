@@ -79,7 +79,8 @@ test('package details editor actions stay contextual', () => {
   const commands = new Map((manifest.contributes.commands as { command: string; icon?: string }[]).map(command => [command.command, command]));
   const expected = [
     ['apm.refreshPackageDetails', '$(refresh)'],
-    ['apm.copyPackageReference', '$(copy)']
+    ['apm.copyPackageReference', '$(copy)'],
+    ['apm.copyPackageInstallLink', '$(link-external)']
   ];
   for (const [command, icon] of expected) {
     assert.equal(commands.get(command)?.icon, icon);
@@ -99,7 +100,7 @@ test('result editor actions stay on APM result pages and hide unsafe replay', ()
     assert.ok(manifest.contributes.commands.some((entry: { command: string }) => entry.command === command), command);
     assert.equal(menu.commandPalette.find((entry: { command: string }) => entry.command === command)?.when, 'false', command);
   }
-  for (const command of ['apm.refreshPackageDetails', 'apm.copyPackageReference', 'apm.showResultOutput',
+  for (const command of ['apm.refreshPackageDetails', 'apm.copyPackageReference', 'apm.copyPackageInstallLink', 'apm.showResultOutput',
     'apm.copyResult', 'apm.copyResultCommand', 'apm.rerunResult']) {
     assert.ok(!manifest.contributes.commands.find((entry: { command: string }) => entry.command === command)?.title.startsWith('APM:'), command);
   }
