@@ -1222,17 +1222,23 @@ test('package browser manages project and global MCP servers without showing set
     assert.match(row('fetch').textContent!, /Self-defined.*stdio.*Dev.*Not installed.*npx -y server-fetch.*Settings: API_TOKEN/);
     assert.match(row('from-package').textContent!, /From a dependency.*Required by acme\/plugin/);
     assert.match(row('leftover').textContent!, /No longer declared/);
-    assert.deepEqual(actions('io.github.example/server').map(node => node.title), ['Registry details', 'Show in apm.yml', 'Remove']);
-    assert.deepEqual(actions('fetch').map(node => node.title), ['Show in apm.yml', 'Remove']);
-    assert.deepEqual(actions('from-package'), []);
-    assert.deepEqual(actions('leftover'), []);
+    const checks = ['Check server (may use network)', 'Test server (starts the server after confirmation)'];
+    assert.deepEqual(actions('io.github.example/server').map(node => node.title), ['Registry details', 'Show in apm.yml', 'Remove', ...checks]);
+    assert.deepEqual(actions('fetch').map(node => node.title), ['Show in apm.yml', 'Remove', ...checks]);
+    assert.deepEqual(actions('from-package').map(node => node.title), checks);
+    assert.deepEqual(actions('leftover').map(node => node.title), checks);
     assert.ok(actions('fetch').every(node => node.classList.contains('icon-button') && node.textContent === '' && node.querySelector('svg[aria-hidden="true"]')));
     for (const [label, action] of [
-      ['Show registry details for io.github.example/server', 'details'], ['Show io.github.example/server in apm.yml', 'reveal'], ['Remove io.github.example/server', 'remove']
+      ['Show registry details for io.github.example/server', 'details'], ['Show io.github.example/server in apm.yml', 'reveal'], ['Remove io.github.example/server', 'remove'],
+      ['Check io.github.example/server', 'check'], ['Test io.github.example/server', 'test']
     ]) {
       actions('io.github.example/server').find(node => node.getAttribute('aria-label') === label)!.click();
       assert.equal(JSON.stringify(page.messages.at(-1)), JSON.stringify({ type: 'mcp', action, scope: 'project', name: 'io.github.example/server', projectKey: 'workspace:/project' }));
     }
+    page.state.mcpConfig!.project!.servers[0].check = { status: 'failed', details: ['Missing environment variables: API_TOKEN.'] };
+    page.state.mcpConfig!.project!.servers[0].test = { status: 'passed', details: ['Tools: example.'] };
+    page.update();
+    assert.match(row('io.github.example/server').textContent!, /Check: failed.*Test: passed.*Missing environment variables: API_TOKEN.*Tools: example/);
     for (const [id, message] of [
       ['mcp-add', { type: 'mcp', action: 'add' }], ['mcp-browse', { type: 'mcpSearch', action: 'open', projectKey: 'workspace:/project' }], ['mcp-registry', { type: 'mcp', action: 'registry' }],
       ['mcp-add-project', { type: 'mcp', action: 'add', scope: 'project', projectKey: 'workspace:/project' }], ['mcp-add-global', { type: 'mcp', action: 'add', scope: 'global' }],

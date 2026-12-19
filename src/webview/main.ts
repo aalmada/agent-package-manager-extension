@@ -817,6 +817,17 @@ const mcpOrigins: Record<McpServerRow['origin'], [string, string]> = {
   dependency: ['From a dependency', 'Declared by an installed package, not by this apm.yml.'],
   stale: ['No longer declared', 'Still recorded by the last install. Choose Install declared servers to remove it from agent configurations.']
 };
+function mcpCheckResults(title: HTMLElement, info: HTMLElement, row: McpServerRow) {
+  for (const [label, result] of [['Check', row.check], ['Test', row.test]] as const) {
+    if (!result) continue;
+    const node = badge(`${label}: ${result.status}`);
+    if (result.details.length) {
+      attachTooltip(node, result.details.join(' '));
+      info.append(el('span', 'marketplace-source', result.details.join(' ')));
+    }
+    title.append(node);
+  }
+}
 function mcpRow(scope: McpScope, row: McpServerRow) {
   const { node, info, title } = managementRow('mcp', scope, row.name);
   const tag = (text: string, tip?: string) => {
@@ -833,6 +844,7 @@ function mcpRow(scope: McpScope, row: McpServerRow) {
   if (declared && row.configured === null) tag('Status unknown', 'The lockfile could not be read, so the last installation state is unknown.');
   if (row.version) title.append(el('span', 'version', row.version));
   info.append(title);
+  mcpCheckResults(title, info, row);
   if (row.detail) info.append(el('span', 'marketplace-source', row.detail));
   if (row.targets.length) info.append(el('span', 'marketplace-source', `Configured for: ${row.targets.join(', ')}`));
   if (row.requiredBy?.length) info.append(el('span', 'marketplace-source', `Required by ${row.requiredBy.join(', ')}`));
@@ -849,6 +861,8 @@ function mcpRow(scope: McpScope, row: McpServerRow) {
     add('Show in apm.yml', 'fileCode', 'reveal', `Show ${row.name} in apm.yml`);
     add('Remove', 'trash', 'remove', `Remove ${row.name}`);
   }
+  add('Check server (may use network)', 'search', 'check', `Check ${row.name}`);
+  add('Test server (starts the server after confirmation)', 'shieldCheck', 'test', `Test ${row.name}`);
   node.append(info, actions);
   return node;
 }

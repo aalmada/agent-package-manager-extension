@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { declaredMcpRegistryReference, declaredMcpServerOffset, describeMcpServers, parseCommandLine, removeDeclaredMcpServer, validateCommandLine, validateServerName, validateServerUrl } from '../../src/config/mcpServers';
+import { declaredMcpRegistryReference, declaredMcpServerOffset, describeMcpServers, mcpServerConfiguration, parseCommandLine, removeDeclaredMcpServer, validateCommandLine, validateServerName, validateServerUrl } from '../../src/config/mcpServers';
 import { parseMessage } from '../../src/protocol';
 import { redactArgs } from '../../src/apm/redact';
 
@@ -147,6 +147,8 @@ test('MCP inputs are tokenized and validated before reaching APM', () => {
 });
 
 test('MCP webview messages require a valid action, scope, and server name', () => {
+  assert.deepEqual(parseMessage({ type: 'mcp', action: 'check', scope: 'global', name: 'fetch' }),
+    { type: 'mcp', action: 'check', scope: 'global', name: 'fetch' });
   assert.deepEqual(parseMessage({ type: 'mcp', action: 'remove', scope: 'project', name: 'io.github.example/server', projectKey: 'workspace:/project' }),
     { type: 'mcp', action: 'remove', scope: 'project', name: 'io.github.example/server', projectKey: 'workspace:/project' });
   assert.deepEqual(parseMessage({ type: 'mcp', action: 'add' }), { type: 'mcp', action: 'add' });
@@ -155,6 +157,7 @@ test('MCP webview messages require a valid action, scope, and server name', () =
   assert.deepEqual(parseMessage({ type: 'mcpServers' }), { type: 'mcpServers' });
   for (const message of [
     { type: 'mcp', action: 'run' },
+    { type: 'mcp', action: 'test', scope: 'global' },
     { type: 'mcp', action: 'install', scope: 'project' },
     { type: 'mcp', action: 'add', scope: 'project', projectKey: 123 },
     { type: 'mcp', action: 'remove', scope: 'project' },
@@ -164,6 +167,23 @@ test('MCP webview messages require a valid action, scope, and server name', () =
     { type: 'mcp', action: 'report', scope: 'global' },
     { type: 'mcp', action: 'refreshDetails', name: 'server' }
   ]) assert.throws(() => parseMessage(message), JSON.stringify(message));
+});
+
+test('preflight uses installed configuration when present and rejects unknown servers', () => {
+  const lock = 'mcp_servers: [fetch]\nmcp_configs:\n  fetch: {command: uvx, args: [server]}\n';
+  assert.deepEqual(mcpServerConfiguration(manifest, lock, 'fetch'), { command: 'uvx', args: ['server'] });
+  assert.equal(mcpServerConfiguration(manifest, undefined, 'fetch').command, 'npx');
+  assert.throws(() => mcpServerConfiguration(manifest, undefined, 'missing'), /no longer available/);
+  assert.throws(() => mcpServerConfiguration(manifest, 'mcp_configs: [bad]', 'fetch'), /invalid or has an unsupported/);
+});
+
+test('preflight looks up special server names using only own locked properties', () => {
+  const declared = 'dependencies:\n  mcp:\n    - name: __proto__\n      command: declared-server\n';
+  assert.equal(mcpServerConfiguration(declared, undefined, '__proto__').command, 'declared-server');
+  assert.deepEqual(mcpServerConfiguration(undefined, 'mcp_servers: [__proto__]\n', '__proto__'), {});
+  assert.deepEqual(mcpServerConfiguration(declared, 'mcp_configs:\n  __proto__: {command: locked-server}\n', '__proto__'),
+    { command: 'locked-server' });
+  assert.throws(() => mcpServerConfiguration(undefined, undefined, '__proto__'), /no longer available/);
 });
 
 test('registry references expose the raw registry and pin only to the host', () => {

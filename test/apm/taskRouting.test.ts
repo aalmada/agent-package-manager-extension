@@ -15,8 +15,8 @@ import { parseMessage } from '../../src/protocol';
 import { withCatalogInfo } from '../../src/apm/packageState';
 
 const bundle = buildSync({
-  stdin: { contents: `${readFileSync('src/extension.ts', 'utf8')}\nexport { ApmExtension, ApmError, RepositoryAccessError };`, resolveDir: resolve('src'), loader: 'ts' },
-  bundle: true, write: false, platform: 'node', format: 'cjs', external: ['vscode', 'proper-lockfile']
+  stdin: { contents: `${readFileSync('src/extension.ts', 'utf8')}\nexport { ApmExtension, ApmError, RepositoryAccessError };\nexport function setActiveExtensionForTest(value: ApmExtension) { activeExtension = value; }`, resolveDir: resolve('src'), loader: 'ts' },
+  bundle: true, write: false, platform: 'node', format: 'cjs', external: ['vscode', 'proper-lockfile', 'cross-spawn', '@modelcontextprotocol/sdk/*']
 }).outputFiles[0].text;
 const nodeRequire = createRequire(resolve('test/apm/taskRouting.test.ts'));
 class ProcessExecution {
@@ -259,7 +259,7 @@ function harness(options: { failStart?: boolean; finishDuringStart?: boolean; fi
       { kind: 'workspace', label: 'other', path: '/other' },
       { kind: 'global', label: 'User', path: '/home/test/.apm' }
     ] },
-    nativeOperations: new Set(), results: new Map(), search: '', refreshNotices: new Set(), readmeNotices: new Set(),
+    nativeOperations: new Set(), mcpChecks: new Set(), mcpCheckOperations: new Set(), mcpCheckKeys: new Set(), results: new Map(), search: '', refreshNotices: new Set(), readmeNotices: new Set(),
     catalogSnapshots: new Map(), marketplaceRecovery: new Map(), updateSnapshots: new Map(), probeSnapshots: new Map(), walkthroughContext: new Map(),
     authentication: { invalidate() {}, hosts: () => [], accessPass: () => ({ generation: 0, selections: new Map() }) },
     marketplaceManager: { retryPendingUserRegistration: async () => false, pendingRegistration: () => undefined },
@@ -319,6 +319,8 @@ function harness(options: { failStart?: boolean; finishDuringStart?: boolean; fi
     extension.runCommand({ type: 'command', id, args: {}, options: commandOptions }, panel);
   return {
     extension, panel, run, finish, executions, argv, executionInputs, executionScopes, capabilityChecks, registryCommands, choices, messages, confirmations, confirmationDetails, progressLocations, progressMessages, pickers, prompts, notices, errors, errorActions, previews, previewStatuses, previewCommands, opened, commands, contexts, saved, vscode, externals, clipboard, outputFocus, tabGroups,
+    setActive: () => (Reflect.get(module.exports, 'setActiveExtensionForTest') as (value: Harness) => void)(extension),
+    deactivate: Reflect.get(module.exports, 'deactivate') as () => Promise<void>,
     ApmError: Reflect.get(module.exports, 'ApmError') as new (message: string, result?: { stdout: string; stderr: string; exitCode: number }) => Error,
     RepositoryAccessError: Reflect.get(module.exports, 'RepositoryAccessError') as new (repository: NonNullable<Panel['authenticationRepository']>) => Error,
     counts: () => ({ serializations, refreshes, terminations, processListeners: processListeners.size, endListeners: endListeners.size })
@@ -2573,6 +2575,113 @@ test('MCP registry search retries first and continuation pages without losing lo
   assert.equal(context.extra.mcpSearch!.error, undefined);
   assert.match(requests[2], /cursor=next/);
   assert.match(requests[3], /cursor=next/);
+});
+
+test('MCP checks respect trust, confirmation, and configuration changes', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'apm-mcp-routing-'));
+  const manifest = join(root, 'apm.yml');
+  const source = `dependencies:\n  mcp:\n    - name: example\n      command: ${JSON.stringify(process.execPath)}\n`;
+  const message = (action: 'check' | 'test') => parseMessage({
+    type: 'mcp', action, scope: 'project', name: 'example', projectKey: `workspace:${root}`
+  });
+  const prepare = (host: ReturnType<typeof harness>) => {
+    host.extension.state.mcpConfig = {
+      global: { label: 'User', manifest: false, servers: [] },
+      project: { label: 'project', manifest: true, servers: [{ name: 'example', origin: 'selfDefined', configured: false, targets: [] }] }
+    };
+  };
+  try {
+    await writeFile(manifest, source);
+    const declined = harness({ root, cancelConfirmation: true });
+    prepare(declined);
+    await declined.extension.handle(message('test'), declined.panel);
+    assert.equal(declined.confirmations.length, 1);
+    assert.equal(declined.extension.state.mcpConfig!.project!.servers[0].test, undefined);
+    await declined.extension.handle(message('check'), declined.panel);
+    assert.equal(declined.extension.state.mcpConfig!.project!.servers[0].check?.status, 'passed');
+
+    const changed = harness({ root, onConfirmation: async () => { await writeFile(manifest, `${source}# changed\n`); } });
+    prepare(changed);
+    await assert.rejects(changed.extension.handle(message('test'), changed.panel), /configuration changed/);
+
+    const closing = harness({ root, onConfirmation: async () => { closing.extension.dispose(); } });
+    prepare(closing);
+    await assert.rejects(closing.extension.handle(message('test'), closing.panel), /shutting down/);
+
+    const untrusted = harness({ root, trusted: false });
+    prepare(untrusted);
+    await assert.rejects(untrusted.extension.handle(message('check'), untrusted.panel), /Trust this workspace/);
+    assert.equal(untrusted.confirmations.length, 0);
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+test('deactivation waits for an active MCP server to stop after disposal', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'apm-mcp-shutdown-'));
+  const pidfile = join(root, 'pid');
+  const script = `require('node:fs').writeFileSync(process.argv[1], String(process.pid)); setInterval(() => {}, 1000)`;
+  const source = `dependencies:\n  mcp:\n    - name: example\n      command: ${JSON.stringify(process.execPath)}\n      args: ${JSON.stringify(['-e', script, pidfile])}\n`;
+  const host = harness({ root });
+  host.extension.state.mcpConfig = {
+    global: { label: 'User', manifest: false, servers: [] },
+    project: { label: 'project', manifest: true, servers: [{ name: 'example', origin: 'selfDefined', configured: false, targets: [] }] }
+  };
+  host.setActive();
+  let outcome: Promise<unknown> | undefined;
+  try {
+    await writeFile(join(root, 'apm.yml'), source);
+    const message = parseMessage({ type: 'mcp', action: 'test', scope: 'project', name: 'example', projectKey: `workspace:${root}` });
+    outcome = host.extension.handle(message, host.panel).then(() => undefined, error => error);
+    let pid = 0;
+    for (let attempt = 0; attempt < 100; attempt++) {
+      try { pid = Number(await readFile(pidfile, 'utf8')); break; } catch { await new Promise(resolve => setTimeout(resolve, 20)); }
+    }
+    assert.ok(pid > 0, 'server started');
+    host.extension.dispose();
+    await host.deactivate();
+    assert.match(String(await outcome), /cancelled/);
+    assert.throws(() => process.kill(pid, 0), /ESRCH/);
+  } finally {
+    host.extension.dispose();
+    await host.deactivate();
+    await outcome;
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test('deactivation reports MCP cleanup failures', async () => {
+  const host = harness();
+  host.setActive();
+  const failure = Promise.reject(new Error('cleanup failed'));
+  void failure.catch(() => undefined);
+  Reflect.get(host.extension, 'mcpCheckOperations').add(failure);
+  await assert.rejects(host.deactivate(), /MCP server cleanup failed/);
+});
+
+test('deactivation aborts active checks and waits for their cleanup', async () => {
+  const host = harness();
+  const controller = new AbortController();
+  const cleanup = deferred<void>();
+  Reflect.get(host.extension, 'mcpChecks').add(controller);
+  Reflect.get(host.extension, 'mcpCheckOperations').add(cleanup.promise);
+  host.setActive();
+  let finished = false;
+  const shutdown = host.deactivate().then(() => { finished = true; });
+  assert.equal(controller.signal.aborted, true);
+  await Promise.resolve();
+  assert.equal(finished, false);
+  cleanup.resolve();
+  await shutdown;
+  assert.equal(finished, true);
+});
+
+test('deactivation bounds the wait for unresponsive MCP cleanup', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const host = harness();
+  host.setActive();
+  Reflect.get(host.extension, 'mcpCheckOperations').add(new Promise(() => {}));
+  const shutdown = assert.rejects(host.deactivate(), /Timed out waiting for MCP server cleanup/);
+  t.mock.timers.tick(4000);
+  await shutdown;
 });
 
 test('management page actions reject stale projects and scoped initialization keeps its destination', async () => {

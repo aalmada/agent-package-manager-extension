@@ -89,6 +89,27 @@ export function declaredMcpRegistryReference(source: string, name: string): { re
   return { ...(registry !== undefined ? { registry } : {}), ...(version ? { version } : {}) };
 }
 
+/** Returns the unredacted server configuration to the extension host only. */
+function declaredConfiguration(manifest: string | undefined, name: string): Record<string, unknown> | undefined {
+  if (manifest === undefined) return undefined;
+  const document = load(manifest), location = find(document, name);
+  if (!location) return undefined;
+  const value: unknown = document.toJS();
+  const section = record(value) ? value[location.section] : undefined;
+  const entry: unknown = record(section) && Array.isArray(section.mcp) ? section.mcp[location.index] : undefined;
+  return record(entry) ? entry : {};
+}
+
+export function mcpServerConfiguration(manifest: string | undefined, lockfile: string | undefined, name: string): Record<string, unknown> {
+  const locked = lockedMcpServers(lockfile);
+  if ('error' in locked) throw new Error(locked.error);
+  if (Object.hasOwn(locked.configs, name) && record(locked.configs[name])) return locked.configs[name];
+  const declared = declaredConfiguration(manifest, name);
+  if (declared) return declared;
+  if (locked.servers.includes(name)) return {};
+  throw new Error('This MCP server is no longer available. Refresh and retry.');
+}
+
 interface Locked {
   servers: string[];
   targets: Map<string, string[]>;

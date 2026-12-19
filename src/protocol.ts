@@ -56,10 +56,14 @@ export interface MarketplaceConfig {
   project?: { label: string; manifest: boolean; entries: MarketplaceRow[]; error?: string };
 }
 /** `details` opens the in-page registry details; `lookup` opens them for a server that may be undeclared; `report` opens the `apm mcp show` text report. */
-export const mcpActions = ['add', 'install', 'remove', 'reveal', 'details', 'lookup', 'refreshDetails', 'report', 'browse', 'registry'] as const;
+export const mcpActions = ['add', 'install', 'remove', 'reveal', 'details', 'lookup', 'refreshDetails', 'report', 'browse', 'registry', 'check', 'test'] as const;
 export type McpAction = typeof mcpActions[number];
 /** `project` is the selected workspace folder's root `apm.yml`; `global` is the user manifest (`~/.apm/apm.yml`). */
 export type McpScope = 'project' | 'global';
+export interface McpCheckResult {
+  status: 'passed' | 'failed' | 'unknown' | 'running';
+  details: string[];
+}
 /** One MCP server from local manifest and lockfile data; environment and header values never reach the webview. */
 export interface McpServerRow {
   name: string;
@@ -77,6 +81,8 @@ export interface McpServerRow {
   /** Agent runtimes APM configured the server for. */
   targets: string[];
   requiredBy?: string[];
+  check?: McpCheckResult;
+  test?: McpCheckResult;
 }
 export interface McpServerGroup { label: string; manifest: boolean; servers: McpServerRow[]; error?: string; lockfileError?: string }
 export interface McpConfig {
@@ -223,7 +229,7 @@ export function parseMessage(value: unknown): Message {
     (value.scope === undefined || value.scope === 'project' || value.scope === 'global') &&
     (value.projectKey === undefined || typeof value.projectKey === 'string') &&
     (value.name === undefined || (typeof value.name === 'string' && value.name.length <= 256 && !value.name.startsWith('-') && /^\S+$/.test(value.name) && !hasControlCharacters(value.name)))) {
-    const targeted = ['remove', 'reveal', 'details', 'lookup', 'refreshDetails', 'report'].includes(value.action as string);
+    const targeted = ['remove', 'reveal', 'details', 'lookup', 'refreshDetails', 'report', 'check', 'test'].includes(value.action as string);
     if (targeted && (value.scope === undefined || value.name === undefined)) throw new Error('Invalid MCP server request.');
     if (value.scope === 'project' && !value.projectKey) throw new Error('Invalid MCP server project.');
     return { type: 'mcp', action: value.action as McpAction,

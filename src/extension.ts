@@ -6,7 +6,7 @@ import { ApmClient, ApmError, resolveApmHome } from './apm/client';
 import { record, type VariablePrompt } from './apm/adapters';
 import { descriptors, buildCommandArguments, requiresTerminal } from './apm/commands';
 import type { ExecutionResult, Marketplace, PackageItem, Probe, Scope, SkillCopy } from './apm/types';
-import type { DependencyTreeView, McpConfig, McpDetailView, McpScope, McpSearchAction, McpSearchView, McpServerGroup, Message, Mode, PackageSection, State } from './protocol';
+import type { DependencyTreeView, McpCheckResult, McpConfig, McpDetailView, McpScope, McpSearchAction, McpSearchView, McpServerGroup, McpServerRow, Message, Mode, PackageSection, State } from './protocol';
 import { inScope, isSameScope, parseMessage, scopeKey, scopeLabel, validMcpSearchQuery } from './protocol';
 import { SettingsSync } from './config/sync';
 import { describeMarketplaces } from './config/marketplaceRows';
@@ -15,7 +15,8 @@ import { catalogDiagnosis, catalogReport } from './apm/catalogDiagnostics';
 import { MarketplaceManager, MarketplaceRegistrationError, type MarketplaceRegistrationRecovery } from './marketplaceManager';
 import { McpManager } from './mcpManager';
 import { assertWorkspaceOpen } from './workspaceScope';
-import { declaredMcpRegistryReference, describeMcpServers } from './config/mcpServers';
+import { declaredMcpRegistryReference, describeMcpServers, mcpServerConfiguration } from './config/mcpServers';
+import { checkMcpServer, testMcpServer } from './mcpPreflight';
 import { fetchMcpServer, searchMcpServers, type McpSearchPage, mcpRegistryCommandEnvironment, needsMcpRegistryConfig, readConfiguredMcpRegistry, resolveMcpRegistry, type McpRegistry, type McpServerDetail } from './apm/mcpRegistry';
 import { webviewHtml } from './views/html';
 import { resultHtml } from './views/result';
@@ -191,6 +192,10 @@ class ApmExtension implements vscode.Disposable {
   private readonly settingsSync: SettingsSync;
   private readonly marketplaceManager: MarketplaceManager;
   private readonly mcpManager: McpManager;
+  private readonly mcpChecks = new Set<AbortController>();
+  private readonly mcpCheckOperations = new Set<Promise<McpCheckResult>>();
+  private readonly mcpCheckKeys = new Set<string>();
+  private disposed = false;
   /** Section the next package browser should show once its webview is ready. */
   private pendingGallerySection?: GallerySection;
   private readonly diagnostics = new AuditDiagnostics();
@@ -306,8 +311,11 @@ class ApmExtension implements vscode.Disposable {
     this.subscriptions.push(watcher, watcher.onDidChange(callback), watcher.onDidCreate(callback), watcher.onDidDelete(callback));
   }
   dispose() {
+    if (this.disposed) return;
+    this.disposed = true;
     this.operation?.abort();
     this.refreshController?.abort();
+    for (const controller of this.mcpChecks) controller.abort();
     for (const task of this.commandTasks.values()) { task.cancelled = true; task.execution?.terminate(); }
     this.commandTasks.clear();
     for (const context of this.nativeOperations) context.controller?.abort();
@@ -315,6 +323,23 @@ class ApmExtension implements vscode.Disposable {
     if (this.refreshTimer) clearTimeout(this.refreshTimer);
     for (const disposable of this.subscriptions) disposable.dispose();
     for (const entry of this.panels.values()) { entry.controller?.abort(); entry.detailsController?.abort(); entry.panel?.dispose(); }
+  }
+  async shutdown() {
+    this.dispose();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      const results = await Promise.race([
+        Promise.allSettled(this.mcpCheckOperations),
+        new Promise<never>((_resolve, reject) => {
+          timer = setTimeout(() => reject(new Error('Timed out waiting for MCP server cleanup.')), 4000);
+        })
+      ]);
+      const failures = results.filter((result): result is PromiseRejectedResult =>
+        result.status === 'rejected' && !(result.reason instanceof Error && /^MCP (?:test|check) cancelled\.$/.test(result.reason.message)));
+      if (failures.length) throw new AggregateError(failures.map(result => result.reason), 'MCP server cleanup failed.');
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
   }
   private rebuildScopes() {
     const previous = this.state.scopeKey || this.context.workspaceState.get<string>('scopeKey');
@@ -2331,6 +2356,80 @@ class ApmExtension implements vscode.Disposable {
     if (!project || scopeKey(project) !== key) throw new Error('The selected project changed. Refresh and retry this action.');
     this.assertMutationScope(project);
   }
+  private mcpCheckRow(scopeName: McpScope, target: Scope, name: string) {
+    if (scopeName === 'project' && scopeKey(this.marketplaceProject() ?? this.globalScope()) !== scopeKey(target)) return undefined;
+    return (scopeName === 'global' ? this.state.mcpConfig?.global : this.state.mcpConfig?.project)?.servers.find(server => server.name === name);
+  }
+  private updateMcpCheck(row: McpServerRow | undefined, action: 'check' | 'test', result: McpCheckResult) {
+    if (row) row[action] = result;
+    this.broadcast();
+  }
+  private async checkMcp(scopeName: McpScope, name: string, action: 'check' | 'test', projectKey?: string) {
+    this.requireTrust();
+    this.assertManagementProject(projectKey);
+    const scope = scopeName === 'global' ? this.globalScope() : this.marketplaceProject();
+    if (!scope) throw new Error('Open the original project and retry.');
+    const target = { ...scope };
+    const row = () => this.mcpCheckRow(scopeName, target, name);
+    if (!row()) throw new Error('This MCP server is no longer available. Refresh and retry.');
+    const key = `${scopeKey(target)}:${name}`;
+    if (this.mcpCheckKeys.has(key)) throw new Error('A check for this MCP server is already running.');
+    const readConfiguration = async () => {
+      if (this.disposed) throw new Error('The extension is shutting down. Retry after it restarts.');
+      this.requireTrust();
+      this.assertManagementProject(projectKey);
+      this.assertMutationScope(target);
+      const [manifest, lockfile] = await Promise.all([
+        readOptional(join(target.path, 'apm.yml')), readOptional(join(target.path, 'apm.lock.yaml'))
+      ]);
+      if (this.disposed) throw new Error('The extension is shutting down. Retry after it restarts.');
+      this.requireTrust();
+      this.assertManagementProject(projectKey);
+      this.assertMutationScope(target);
+      let config: Record<string, unknown>;
+      try { config = mcpServerConfiguration(manifest, lockfile, name); }
+      catch { throw new Error('Cannot read this MCP server configuration. Check the manifest and lockfile, then refresh.'); }
+      return { manifest, lockfile, config };
+    };
+    this.mcpCheckKeys.add(key);
+    try {
+      const original = await readConfiguration();
+      if (action === 'test') {
+        const answer = await vscode.window.showWarningMessage(
+          `Test MCP server "${name}" in ${target.label}? Host: ${this.hostLabel()}. This may start the configured command, access local files, and connect to the network. Only test servers you trust.`, 'Test Server');
+        if (answer !== 'Test Server') return;
+        const current = await readConfiguration();
+        if (current.manifest !== original.manifest || current.lockfile !== original.lockfile) throw new Error('The MCP configuration changed. Refresh and retry.');
+      }
+      const currentRow = row();
+      if (!currentRow) throw new Error('This MCP server is no longer available. Refresh and retry.');
+      currentRow[action] = { status: 'running', details: [] };
+      this.broadcast();
+      const controller = new AbortController();
+      this.mcpChecks.add(controller);
+      try {
+        const result = await vscode.window.withProgress({
+          location: vscode.ProgressLocation.Notification, title: `${action === 'test' ? 'Testing' : 'Checking'} MCP server ${name}`, cancellable: true
+        }, async (_progress, token) => {
+          const listener = token.onCancellationRequested(() => controller.abort());
+          if (token.isCancellationRequested) controller.abort();
+          const operation = action === 'test'
+            ? testMcpServer(original.config, target.path, controller.signal)
+            : checkMcpServer(original.config, target.path, controller.signal);
+          this.mcpCheckOperations.add(operation);
+          try {
+            return await operation;
+          } finally { this.mcpCheckOperations.delete(operation); listener.dispose(); }
+        });
+        const current = await readConfiguration();
+        if (current.manifest !== original.manifest || current.lockfile !== original.lockfile) throw new Error('The MCP configuration changed during the check. Refresh and retry.');
+        this.updateMcpCheck(row(), action, result);
+      } catch (error) {
+        if (!this.disposed) this.updateMcpCheck(row(), action, { status: 'failed', details: ['The check did not complete. Review the notification and retry.'] });
+        throw error;
+      } finally { this.mcpChecks.delete(controller); }
+    } finally { this.mcpCheckKeys.delete(key); }
+  }
   /** Runs a confirmed APM mutation outside a page, asking for values APM requests, then refreshes the changed scope. */
   private async executeMutation(scope: Scope, title: string, args: string[], requireManifest = false, beforeExecute?: () => Promise<void>): Promise<CommandOutcome> {
     this.requireTrust();
@@ -2959,6 +3058,10 @@ class ApmExtension implements vscode.Disposable {
       case 'mcpServers': await this.openPackageBrowser('mcp'); break;
       case 'mcp': {
         this.assertManagementProject(message.projectKey);
+        if ((message.action === 'check' || message.action === 'test') && message.scope && message.name) {
+          await this.checkMcp(message.scope, message.name, message.action, message.projectKey);
+          break;
+        }
         if (context.gallery && message.scope && message.name && (message.action === 'details' || message.action === 'lookup' || message.action === 'refreshDetails')) {
           const detail = context.extra.mcpDetail;
           const lookup = message.action === 'lookup' || (message.action === 'refreshDetails' && detail?.lookup === true && detail.name === message.name
@@ -3704,8 +3807,11 @@ function openWalkthrough(context: vscode.ExtensionContext) {
   return vscode.commands.executeCommand('workbench.action.openWalkthrough', `${context.extension.id}#apm.getStarted`, false);
 }
 
+let activeExtension: ApmExtension | undefined;
+
 export function activate(context: vscode.ExtensionContext) {
   const extension = new ApmExtension(context);
+  activeExtension = extension;
   context.subscriptions.push(extension, vscode.window.registerWebviewViewProvider('apm.browser', {
     resolveWebviewView: view => extension.resolveWebviewView(view)
   }, { webviewOptions: { retainContextWhenHidden: true } }), vscode.window.registerCustomEditorProvider(packageBrowserViewType, {
@@ -3775,4 +3881,10 @@ export function activate(context: vscode.ExtensionContext) {
       context.subscriptions.push(vscode.commands.registerCommand(`${command}.checked`, handler));
     }
   }
+}
+
+export async function deactivate() {
+  const extension = activeExtension;
+  activeExtension = undefined;
+  await extension?.shutdown();
 }

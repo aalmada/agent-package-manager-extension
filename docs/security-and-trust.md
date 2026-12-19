@@ -20,6 +20,7 @@ The extension requires [Workspace Trust](https://code.visualstudio.com/docs/edit
 | Settings synchronization and default marketplace | `apm config` commands; one-time default marketplace registration when eligible | Default registration can fetch the marketplace |
 | Other marketplace changes | `apm marketplace` commands only after an explicit action; project changes edit `apm.yml` | Adding a user marketplace can fetch it |
 | Compile, validate, audit, reports, and package actions | Only after an explicit action | Depends on the action; network reports are labeled |
+| MCP server checks | No | An explicit **Check server** sends an unauthenticated HEAD request for remote servers; **Test server** asks for confirmation and can start a process or connect to a server |
 
 **APM: Run Doctor** can make a network probe. It does not install or repair anything.
 
@@ -29,6 +30,7 @@ These operations ask for confirmation in a non-modal notification. Dismissing th
 
 - Installing, updating, and uninstalling packages, including applying a previewed operation.
 - Installing an MCP server.
+- Testing an MCP server, which can run its local command or connect to its remote URL.
 - Initializing and compiling a project, including compile and watch tasks.
 - Running a manifest script or lifecycle event, changing lifecycle trust, and adding or replacing a lifecycle block.
 - Approving or denying executable primitives.
