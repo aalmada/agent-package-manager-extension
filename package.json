@@ -1231,21 +1231,21 @@
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.32.3",
     "cross-spawn": "^7.1.2",
-    "dompurify": "^3.5.1",
-    "markdown-it": "^15.0.3",
+    "dompurify": "^3.5.2",
+    "markdown-it": "^15.2.0",
     "proper-lockfile": "^4.1.2",
-    "sanitize-html": "^2.18.2",
+    "sanitize-html": "^2.19.0",
     "yaml": "^2.8.1"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
-    "@playwright/test": "^1.66.0",
+    "@playwright/test": "^1.66.1",
     "@types/cross-spawn": "^6.0.6",
     "@types/jsdom": "^30.0.0",
     "@types/node": "^26.6.12",
     "@types/proper-lockfile": "^4.1.4",
     "@types/sanitize-html": "^2.16.0",
-    "@types/vscode": "1.96.0",
+    "@types/vscode": "1.150.0",
     "@vscode/test-electron": "^3.1.0",
     "@vscode/vsce": "^4.1.1",
     "esbuild": "^0.28.2",
@@ -1255,7 +1255,7 @@
     "tsx": "^4.23.16",
     "typescript": "npm:@typescript/typescript6@^6.0.2",
     "typescript-7": "npm:typescript@^7.0.2",
-    "typescript-eslint": "^8.76.0"
+    "typescript-eslint": "^8.77.0"
   },
   "overrides": {
     "@vscode/vsce": {
