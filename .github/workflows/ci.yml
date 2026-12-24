@@ -19,7 +19,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - if: runner.os == 'Linux'
-        uses: Nimblesite/Deslop@97c366e3b155ceb95df1362506f3daeecd5b459a # v0.52.3
+        uses: Nimblesite/Deslop@f77c6a13c0e1e81f1c94359b7116873d7d4ad05a # v0.53.2
         with:
           version: '0.45.0'
           no-fail-over: 'true'
